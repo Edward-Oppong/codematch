@@ -13,6 +13,7 @@ import hmac
 import json
 import re
 import secrets
+import threading
 import time
 
 from flask import Blueprint, abort, jsonify, request
@@ -78,6 +79,9 @@ def _from_app():
         abort(403)
 
 
+_JOB_LOCK = threading.Lock()
+
+
 def _job(con):
     r = store.get_blob(con, "bridge_job")
     return r[0] if r else None
@@ -85,6 +89,21 @@ def _job(con):
 
 def _save(con, job):
     store.put_blob(con, "bridge_job", "meta", job)
+
+
+def _update_job(con, job_id, fn):
+    """Atomically read-modify-write bridge_job so concurrent bookmarklet workers (C=4) never clobber
+    each other's fetched/msgs/received updates."""
+    with _JOB_LOCK:
+        con.execute("BEGIN IMMEDIATE")
+        try:
+            j = _current_or_adhoc(con, job_id)
+            res = fn(j)
+            _save(con, j)
+            return j, res
+        except Exception:
+            con.rollback()
+            raise
 
 
 MAX_FOLLOW = 60      # games fetched after a Code Hub list, at most (1.5 s each)
@@ -254,32 +273,37 @@ def _sr_add_for_event(con, text, j):
 def import_one():
     con = get_db()
     _from_button(con)
-    j = _current_or_adhoc(con, request.args.get("job"))
+    job_id = request.args.get("job")
     refused = request.args.get("refused")
     if refused:
         # SportyBet refused this request; keep its status and the start of its answer, so it can be fixed
         answer = " ".join(request.get_data(as_text=True).split())[:200]
-        j["msgs"].append([False, f"SportyBet refused \"{request.args.get('label', '')[:80]}\" (HTTP {refused[:3]})"
-                                 + (f": {answer}" if answer else ".")])
-        _save(con, j)
+        msg = [False, f"SportyBet refused \"{request.args.get('label', '')[:80]}\" (HTTP {refused[:3]})"
+                      + (f": {answer}" if answer else ".")]
+        _update_job(con, job_id, lambda j: j["msgs"].append(msg))
         return jsonify(ok=False)
     text = request.get_data(as_text=True)
     msgs = importer.import_text(con, text)
-    if j.get("check"):
-        generic = "isn't a response type the app uses"
-        extra = _made_or_why(j, text, [m for m in msgs if generic not in m[1]])
-        if extra:                            # SportyBet's own answer says more than "not a response type"
-            msgs = [m for m in msgs if generic not in m[1]] + extra
-    add = _follow_hub(con, j, text) if j.get("follow") == "hub_games" else []
-    if add:
-        j["msgs"].append([True, f"Fetching the {len(add)} games in these codes too, for their full odds"])
-    # Auto-queue stale Sportradar team-form stats for the just-imported game
-    sr_add = _sr_add_for_event(con, text, j)
-    if sr_add:
-        add = add + sr_add
-    j["received"] += 1
-    j["msgs"] += [list(m) for m in msgs]
-    _save(con, j)
+
+    def apply(j):
+        nonlocal msgs
+        if j.get("check"):
+            generic = "isn't a response type the app uses"
+            extra = _made_or_why(j, text, [m for m in msgs if generic not in m[1]])
+            if extra:                            # SportyBet's own answer says more than "not a response type"
+                msgs = [m for m in msgs if generic not in m[1]] + extra
+        add = _follow_hub(con, j, text) if j.get("follow") == "hub_games" else []
+        if add:
+            j["msgs"].append([True, f"Fetching the {len(add)} games in these codes too, for their full odds"])
+        # Auto-queue stale Sportradar team-form stats for the just-imported game
+        sr_add = _sr_add_for_event(con, text, j)
+        if sr_add:
+            add = add + sr_add
+        j["received"] += 1
+        j["msgs"] += [list(m) for m in msgs]
+        return add
+
+    _, add = _update_job(con, job_id, apply)
     return jsonify(ok=all(ok for ok, _ in msgs), add=add)
 
 
@@ -287,14 +311,18 @@ def import_one():
 def done():
     con = get_db()
     _from_button(con)
-    j = _current_or_adhoc(con, request.args.get("job"))
-    try:
-        j["failed"] = int(request.args.get("failed") or 0)
-    except ValueError:
-        pass
-    j["status"] = "done"
-    j["finished"] = int(time.time())
-    _save(con, j)
+    job_id = request.args.get("job")
+    failed = request.args.get("failed")
+
+    def finish(j):
+        try:
+            j["failed"] = int(failed or 0)
+        except ValueError:
+            pass
+        j["status"] = "done"
+        j["finished"] = int(time.time())
+
+    j, _ = _update_job(con, job_id, finish)
     store.save_settings(con, bridge_used=True)
     return jsonify(summary=summary(j))
 

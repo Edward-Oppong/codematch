@@ -71,3 +71,43 @@ def test_every_fetch_box_offers_the_button(client, arsenal):
     for url in ("/import/", "/leagues/sr:tournament:17", "/games/sr:match:1"):
         html = client.get(url).get_data(as_text=True)
         assert "Fetch with the CodeMatch button" in html and "data-cm-job='[" in html, url
+
+
+def test_concurrent_imports_do_not_clobber_job(app, arsenal):
+    """Simulates C=4 bookmarklet workers posting /bridge/import concurrently on a make-code job."""
+    from concurrent.futures import ThreadPoolExecutor
+    from conftest import make_code
+
+    with app.test_client() as c:
+        k = _key(c)
+        g = future(arsenal)
+        c.post("/import/", data={"paste": json.dumps({"bizCode": 10000, "data": g})})
+        sel = {"eventId": g["eventId"], "marketId": "1", "specifier": "",
+               "outcomeId": next(m for m in g["markets"] if m["id"] == "1")["outcomes"][0]["id"]}
+        job_id = c.post("/codes/make", data={"sel": [json.dumps(sel)]}).get_json()["id"]
+        c.get(f"/bridge/job?v=5&k={k}", headers=SB)
+
+    bodies = []
+    for i in range(8):
+        ev = {**g, "eventId": f"sr:match:9000{i}"}
+        bodies.append(json.dumps({"bizCode": 10000, "data": ev}))
+    bodies.append(json.dumps({"bizCode": 10000, "data": {"shareCode": "conc99", "shareURL": "https://x"}}))
+
+    def post_one(body):
+        with app.test_client() as tc:
+            r = tc.post(f"/bridge/import?job={job_id}&k={k}", data=body, headers=SB, content_type="text/plain")
+            assert r.status_code == 200
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(post_one, bodies))
+
+    with app.test_client() as c:
+        s = c.post(f"/bridge/done?job={job_id}&k={k}", headers=SB).get_json()
+        assert s["summary"] == "Booking code CONC99 made on SportyBet."
+        st = c.get(f"/bridge/status?job={job_id}").get_json()
+        assert st["received"] == 9
+        from app.db import connect
+        con = connect(app.config["DB_PATH"])
+        job_blob = json.loads(con.execute("SELECT body FROM blobs WHERE key='bridge_job'").fetchone()["body"])
+        con.close()
+        assert len(job_blob["fetched"]) == 8
