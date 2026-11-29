@@ -4,6 +4,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 class Config:
+    APP_VERSION = "3.0"
     DB_PATH = os.environ.get("CODEMATCH_DB", os.path.join(ROOT, "data", "codematch.db"))
     MAX_CONTENT_LENGTH = 400 * 1024 * 1024     # a whole league's games, or a HAR export, can be 100+ MB
     MAX_FORM_MEMORY_SIZE = 60 * 1024 * 1024    # big pastes into the import box

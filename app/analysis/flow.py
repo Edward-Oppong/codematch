@@ -41,6 +41,7 @@ def normalize_candidate(raw: Dict[str, Any], event_id: Optional[str] = None, mat
         "pick": raw.get("pick") or label,
         "odds": odds,
         "prob": prob_f,
+        "rank_prob": float(raw["rank_prob"]) if raw.get("rank_prob") is not None else None,
         "ret": ret,
         "family": raw.get("family"),
         "sel": sel,
@@ -78,14 +79,23 @@ def optimize_pool(
     min_legs: int = 1,
     max_legs: Optional[int] = None,
     min_chance: float = 0.0,
-    mode: str = "target"
+    mode: str = "target",
+    cal_adj: Optional[Dict[str, float]] = None,
 ) -> Dict[str, Any]:
     """Single unified optimizer for any candidate pool.
     
     Modes:
       - 'target': Finds the highest-chance combination reaching target_odds.
       - 'safest': Picks the single safest selection from each fixture up to max_legs.
+
+    cal_adj: optional {calibration_family: float} from calibrate.calibration_adjustments().
+    When supplied, each candidate's ranking probability is adjusted so market families
+    where the user has a negative track record (e.g. Totals/Under) are deprioritised
+    relative to families where the user performs at or above SportyBet's stated probability.
+    The original prob and odds are never changed — only the internal ordering is affected.
     """
+    from .calibrate import apply_cal_adj
+
     clean_games: List[List[Dict[str, Any]]] = []
     min_p = max(0.0, min(min_chance, 0.99))
 
@@ -95,6 +105,8 @@ def optimize_pool(
             if c.get("prob") is not None and c["prob"] >= min_p and not c.get("refund") and c.get("odds", 0) > 1.0
         ]
         if filtered:
+            if cal_adj:
+                apply_cal_adj(filtered, cal_adj)
             clean_games.append(filtered)
 
     if not clean_games:
@@ -104,9 +116,9 @@ def optimize_pool(
     stacked_totals = None
 
     if mode == "safest":
-        # Sort each game by probability descending, take the safest
-        safest_each = [max(g, key=lambda c: (c["prob"], c["odds"])) for g in clean_games]
-        safest_each.sort(key=lambda c: -c["prob"])
+        # Sort each game by ranking probability descending, take the safest
+        safest_each = [max(g, key=lambda c: (c.get("rank_prob") or c["prob"], c["odds"])) for g in clean_games]
+        safest_each.sort(key=lambda c: -(c.get("rank_prob") or c["prob"]))
         limit = max_legs or len(safest_each)
         chosen_legs = safest_each[:limit]
     else:

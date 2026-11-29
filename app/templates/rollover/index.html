@@ -1,10 +1,12 @@
 {% extends "base.html" %}
+{% import "_macros.html" as m with context %}
 {% block title %}Rollover Tracker — CodeMatch{% endblock %}
 {% block body %}
 <div class="page-header">
   <h1>🔄 Rollover Tracker</h1>
   <p class="page-sub">Grow your stake step by step — win, let it ride. Bust, restart lean.</p>
 </div>
+{{ m.bankroll_tabs('rollover') }}
 
 {# --- New Rollover Form --- #}
 <section class="card mb-4">

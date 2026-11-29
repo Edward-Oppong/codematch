@@ -31,6 +31,7 @@ flowchart TD
         H2["Custom Parlay Builder (/leagues/parlay)"]
         H3["Market Screener (/leagues/?mode=screen)"]
         H4["One Pick Per Game (/leagues/)"]
+        H5["Models & Backtest (/models/)"]
     end
 
     subgraph LAB ["2. Slip Lab (Audit & Surgery)"]
@@ -62,8 +63,8 @@ flowchart TD
 ```
 
 ### Modern Sidebar Navigation Architecture
-Replacing crowded top horizontal navigation bars, CodeMatch uses an institutional, persistent **Left Sidebar Navigation** (`aside.cm-sidebar`):
-- **Desktop ($\ge 900\text{px}$):** 250px fixed left panel with clear visual groupings (Hunt, Slip Lab, Games, Track & Settle, System), active left-border indicator, and integrated timezone / theme controls.
+Replacing crowded top horizontal navigation bars, CodeMatch (`v3.0`) uses an institutional, persistent **Left Sidebar Navigation** (`aside.cm-sidebar`) streamlined to 8 focused workspaces across 4 groups (`Discover`, `Slips`, `Markets`, `Bankroll & System`):
+- **Desktop ($\ge 900\text{px}$):** 250px fixed left panel with clear visual groupings (`Scanner & Leagues`, `Parlay Builder`, `Models & Backtest`, `Codes & Hub`, `Batch Surgeon`, `Games & Steam`, `Bankroll & Rollover`, `Sync & Guide`), active left-border indicator, workspace sub-tabs (`hunt_tabs`, `slip_tabs`, `bankroll_tabs`), and integrated timezone / theme controls.
 - **Mobile ($< 900\text{px}$):** Collapses into a sticky top bar with hamburger menu (`☰`), sliding out as a smooth off-canvas drawer with backdrop blur.
 
 ---

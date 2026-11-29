@@ -107,6 +107,15 @@ def _fixture(eid, items, codes, get_event):
                       "zone": zone(v["odds"]), "covers": n_kept, "of": fam_counts[fam], "n_picks": len(kept),
                       "is_chosen": any(v["win"] == c["win"] and v["push"] == c["push"] and not c.get("maybe") for c in kept),
                       "sel": {"eventId": eid, "marketId": v["mid"], "specifier": v["spec"], "outcomeId": v["oid"]}}
+    if ev is not None and "goals" in priced:
+        from .poisson import rank_prob_all
+        rp_map = rank_prob_all(priced["goals"])
+        for p in picks:
+            lbl = (p.get("info") or {}).get("label") or p["label"]
+            if lbl in rp_map:
+                p["rank_prob"] = rp_map[lbl]
+        if common and common["label"] in rp_map:
+            common["rank_prob"] = rp_map[common["label"]]
     return {"event_id": eid, "match": first["match"], "league": first["league"], "start_ms": first["start_ms"],
             "n_codes": len(codes), "codes": sorted(codes), "picks": picks, "agree": not conflicts,
             "conflicts": [(a["label"], b["label"]) for a, b in conflicts], "nested": nested, "safest": safest,
@@ -141,7 +150,8 @@ def candidates(f):
             continue
         seen.add(p["label"])
         out.append({"match": f["match"], "event_id": f["event_id"], "pick": p["label"], "label": p["label"],
-                    "odds": odds, "prob": p["prob"], "ret": odds * p["prob"], "family": p.get("family"),
+                    "odds": odds, "prob": p["prob"], "rank_prob": p.get("rank_prob"),
+                    "ret": odds * p["prob"], "family": p.get("family"),
                     "sel": p.get("sel"), "n": p.get("n"), "codes": p.get("codes") or [],
                     # a chosen pick on a game not imported carries the odds stored with the codes
                     "from_code": not p.get("from_game") and p is not f.get("common")})

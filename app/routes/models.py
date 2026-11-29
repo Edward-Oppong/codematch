@@ -1,0 +1,182 @@
+"""Models & Backtest: historical CSV ingestion, walk-forward backtesting, and independent EV scanning."""
+from flask import Blueprint, redirect, render_template, request, url_for
+
+from ..analysis import backtest, dc_model, elo, features, value
+from ..db import get_db
+from ..sources.football_data import importer
+
+bp = Blueprint("models", __name__, url_prefix="/models")
+
+
+def _loaded_summary(con):
+    return con.execute(
+        """SELECT league_code, season, COUNT(*) AS n,
+                  MIN(match_date) AS first_date, MAX(match_date) AS last_date
+           FROM historical_matches
+           GROUP BY league_code, season
+           ORDER BY season DESC, league_code ASC"""
+    ).fetchall()
+
+
+def _loaded_leagues(con):
+    return [
+        r["league_code"]
+        for r in con.execute("SELECT DISTINCT league_code FROM historical_matches ORDER BY league_code").fetchall()
+    ]
+
+
+@bp.get("/")
+def index(msgs=()):
+    con = get_db()
+    summary = _loaded_summary(con)
+    leagues = _loaded_leagues(con)
+
+    bt_league = (request.args.get("league") or (leagues[0] if leagues else "")).strip()
+    try:
+        warmup = max(5, min(200, int(request.args.get("warmup") or 30)))
+    except ValueError:
+        warmup = 30
+    try:
+        min_ev = max(0.0, min(50.0, float(request.args.get("min_ev") or 3.0)))
+    except ValueError:
+        min_ev = 3.0
+
+    report = None
+    if bt_league and bt_league in leagues:
+        report = backtest.run_backtest(con, bt_league, warmup=warmup, min_ev=min_ev / 100.0)
+
+    # Scan upcoming SportyBet events that match teams in historical_matches
+    ev_rows = []
+    if leagues:
+        import datetime
+        from . import now_ms
+        today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+        upcoming = con.execute(
+            """SELECT e.event_id, e.home, e.away, e.tournament, e.start_ms
+               FROM events e
+               WHERE (e.start_ms IS NULL OR e.start_ms >= ?)
+               ORDER BY e.start_ms ASC LIMIT 80""",
+            (now_ms(),),
+        ).fetchall()
+        # Cache models by league_code
+        dc_cache = {}
+        el_cache = {}
+        team_league = {}
+        for r in con.execute("SELECT DISTINCT home_team, league_code FROM historical_matches").fetchall():
+            team_league.setdefault(r["home_team"], r["league_code"])
+
+        # Batch-load 1X2, O/U 2.5, and BTTS odds for all upcoming events in 1 SQL query
+        target_labels = (
+            "1X2: Home", "1X2: Draw", "1X2: Away",
+            "Total: Over 2.5", "Total: Under 2.5",
+            "BTTS: Yes", "BTTS: No",
+        )
+        ev_ids = [u["event_id"] for u in upcoming]
+        odds_by_ev: dict[str, dict[str, float]] = {}
+        if ev_ids:
+            p_rows = con.execute(
+                f"""SELECT event_id, label, odds FROM picks
+                    WHERE event_id IN ({','.join('?' for _ in ev_ids)})
+                      AND label IN ({','.join('?' for _ in target_labels)})""",
+                (*ev_ids, *target_labels),
+            ).fetchall()
+            for pr in p_rows:
+                odds_by_ev.setdefault(pr["event_id"], {})[pr["label"]] = pr["odds"]
+
+        for u in upcoming:
+            h = features.normalize_team(u["home"], con)
+            a = features.normalize_team(u["away"], con)
+            lg = team_league.get(h) or team_league.get(a)
+            if not lg:
+                continue
+            odds_map = odds_by_ev.get(u["event_id"], {})
+            oh, od, oa = odds_map.get("1X2: Home"), odds_map.get("1X2: Draw"), odds_map.get("1X2: Away")
+            if not (oh and od and oa):
+                continue
+            if lg not in dc_cache:
+                dc_cache[lg] = dc_model.fit_league_model(con, lg, today)
+                el_cache[lg] = elo.compute_ratings(con, lg, today)
+            ev_eval = value.evaluate_match_1x2(
+                con, lg, h, a, today, oh, od, oa,
+                dc_model_obj=dc_cache[lg], elo_ratings=el_cache[lg],
+            )
+            if not ev_eval:
+                continue
+            for side in ("Home", "Draw", "Away"):
+                s = ev_eval[side]
+                if s and s["ev"] > 0:
+                    ev_rows.append({
+                        "event_id": u["event_id"],
+                        "match": f'{u["home"]} v {u["away"]}',
+                        "tournament": u["tournament"],
+                        "start_ms": u["start_ms"],
+                        "league_code": lg,
+                        "pick": f"1X2: {side}",
+                        **s,
+                    })
+            # Also evaluate O/U 2.5 and BTTS via independent Dixon-Coles
+            if dc_cache[lg]:
+                for lbl_a, lbl_b in (("Total: Over 2.5", "Total: Under 2.5"), ("BTTS: Yes", "BTTS: No")):
+                    oa_, ob_ = odds_map.get(lbl_a), odds_map.get(lbl_b)
+                    if oa_ and ob_ and oa_ > 1.0 and ob_ > 1.0:
+                        s_inv = (1.0 / oa_) + (1.0 / ob_)
+                        for lbl, o_val in ((lbl_a, oa_), (lbl_b, ob_)):
+                            mp = dc_model.predict_label(dc_cache[lg], h, a, lbl, con=con)
+                            s = value.evaluate_selection(mp, o_val, (1.0 / o_val) / s_inv, ev_eval["sample_n"])
+                            if s and s["ev"] > 0:
+                                ev_rows.append({
+                                    "event_id": u["event_id"],
+                                    "match": f'{u["home"]} v {u["away"]}',
+                                    "tournament": u["tournament"],
+                                    "start_ms": u["start_ms"],
+                                    "league_code": lg,
+                                    "pick": lbl,
+                                    **s,
+                                })
+        ev_rows.sort(key=lambda r: (-r["is_value"], -r["ev"]))
+
+    return render_template(
+        "models/index.html",
+        msgs=msgs,
+        leagues_map=importer.LEAGUES,
+        summary=summary,
+        loaded_leagues=leagues,
+        bt_league=bt_league,
+        warmup=warmup,
+        min_ev=min_ev,
+        report=report,
+        ev_rows=ev_rows,
+    )
+
+
+@bp.post("/fetch")
+def fetch():
+    con = get_db()
+    league_code = (request.form.get("league_code") or "E0").strip()
+    season = (request.form.get("season") or "2425").strip()
+    try:
+        n = importer.fetch_and_import(con, league_code, season)
+        if n == 0:
+            return redirect(url_for("models.index", league=league_code))
+        return index(msgs=[(True, f"Imported {n} historical matches for {league_code} ({season}).")])
+    except Exception as exc:
+        return index(msgs=[(False, f"Could not fetch {league_code} ({season}): {exc}")])
+
+
+@bp.post("/upload")
+def upload():
+    con = get_db()
+    league_code = (request.form.get("league_code") or "E0").strip()
+    season = (request.form.get("season") or "2425").strip()
+    f = request.files.get("file")
+    text = ""
+    if f and f.filename:
+        text = f.read().decode("utf-8", errors="replace")
+    else:
+        text = request.form.get("csv_text") or ""
+    if not text.strip():
+        return index(msgs=[(False, "Provide a CSV file or paste CSV data.")])
+    n = importer.import_csv_text(con, text, league_code, season)
+    if n == 0:
+        return index(msgs=[(False, "No valid match rows found in that CSV.")])
+    return index(msgs=[(True, f"Imported {n} historical matches for {league_code} ({season}).")])

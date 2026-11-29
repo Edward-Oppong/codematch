@@ -6,20 +6,21 @@
 <p class="lede">From setting up your browser button to mathematical advantage betting — every metric, tool, and concept explained in plain English.</p>
 
 <div class="card" style="margin: 16px 0 24px; border-left: 4px solid var(--accent);">
-  <b>The Core Principle of CodeMatch:</b>
-  <p class="muted">CodeMatch is not a tipster and never predicts match scores. It is an <b>honest mathematical auditor</b> that uses SportyBet's own live odds and underlying probabilities to reveal what a bet really costs, how much house margin is being extracted, and how to structure positive-expectation bets.</p>
+  <b>The Core Principle of CodeMatch (v3.0):</b>
+  <p class="muted">CodeMatch is an <b>honest mathematical auditor and independent quantitative engine</b> — not a tipster. It strips away bookmaker margin to show what every bet really costs, and in <b>v3.0</b> adds independent <b>Elo</b> and <b>Dixon-Coles</b> models trained on historical match results so you can compare your own model probabilities against bookmaker prices (<code>EV = p × Odds − 1</code>) and verify everything with chronological walk-forward backtesting.</p>
 </div>
 
 <h2>Table of Contents</h2>
 <ol class="plain" style="margin-bottom:24px">
   <li><a href="#setup">1. Setting Up the CodeMatch Bookmark Button</a></li>
-  <li><a href="#hunt">2. The Hunt — Value Singles, Odds Steam &amp; Leagues</a></li>
-  <li><a href="#sliplab">3. Slip Lab — Acca Toxicity, Custom Parlay Builder &amp; Code Surgeon</a></li>
-  <li><a href="#results">4. Results Settlement — Finished Matches &amp; Predictions vs. Reality</a></li>
-  <li><a href="#staking">5. Track — Staking, Kelly Sizing, CLV &amp; Calibration</a></li>
-  <li><a href="#markets">6. Market Families Explained</a></li>
-  <li><a href="#glossary">7. Complete Metric Glossary</a></li>
-  <li><a href="#deploy">8. Deployment — Run CodeMatch on a Server (Cloud Deployment)</a></li>
+  <li><a href="#models">2. Models &amp; Backtest (v3.0) — Independent Predictions &amp; +EV Scanner</a></li>
+  <li><a href="#hunt">3. The Hunt — Value Singles, Odds Steam &amp; Leagues</a></li>
+  <li><a href="#sliplab">4. Slip Lab — Acca Toxicity, Custom Parlay Builder &amp; Code Surgeon</a></li>
+  <li><a href="#results">5. Results Settlement — Finished Matches &amp; Predictions vs. Reality</a></li>
+  <li><a href="#staking">6. Track — Staking, Kelly Sizing, CLV &amp; Calibration</a></li>
+  <li><a href="#markets">7. Market Families Explained</a></li>
+  <li><a href="#glossary">8. Complete Metric Glossary</a></li>
+  <li><a href="#deploy">9. Deployment — Run CodeMatch on a Server (Cloud Deployment)</a></li>
 </ol>
 
 <hr style="margin: 28px 0; border: 0; border-top: 1px solid var(--rule);">
@@ -52,8 +53,52 @@
 
 <hr style="margin: 28px 0; border: 0; border-top: 1px solid var(--rule);">
 
-{# ─── 2. HUNT ─── #}
-<h2 id="hunt">2. The Hunt — Finding True Value</h2>
+{# ─── 2. MODELS & BACKTEST (v3.0) ─── #}
+<h2 id="models">2. Models &amp; Backtest (v3.0) — Independent Predictions &amp; +EV Scanner</h2>
+<p class="muted">In v2.x, CodeMatch only used SportyBet's own de-vigged odds to compare markets. In <b>v3.0</b>, the <b>Models &amp; Backtest</b> page (<code>Discover → Models &amp; Backtest</code>, <code>/models/</code>) adds independent statistical models trained on historical match results so you can test whether a genuine mathematical edge exists against bookmaker odds.</p>
+
+<h3>Step 1: Import Historical Match Data</h3>
+<p class="muted">Models need past match results to estimate team strength. On <code>/models/</code>, you can import data in two ways:</p>
+<ul class="plain">
+  <li><b>Fetch from football-data.co.uk:</b> Pick a league (e.g. Premier League <code>E0</code>, La Liga <code>SP1</code>, Bundesliga <code>D1</code>, Serie A <code>I1</code>, Ligue 1 <code>F1</code>, Champions League, etc.) and season(s) — CodeMatch downloads and upserts the CSVs automatically (no duplicates).</li>
+  <li><b>Upload or Paste CSV:</b> Upload any <code>football-data.co.uk</code> CSV file or paste raw CSV rows directly. Team names are normalised automatically via 50+ built-in aliases.</li>
+</ul>
+
+<h3>Step 2: How the Independent Models Work</h3>
+<div class="cards">
+  <div class="card" style="flex:1;min-width:260px">
+    <b>Elo Rating System (<code>elo.py</code>)</b>
+    <p class="muted" style="margin-top:6px">Tracks long-term team strength across matches. Adds a <b>+65 home advantage</b> bonus and scales rating updates by goal-difference K-factor so 4-0 wins move ratings more than 1-0 wins. Produces independent 1X2 (Home / Draw / Away) probabilities.</p>
+  </div>
+  <div class="card" style="flex:1;min-width:260px">
+    <b>Dixon-Coles Poisson Model (<code>dc_model.py</code>)</b>
+    <p class="muted" style="margin-top:6px">Estimates each team's attacking and defensive strength using <b>exponential time-decay</b> (recent games weigh more, <code>ξ = 0.0025</code>), <b>Empirical-Bayes shrinkage</b> (prevents small-sample teams from getting extreme ratings), low-score correlation adjustment (<code>ρ</code>), and a <b>rest-day adjustment</b> (−4% expected goals when a team plays on ≤3 days rest vs ≥6 days).</p>
+  </div>
+</div>
+
+<h3>Step 3: Reading the Walk-Forward Backtest Report</h3>
+<p class="muted">Before trusting any model on live money, CodeMatch runs a strict <b>chronological walk-forward backtest</b> — for every historical match, the model is only allowed to see matches played <i>before</i> that date (zero look-ahead bias). Here is what each backtest metric means:</p>
+<ul class="plain">
+  <li><b>Brier Score:</b> Measures probability accuracy across all outcomes (lower is better; 0.00 = perfect). Compared directly against the bookmaker's own de-vigged Brier score.</li>
+  <li><b>Log-Loss:</b> Penalizes confident wrong predictions heavily (lower is better).</li>
+  <li><b>Brier Skill Score (BSS):</b> Positive means the model outperformed the market's probabilities; negative means the market was sharper.</li>
+  <li><b>Verdict:</b> <span class="pill good">beats_market</span> (model beat closing/market probabilities on sufficient sample), <span class="pill bad">underperforms_market</span> (market is sharper — do not bet blindly), or <span class="pill muted">insufficient_sample</span> (import more seasons).</li>
+  <li><b>Flat ROI &amp; Max Drawdown:</b> Simulated profit/loss betting 1 flat unit on every +EV selection, plus the worst peak-to-trough losing streak you would have endured.</li>
+  <li><b>Calibration Table:</b> Groups predictions into probability buckets (e.g. 40%–50%, 50%–60%) and compares model predicted % against actual win %.</li>
+</ul>
+
+<h3>Step 4: Using the Independent EV Scanner &amp; Safety Guards</h3>
+<p class="muted">Once historical data is loaded, the EV Scanner checks your upcoming imported SportyBet fixtures (1X2, Over/Under 2.5, and BTTS) and computes <code>EV = (Model Prob × Odds) − 1</code>. Three built-in safety guards protect you from false positives:</p>
+<ul class="plain">
+  <li><b>Market-Prior Shrinkage:</b> Blends the raw model probability toward the de-vigged market probability so noisy model spikes are dampened.</li>
+  <li><b>Extreme Disagreement Guard (&gt;18pp):</b> If the model differs from the bookmaker by more than 18 percentage points, it usually means missing team news (injuries, rotated squad, red card suspension). CodeMatch flags <code>extreme_disagreement</code> and <b>blocks Kelly staking</b>.</li>
+  <li><b>Quarter-Kelly Cap (max 5%):</b> Even on genuine +EV picks, stake recommendations use Quarter-Kelly and are hard-capped at 5% of bankroll.</li>
+</ul>
+
+<hr style="margin: 28px 0; border: 0; border-top: 1px solid var(--rule);">
+
+{# ─── 3. HUNT ─── #}
+<h2 id="hunt">3. The Hunt — Finding True Value</h2>
 
 <h3>Why Singles Beat Accumulators (The Maths)</h3>
 <p class="muted">Every leg you add to an accumulator multiplies the bookmaker's house cut against you.
@@ -93,8 +138,8 @@ When odds drop rapidly (e.g. 2.10 → 1.85), that is called <b>Odds Steam</b>. T
 
 <hr style="margin: 28px 0; border: 0; border-top: 1px solid var(--rule);">
 
-{# ─── 3. SLIP LAB ─── #}
-<h2 id="sliplab">3. Slip Lab — Auditing &amp; Code Surgeon</h2>
+{# ─── 4. SLIP LAB ─── #}
+<h2 id="sliplab">4. Slip Lab — Auditing &amp; Code Surgeon</h2>
 
 <h3>What is a "Code" in CodeMatch?</h3>
 <p class="muted">A <b>booking code</b> is the alphanumeric string SportyBet generates when you save a slip (e.g. <code>AB12CD</code>). Anyone can load it on SportyBet to place the same bet. CodeMatch stores these codes and calculates the true mathematical profile behind each one.</p>
@@ -143,8 +188,8 @@ When odds drop rapidly (e.g. 2.10 → 1.85), that is called <b>Odds Steam</b>. T
 
 <hr style="margin: 28px 0; border: 0; border-top: 1px solid var(--rule);">
 
-{# ─── 4. RESULTS ─── #}
-<h2 id="results">4. Results Settlement — Finished Matches &amp; Predictions vs. Reality</h2>
+{# ─── 5. RESULTS ─── #}
+<h2 id="results">5. Results Settlement — Finished Matches &amp; Predictions vs. Reality</h2>
 
 <h3>Pulling Results for Finished Matches</h3>
 <p class="muted">When matches have concluded or odds are no longer live, CodeMatch allows you to pull final scores directly using the CodeMatch bookmark button. Whether an event was imported as part of a booking code or from a league scan, CodeMatch tracks its kickoff time:</p>
@@ -177,8 +222,8 @@ When odds drop rapidly (e.g. 2.10 → 1.85), that is called <b>Odds Steam</b>. T
 
 <hr style="margin: 28px 0; border: 0; border-top: 1px solid var(--rule);">
 
-{# ─── 5. TRACK ─── #}
-<h2 id="staking">5. Track — Staking, Bankroll &amp; Longevity</h2>
+{# ─── 6. TRACK ─── #}
+<h2 id="staking">6. Track — Staking, Bankroll &amp; Longevity</h2>
 
 <h3>Recording a Bet</h3>
 <p class="muted">After placing a code on SportyBet, record it on the Track page (or from the code's review page using the "Record this bet" button). Enter the code and your stake. The app automatically calculates Kelly-recommended stakes once you set your bankroll.</p>
@@ -229,8 +274,8 @@ If you consistently place bets at odds <i>higher</i> than the closing price (<b>
 
 <hr style="margin: 28px 0; border: 0; border-top: 1px solid var(--rule);">
 
-{# ─── 6. MARKETS ─── #}
-<h2 id="markets">6. Market Families Explained</h2>
+{# ─── 7. MARKETS ─── #}
+<h2 id="markets">7. Market Families Explained</h2>
 <p class="muted">CodeMatch classifies every market into a family so you can filter, compare margins, and track calibration by type. Here's what each family covers:</p>
 <div class="scroll"><table class="stack">
   <tr><th>Family</th><th>What it covers</th><th>Examples</th></tr>
@@ -252,8 +297,8 @@ If you consistently place bets at odds <i>higher</i> than the closing price (<b>
 
 <hr style="margin: 28px 0; border: 0; border-top: 1px solid var(--rule);">
 
-{# ─── 7. GLOSSARY ─── #}
-<h2 id="glossary">7. Complete Metric Glossary</h2>
+{# ─── 8. GLOSSARY ─── #}
+<h2 id="glossary">8. Complete Metric Glossary</h2>
 <div class="scroll"><table class="stack">
   <tr><th>Term</th><th>Meaning</th></tr>
   <tr><td><b>Back per 1 (Expected Return)</b></td><td>How much money comes back on average per 1 unit staked. <code>0.95</code> = 95 kobo back per ₦1 (5% house edge). A return above <code>1.00</code> would mean positive expected value — extremely rare and usually a temporary pricing error.</td></tr>
@@ -280,12 +325,24 @@ If you consistently place bets at odds <i>higher</i> than the closing price (<b>
   <tr><td><b>Code Hub</b></td><td>SportyBet's public feed of trending community booking codes. These are not tips — they are popular user-submitted codes. CodeMatch audits them for toxicity and win probability.</td></tr>
   <tr><td><b>Target Odds</b></td><td>The minimum total odds you want your code to reach. The optimizer finds the combination of picks that hits this target while maximizing the win probability.</td></tr>
   <tr><td><b>Stacked picks</b></td><td>The simplest possible code — just the most likely pick on every game. Usually lower odds but higher win chance than the optimized code. Shown for comparison on the Leagues page.</td></tr>
+  <tr><td><b>EV (Expected Value)</b></td><td><code>(Model Prob × Odds) − 1</code>. Positive EV (+5% = <code>+0.05</code>) means the model estimates this bet wins more often than the bookmaker's odds imply. Negative EV means the house edge outweighs any edge.</td></tr>
+  <tr><td><b>Elo Rating</b></td><td>A dynamic team strength score updated after every historical match. Includes a +65 home-advantage bonus and goal-difference K-factor so decisive wins move ratings faster than narrow 1-0 results.</td></tr>
+  <tr><td><b>Dixon-Coles Model</b></td><td>An independent Poisson goal-scoring model that estimates each team's attack and defense strength with exponential time-decay (recent matches matter more), Empirical-Bayes shrinkage, and low-score correlation.</td></tr>
+  <tr><td><b>Empirical-Bayes Shrinkage</b></td><td>Pulls team ratings with few matches back toward the league average (<code>n / (n + 4)</code>) so promoted or sparse-data teams don't produce extreme, overconfident predictions.</td></tr>
+  <tr><td><b>Rest-Day Adjustment</b></td><td>Reduces expected goals by 4% when a team plays on short rest (≤3 days) against an opponent with ≥6 days rest.</td></tr>
+  <tr><td><b>Market-Prior Shrinkage</b></td><td>Blends the raw model probability slightly toward the bookmaker's de-vigged probability to reduce noise before computing EV and Kelly stake.</td></tr>
+  <tr><td><b>Extreme Disagreement (&gt;18pp)</b></td><td>Safety guard triggered when the model differs from the bookmaker by more than 18 percentage points — usually a sign of unmodeled team news (injuries, suspensions, rotation). Kelly staking is automatically blocked.</td></tr>
+  <tr><td><b>Brier Score &amp; Brier Skill Score</b></td><td>Brier Score measures probability accuracy (lower is better). Brier Skill Score compares the model against the bookmaker's probabilities: positive = model beat the market; negative = market was sharper.</td></tr>
+  <tr><td><b>Log-Loss</b></td><td>Probability scoring rule that heavily penalizes confident wrong predictions (lower is better).</td></tr>
+  <tr><td><b>Flat ROI &amp; Max Drawdown</b></td><td>Simulated return on investment betting 1 flat unit per +EV pick in the backtest, and the largest peak-to-trough bankroll drop during that run.</td></tr>
+  <tr><td><b>Walk-Forward Backtest</b></td><td>Strict chronological simulation where every match is predicted using <i>only</i> matches played before its date — preventing look-ahead bias.</td></tr>
+  <tr><td><b>Correlation-Aware Acca</b></td><td>Accumulator builder (<code>acca.py</code>) that checks same-match contradictions via bitmask and Dixon-Coles score-matrix correlation, caps total odds at 15×, enforces EV ≥ 0.02, and limits legs per league (max 2).</td></tr>
 </table></div>
 
 <hr style="margin: 28px 0; border: 0; border-top: 1px solid var(--rule);">
 
-{# ─── 8. DEPLOY ─── #}
-<h2 id="deploy">8. Deployment — Run CodeMatch on a Server (Cloud Deployment)</h2>
+{# ─── 9. DEPLOY ─── #}
+<h2 id="deploy">9. Deployment — Run CodeMatch on a Server (Cloud Deployment)</h2>
 
 <div class="card" style="margin:16px 0 20px;border-left:4px solid var(--warn)">
   <b>⚠️ Why Vercel / Netlify / Cloudflare Pages won't work</b>

@@ -120,3 +120,11 @@
   <a href="{{ url_for('codes.fixtures') }}" class="{{ 'on' if active == 'fixtures' else '' }}">🔗 Shared Fixtures</a>
 </nav>
 {% endmacro %}
+
+{% macro bankroll_tabs(active='bankroll') %}
+<nav class="tabs" aria-label="Bankroll &amp; Rollover Navigation">
+  <a href="{{ url_for('results.index') }}" class="{{ 'on' if active == 'bankroll' else '' }}">💰 Bankroll &amp; Kelly</a>
+  <a href="{{ url_for('rollover.index') }}" class="{{ 'on' if active == 'rollover' else '' }}">🔄 Rollover Ladder</a>
+  <a href="{{ url_for('results.settlement') }}" class="{{ 'on' if active == 'settlement' else '' }}" style="margin-left:auto; opacity:0.8;">🏁 Optional Settlement</a>
+</nav>
+{% endmacro %}

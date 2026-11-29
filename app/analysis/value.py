@@ -1,0 +1,138 @@
+"""Ensemble Prediction & Value Detection Engine (CodeMatch 3.0 — Phase 2/3).
+
+Computes independent outcome probabilities (combining Dixon-Coles and Elo),
+compares them against bookmaker odds via EV = p * O - 1, and applies
+sample-size uncertainty and Quarter-Kelly stake sizing.
+"""
+from . import dc_model, elo, features
+
+
+def ensemble_1x2(
+    dc_probs: tuple[float, float, float] | None,
+    elo_probs: tuple[float, float, float] | None,
+    dc_weight: float = 0.65,
+) -> tuple[float, float, float] | None:
+    """Blend independent Dixon-Coles and Elo 1X2 probabilities."""
+    if dc_probs and elo_probs:
+        w_dc = max(0.0, min(1.0, dc_weight))
+        w_el = 1.0 - w_dc
+        ph = w_dc * dc_probs[0] + w_el * elo_probs[0]
+        pd = w_dc * dc_probs[1] + w_el * elo_probs[1]
+        pa = w_dc * dc_probs[2] + w_el * elo_probs[2]
+        s = ph + pd + pa
+        return round(ph / s, 5), round(pd / s, 5), round(pa / s, 5)
+    return dc_probs or elo_probs
+
+
+def evaluate_selection(
+    model_prob: float | None,
+    odds: float | None,
+    market_prob: float | None = None,
+    sample_n: int = 0,
+    kelly_fraction: float = 0.25,
+    max_kelly: float = 0.05,
+    max_edge_guard: float = 0.18,
+    market_prior: float = 0.10,
+) -> dict | None:
+    """Evaluate a single selection for Expected Value (EV = p*O - 1), probability edge,
+    confidence tier, and Quarter-Kelly stake fraction.
+
+    Protects against two real-world failure modes:
+    - Low sample size (`sample_n < 5`): flags low confidence and sets `is_value = False`.
+    - Extreme disagreement (`edge > max_edge_guard`): flags `extreme_disagreement = True`
+      and sets `is_value = False` because huge gaps vs sharp odds usually indicate
+      missing lineup/injury information rather than free value.
+    """
+    if model_prob is None or odds is None or odds <= 1.0 or not (0.0 < model_prob < 1.0):
+        return None
+    mkt_p = market_prob if (market_prob is not None and 0.0 < market_prob < 1.0) else (1.0 / odds)
+
+    # Mild shrinkage toward market prior (stronger when sample_n < 10)
+    prior_w = max(market_prior, 0.25) if sample_n < 10 else market_prior
+    eff_prob = (1.0 - prior_w) * model_prob + prior_w * mkt_p if market_prob is not None else model_prob
+
+    fair_odds = 1.0 / eff_prob
+    ev = eff_prob * odds - 1.0
+    edge = eff_prob - mkt_p
+    extreme_disagreement = edge > max_edge_guard
+
+    b = odds - 1.0
+    raw_kelly = (b * eff_prob - (1.0 - eff_prob)) / b
+    if extreme_disagreement or sample_n < 5 or raw_kelly <= 0:
+        stake_frac = 0.0
+    else:
+        stake_frac = max(0.0, min(max_kelly, kelly_fraction * raw_kelly))
+
+    if sample_n >= 10:
+        confidence = "high"
+    elif sample_n >= 5:
+        confidence = "medium"
+    else:
+        confidence = "low"
+
+    return {
+        "model_prob": round(model_prob, 5),
+        "eff_prob": round(eff_prob, 5),
+        "market_prob": round(mkt_p, 5),
+        "odds": round(float(odds), 3),
+        "fair_odds": round(fair_odds, 3),
+        "ev": round(ev, 5),
+        "edge": round(edge, 5),
+        "kelly_frac": round(stake_frac, 5),
+        "confidence": confidence,
+        "extreme_disagreement": extreme_disagreement,
+        "is_value": ev > 0.0 and edge > 0.0 and sample_n >= 5 and not extreme_disagreement,
+    }
+
+
+def evaluate_match_1x2(
+    con,
+    league_code: str,
+    home_team: str,
+    away_team: str,
+    match_date: str,
+    odds_h: float,
+    odds_d: float,
+    odds_a: float,
+    dc_model_obj: dict | None = None,
+    elo_ratings: dict[str, float] | None = None,
+) -> dict | None:
+    """Independently predict 1X2 for a match before `match_date` and evaluate all 3 outcomes for value."""
+    dc_m = dc_model_obj if dc_model_obj is not None else dc_model.fit_league_model(con, league_code, match_date)
+    el_r = elo_ratings if elo_ratings is not None else elo.compute_ratings(con, league_code, match_date)
+
+    h_form = features.team_form(con, home_team, match_date, n=10)
+    a_form = features.team_form(con, away_team, match_date, n=10)
+    sample_n = min(h_form["played"], a_form["played"])
+
+    if dc_m:
+        from . import poisson
+        fit = dc_model.predict_fit(
+            dc_m, home_team, away_team, con=con,
+            home_rest=h_form.get("rest_days"), away_rest=a_form.get("rest_days"),
+        )
+        ph, pd, pa, _ = poisson._match_probs(fit["lh"], fit["la"])
+        dc_p = (round(ph, 5), round(pd, 5), round(pa, 5))
+    else:
+        dc_p = None
+    el_p = elo.predict_1x2(el_r, home_team, away_team, con=con) if el_r else None
+    ens = ensemble_1x2(dc_p, el_p)
+    if ens is None:
+        return None
+
+    invs = [1.0 / odds_h, 1.0 / odds_d, 1.0 / odds_a]
+    s_inv = sum(invs)
+    mkt_probs = [x / s_inv for x in invs]
+
+    return {
+        "home_team": features.normalize_team(home_team, con),
+        "away_team": features.normalize_team(away_team, con),
+        "match_date": match_date,
+        "sample_n": sample_n,
+        "dc_probs": dc_p,
+        "elo_probs": el_p,
+        "ensemble_probs": ens,
+        "Home": evaluate_selection(ens[0], odds_h, mkt_probs[0], sample_n),
+        "Draw": evaluate_selection(ens[1], odds_d, mkt_probs[1], sample_n),
+        "Away": evaluate_selection(ens[2], odds_a, mkt_probs[2], sample_n),
+    }

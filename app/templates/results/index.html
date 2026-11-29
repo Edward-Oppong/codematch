@@ -4,9 +4,9 @@
 {% block body %}
 {{ m_.flow_tracker(4) }}
 
-<h1>Results &amp; Bankroll Management</h1>
-<p class="lede">What you staked, what came back, and whether SportyBet's chances came true.</p>
-<p class="muted">Goal legs settle on their own once a finished game is imported; bookings, corners and other markets need you to mark them.</p>
+<h1>Bankroll &amp; Bet Log</h1>
+<p class="lede">Manage your bankroll, Kelly stake sizing, monthly limit, and recorded bets.</p>
+{{ m_.bankroll_tabs('bankroll') }}
 {{ m_.messages(msgs) }}
 
 {% set t = m.total %}{% set mo = m.this_month %}
@@ -22,13 +22,6 @@
 {% if t.pending %}<p class="muted">{{ '%.2f'|format(t.pending) }} is still in bets that haven't finished.</p>{% endif %}
 {% if limit and mo.staked > limit %}<p class="msg bad">You're over the monthly limit you set ({{ '%g'|format(limit) }}).</p>
 {% elif limit and mo.staked > 0.8 * limit %}<p class="msg">You've used {{ (100 * mo.staked / limit)|round|int }}% of your monthly limit.</p>{% endif %}
-
-{% if account_shield and account_shield.withdrawal_suggested %}
-<p class="msg good">🛡️ <b>Account Protection Advisor:</b> Your total net profit is over 50% of your starting bankroll (+{{ '%.2f'|format(t.net) }}). Consider withdrawing capital to protect your bankroll and reset bookmaker profiling.</p>
-{% endif %}
-{% if account_shield and account_shield.high_concentration %}
-<p class="msg warn">🛡️ <b>Account Longevity Warning:</b> {{ account_shield.high_concentration[1] }}% of your recorded bets are concentrated in <b>{{ account_shield.high_concentration[0] }}</b>. Bookmakers flag repetitive single-market specialists. Consider diversifying markets or interleaving casual bet formats.</p>
-{% endif %}
 
 <div class="cards">
 <form method="post" action="{{ url_for('results.add_bet') }}" class="card filters" style="flex:2;min-width:280px">
@@ -56,26 +49,6 @@
   <p class="muted">Your total betting fund. Used to show exact stake amounts on Value Singles and code reviews.</p>
 </form>
 </div>
-
-{% if score_snippet %}
-<h2>Games waiting for a score</h2>
-<p class="muted">{{ need_score }} game{{ 's' if need_score != 1 }} in your codes should have finished. Fetch them to settle their legs.</p>
-{{ m_.snippet(score_snippet, "Fetch final scores", open=True) }}
-{% endif %}
-
-{% if need_manual %}
-<h2>Legs to mark by hand <span class="muted">({{ n_manual }})</span></h2>
-<p class="muted">Bookings, corners and markets the app can't settle from the score. Played codes first. Marked one
-wrongly? Open the code and press Undo next to that leg.</p>
-<div class="scroll"><table><tr><th>Code<th>Game<th>Pick<th>Odds<th>Result</tr>
-{% for c, l in need_manual %}<tr><td>{{ c }}{% if c in played %} <span class="pill">played</span>{% endif %}
-<td>{{ l.match }}<br><span class="muted">{{ l.start_ms|kickoff }}</span><td>{{ l.market }}: <b>{{ l.pick }}</b><td>{{ l.odds }}
-<td><form method="post" action="{{ url_for('results.set_leg') }}" class="row" style="display:flex;gap:6px">
-  <input type="hidden" name="code" value="{{ c }}"><input type="hidden" name="sel_key" value="{{ l.sel_key }}">
-  <button name="status" value="won">Won</button><button class="danger" name="status" value="lost">Lost</button>
-  <button class="secondary" name="status" value="void">Void</button></form></tr>{% endfor %}
-</table></div>
-{% endif %}
 
 <h2>Your bets</h2>
 {% if m.rows %}
@@ -107,6 +80,29 @@ wrongly? Open the code and press Undo next to that leg.</p>
 {% for name, v in m.sizes %}<tr><td>{{ name }}<td>{{ v.n }}<td>{{ v.won }}<td>{{ '%.2f'|format(v.staked) }}
 <td class="{{ 'good' if v.returned > v.staked else 'bad' }}">{{ '%+.2f'|format(v.returned - v.staked) }}</tr>{% endfor %}</table></div>{% endif %}
 </div>
+{% endif %}
+
+<details class="explain" style="margin-top:20px;">
+<summary>Optional: Score Settlement, CLV &amp; Historical Calibration (only needed if you fetch final scores)</summary>
+<div style="margin-top:12px;">
+{% if score_snippet %}
+<h2>Games waiting for a score</h2>
+<p class="muted">{{ need_score }} game{{ 's' if need_score != 1 }} in your codes should have finished. Fetch them to settle their legs.</p>
+{{ m_.snippet(score_snippet, "Fetch final scores", open=False) }}
+{% endif %}
+
+{% if need_manual %}
+<h2>Legs to mark by hand <span class="muted">({{ n_manual }})</span></h2>
+<p class="muted">Bookings, corners and markets the app can't settle from the score. Played codes first. Marked one
+wrongly? Open the code and press Undo next to that leg.</p>
+<div class="scroll"><table><tr><th>Code<th>Game<th>Pick<th>Odds<th>Result</tr>
+{% for c, l in need_manual %}<tr><td>{{ c }}{% if c in played %} <span class="pill">played</span>{% endif %}
+<td>{{ l.match }}<br><span class="muted">{{ l.start_ms|kickoff }}</span><td>{{ l.market }}: <b>{{ l.pick }}</b><td>{{ l.odds }}
+<td><form method="post" action="{{ url_for('results.set_leg') }}" class="row" style="display:flex;gap:6px">
+  <input type="hidden" name="code" value="{{ c }}"><input type="hidden" name="sel_key" value="{{ l.sel_key }}">
+  <button name="status" value="won">Won</button><button class="danger" name="status" value="lost">Lost</button>
+  <button class="secondary" name="status" value="void">Void</button></form></tr>{% endfor %}
+</table></div>
 {% endif %}
 
 <h2>Closing Line Value (CLV) Analysis</h2>
@@ -273,4 +269,6 @@ This can't be undone.</p>
   <label>Type <b>DELETE</b> to confirm <input name="confirm" size="8" autocomplete="off"></label>
   <button class="danger">Delete my bet record</button>
 </form>
+</div>
+</details>
 {% endblock %}

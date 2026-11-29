@@ -113,7 +113,7 @@
   {% if result.legs %}
     <div class="figures target">
       {{ m.figure("Combined Total Odds", '%.2f'|format(result.totals.odds)) }}
-      {{ m.figure("Win Probability", result.totals.prob|pct(1), "with " ~ result.totals.n ~ " legs") }}
+      {{ m.figure("Win Probability (est.)", result.totals.prob|pct(1), "with " ~ result.totals.n ~ " legs · assumes independence") }}
       {{ m.figure("Expected Return per 1", '%.3f'|format(result.totals.ret), cls='good' if result.totals.ret >= 0.90 else 'warn') }}
       {% if result.stacked %}
       {{ m.figure("If you stacked random favorites instead", result.stacked.prob|pct(1), "requires " ~ result.stacked.n ~ " legs") }}
@@ -131,7 +131,7 @@
           <td><b>{{ l.match }}</b><br><span class="muted small">{{ l.tournament }}</span></td>
           <td><b>{{ l.label }}</b> {{ m.zone_badge(l.zone, zl) }}</td>
           <td class="num"><b>{{ '%.2f'|format(l.odds) }}</b></td>
-          <td class="num">{{ l.prob|pct(1) }}</td>
+          <td class="num">{{ l.prob|pct(1) }}{% if l.rank_prob is defined and l.rank_prob is not none and (l.rank_prob - l.prob)|abs >= 0.02 %}<br><small class="muted" title="Dixon-Coles Poisson model probability">Model {{ l.rank_prob|pct(1) }}</small>{% endif %}</td>
           <td class="num">{{ m.ret(l.ret) }}</td>
         </tr>
         {% endfor %}

@@ -1,17 +1,22 @@
-# CodeMatch · Engineering & Quantitative Portfolio Showcase
+# CodeMatch · Quantitative Sports Odds Analytics & Accumulator Optimization Platform
 
-> **One-Line Summary:** An institutional-grade quantitative sports betting analytics engine and accumulator optimization platform that reverse-engineers bookmaker margins, models joint probabilities across correlated markets, and algorithmically constructs mathematically optimal betting portfolios.
+> **One-Line Summary:** A full-stack quantitative sports-odds analytics platform built in Python, Flask, SQLite, and NumPy to audit bookmaker booking codes, analyze market margins, estimate accumulator probabilities, and construct constrained selection combinations.
 
 ---
 
-## Resume / CV Bullet Points (Ready to Use)
+## CV / Resume Bullets
 
-- **Engineered an institutional-grade quantitative betting platform** in Python 3.12, Flask, SQLite (WAL mode), and NumPy, auditing accumulator booking codes and computing exact multi-market joint probabilities across 270+ worldwide leagues.
-- **Formulated a combinatorial knapsack optimization engine** (`parlay_builder.py`) using dynamic programming to construct accumulator slips maximizing joint probability $\prod P(\text{leg}_i)$ for exact target payout multipliers (e.g., 2.0x–50.0x) in $<10\text{ms}$.
-- **Developed automated "Code Surgeon" and Toxicity Scoring algorithm** detecting compounded bookmaker overround ($1 - \prod(1 - m_i)$) and swapping high-drag selections for safer, higher-probability market equivalents on the same fixture.
-- **Implemented risk-management algorithms** including Quarter-Kelly Criterion optimal stake sizing, Closing Line Value (CLV) regression tracking, 95% Wilson-score calibration confidence intervals, and time-staggered hedging schedules.
-- **Architected a zero-attack-surface client-side scraping pipeline** via an authenticated browser bookmarklet (CodeMatch Bridge) utilizing constant-time token verification, DNS rebinding mitigation, and strict SameSite/CORS origin controls.
-- **Achieved 100% test pass rate across 168 automated unit and integration tests** with continuous verification, zero external npm dependencies, and single-click containerized deployment on Render and Docker.
+- **Designed and developed a full-stack quantitative analytics platform** (`v3.0`) for bookmaker odds analysis, independent match modelling, accumulator auditing, and constrained selection optimization using Python 3.12, Flask, SQLite (WAL mode), and NumPy.
+- **Implemented probability and bookmaker-margin calculations**, including market overround normalization (`1 / odds`), expected-return estimation, and independence-based accumulator probability modelling.
+- **Developed a combinatorial target-odds optimization engine** (`target.py`) using dynamic programming (validated against brute-force search on small pools) to identify high-estimated-probability combinations meeting target odds constraints.
+- **Built outcome-based market analysis** (`markets.py`) to identify logical implications, contradictions, refund-aware markets, and safer alternatives across supported betting markets.
+- **Integrated a Dixon–Coles-style implied Poisson model** (`poisson.py`, ρ=−0.11), odds movement tracking, closing-line comparisons, and market-family statistical calibration with Wilson score confidence intervals.
+- **Built an independent prediction engine** — Elo ratings (`elo.py`) and a full Dixon-Coles attack/defense model (`dc_model.py`) with exponential time-decay (ξ=0.0025), Empirical-Bayes shrinkage, and rest-day adjustments — to produce match-outcome probabilities derived independently of bookmaker prices.
+- **Implemented genuine `EV = p×O − 1` value detection** (`value.py`) with market-prior shrinkage, extreme-disagreement guard (>18pp difference blocks Kelly sizing), and Quarter-Kelly stake recommendations capped at 5%.
+- **Engineered a walk-forward chronological backtester** (`backtest.py`) using incremental O(N) Elo, per-date Dixon-Coles refits, and result caching — producing Brier score, log-loss, Brier Skill Score, flat ROI, max drawdown, and avg CLV with no look-ahead bias.
+- **Designed a correlation-aware accumulator builder** (`acca.py`) detecting same-match contradictions via bitmask and Dixon-Coles score-matrix correlation, with variance controls (`max_total_odds=15×`, `min_ev=0.02`, `max_per_league=2`).
+- **Imported and normalised historical match data** from `football-data.co.uk` (12 leagues, gzip support, idempotent upserts) with 50+ team alias normalisations and a leak-free chronological feature store (`features.py`).
+- **Engineered a modular data architecture** with SQLite Write-Ahead Logging, a client-side browser data ingestion bridge, and an automated `pytest` suite (192 tests).
 
 ---
 
@@ -132,11 +137,11 @@ CodeMatch pairs mathematical rigor with an institutional, distraction-free visua
 |---|---|
 | **Language & Frameworks** | Python 3.12, Flask, Werkzeug, NumPy |
 | **Database Engineering** | SQLite3 configured with WAL mode (`PRAGMA journal_mode=WAL`), 30-second busy timeout, 256MB memory mapping (`mmap_size`), and indexed composite lookups (`picks(event_id, family)`). |
-| **Algorithms** | Dynamic Programming knapsack solver, chronological interval scheduling, combinatorial permutation generating ($\binom{N}{k}$), Wilson score confidence interval calculation. |
+| **Algorithms** | Dynamic Programming knapsack solver, chronological interval scheduling, combinatorial permutation generating (C(N,k)), Wilson score confidence interval calculation, Elo rating system, Dixon-Coles Poisson model, Empirical-Bayes shrinkage, walk-forward backtesting. |
 | **Frontend Architecture** | Zero npm dependencies, 100% vanilla CSS custom tokens, system dark mode support (`color-scheme: dark`), responsive fluid layout, floating action dock. |
 | **Security Engineering** | Mitigated DNS rebinding, enforced strict Origin / Referer validation, constant-time authentication tokens, cross-site fetch refusal (`Sec-Fetch-Site`). |
 | **DevOps & Cloud** | Ready for 1-click cloud deployment via `render.yaml`, multi-stage Docker containerization (`Dockerfile`), Windows batch launcher (`start.bat`), Unix shell script (`start.sh`). |
-| **Testing & Reliability** | 168 automated tests using `pytest`, testing against real-world SportyBet JSON fixtures, market models, and edge cases. |
+| **Testing & Reliability** | 192 automated tests using `pytest`, covering market models, independent prediction (Elo, Dixon-Coles), value detection, backtesting, accumulator correlation, security, and UI routes — tested against real-world SportyBet JSON fixtures and football-data.co.uk CSVs. |
 
 ---
 
@@ -149,15 +154,22 @@ CodeMatch pairs mathematical rigor with an institutional, distraction-free visua
 │   │   ├── target.py         # Dynamic programming knapsack optimization
 │   │   ├── settle.py         # Automatic scoreline & refund leg settlement
 │   │   ├── alternatives.py   # Safer & riskier line substitution logic
-│   │   └── markets.py        # 4-coordinate scoreline outcome state engine
-│   ├── routes/               # Modular Flask blueprints (codes, leagues, games, results, bridge)
+│   │   ├── markets.py        # 4-coordinate scoreline outcome state engine
+│   │   ├── features.py       # Leak-free chronological feature store
+│   │   ├── elo.py            # Independent Elo ratings (home +65, goal-diff K-factor)
+│   │   ├── dc_model.py       # Dixon-Coles model (time-decay, Empirical-Bayes, rest-day adj.)
+│   │   ├── value.py          # EV = p*O - 1 detection, market-prior shrinkage, Kelly caps
+│   │   ├── acca.py           # Correlation-aware accumulator builder
+│   │   └── backtest.py       # Walk-forward chronological backtester
+│   ├── routes/               # Modular Flask blueprints (codes, leagues, games, results, bridge, models)
 │   ├── sources/sportybet/    # Client-side DOM parsing & bookmarklet payload generators
+│   ├── sources/football_data/# football-data.co.uk historical CSV importer
 │   ├── templates/            # Clean Jinja2 templates & unified 4-step betting pipeline
 │   ├── static/css/style.css  # Modern design system (tokens, floating dock, responsive layout)
 │   ├── config.py             # Host authorization, database paths, and upload limits
 │   ├── db.py                 # SQLite schema migration and WAL performance configuration
 │   └── store.py              # Repository pattern for entities and odds history
-├── tests/                    # 168 automated tests covering all modules
+├── tests/                    # 192 automated tests covering all modules
 ├── Dockerfile                # Production multi-stage container build
 ├── render.yaml               # 1-click Render blueprint specification
 ├── start.bat / start.sh      # Zero-config local execution scripts

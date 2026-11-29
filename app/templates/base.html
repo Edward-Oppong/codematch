@@ -22,7 +22,7 @@
   <aside class="cm-sidebar" id="cm-sidebar" aria-label="Main Navigation">
     <div class="sidebar-header">
       <a class="brand" href="{{ url_for('codes.index') }}">Code<span>Match</span></a>
-      <span class="sidebar-badge">v2.0</span>
+      <span class="sidebar-badge">v3.0</span>
       <button type="button" class="sidebar-close" id="cm-sidebar-close" aria-label="Close menu">&times;</button>
     </div>
 
@@ -30,73 +30,47 @@
       {% set ep = request.endpoint or '' %}
       {% set pth = request.path or '' %}
 
-      <!-- HUNT SECTION -->
+      <!-- DISCOVER SECTION -->
       <div class="nav-group">
-        <div class="nav-heading">Hunt &amp; Discover</div>
-        <a href="{{ url_for('leagues.singles') }}" class="nav-item{{ ' active' if ep == 'leagues.singles' else '' }}">
-          <span class="nav-icon">🎯</span> Value Singles
+        <div class="nav-heading">Discover</div>
+        <a href="{{ url_for('leagues.singles') }}" class="nav-item{{ ' active' if ep in ('leagues.singles', 'leagues.index') else '' }}">
+          <span class="nav-icon">🎯</span> Scanner &amp; Leagues
         </a>
         <a href="{{ url_for('leagues.parlay') }}" class="nav-item{{ ' active' if ep == 'leagues.parlay' else '' }}">
-          <span class="nav-icon">⚡</span> Custom Parlay
+          <span class="nav-icon">⚡</span> Parlay Builder
         </a>
-        <a href="{{ url_for('leagues.index') }}?mode=screen" class="nav-item{{ ' active' if 'mode=screen' in request.query_string.decode() else '' }}">
-          <span class="nav-icon">🔍</span> Market Screener
-        </a>
-        <a href="{{ url_for('leagues.index') }}" class="nav-item{{ ' active' if ep == 'leagues.index' and 'mode=screen' not in request.query_string.decode() else '' }}">
-          <span class="nav-icon">🏆</span> League Fixtures
+        <a href="{{ url_for('models.index') }}" class="nav-item{{ ' active' if ep.startswith('models.') else '' }}">
+          <span class="nav-icon">🧠</span> Models &amp; Backtest
         </a>
       </div>
 
-      <!-- SLIP LAB SECTION -->
+      <!-- SLIPS SECTION -->
       <div class="nav-group">
-        <div class="nav-heading">Slip Lab</div>
-        <a href="{{ url_for('codes.index') }}" class="nav-item{{ ' active' if ep == 'codes.index' else '' }}">
-          <span class="nav-icon">📋</span> Saved Codes
-        </a>
-        <a href="{{ url_for('codes.hub') }}" class="nav-item{{ ' active' if ep == 'codes.hub' else '' }}">
-          <span class="nav-icon">🌐</span> Code Hub Feed
+        <div class="nav-heading">Slips</div>
+        <a href="{{ url_for('codes.index') }}" class="nav-item{{ ' active' if ep in ('codes.index', 'codes.hub', 'codes.fixtures') else '' }}">
+          <span class="nav-icon">📋</span> Codes &amp; Hub
         </a>
         <a href="{{ url_for('codes.batch_surgeon') }}" class="nav-item{{ ' active' if ep == 'codes.batch_surgeon' else '' }}">
           <span class="nav-icon">🩺</span> Batch Surgeon
         </a>
-        <a href="{{ url_for('codes.fixtures') }}" class="nav-item{{ ' active' if ep == 'codes.fixtures' else '' }}">
-          <span class="nav-icon">🔗</span> Shared Fixtures
+      </div>
+
+      <!-- MARKETS SECTION -->
+      <div class="nav-group">
+        <div class="nav-heading">Markets</div>
+        <a href="{{ url_for('games.index') }}" class="nav-item{{ ' active' if ep in ('games.index', 'games.steam', 'games.game') else '' }}">
+          <span class="nav-icon">⚽</span> Games &amp; Steam
         </a>
       </div>
 
-      <!-- GAMES SECTION -->
+      <!-- BANKROLL & SYSTEM SECTION -->
       <div class="nav-group">
-        <div class="nav-heading">Games &amp; Steam</div>
-        <a href="{{ url_for('games.index') }}" class="nav-item{{ ' active' if ep == 'games.index' else '' }}">
-          <span class="nav-icon">⚽</span> Match Directory
+        <div class="nav-heading">Bankroll &amp; System</div>
+        <a href="{{ url_for('results.index') }}" class="nav-item{{ ' active' if ep.startswith('results.') or ep.startswith('rollover.') else '' }}">
+          <span class="nav-icon">💰</span> Bankroll &amp; Rollover
         </a>
-        <a href="{{ url_for('games.steam') }}" class="nav-item{{ ' active' if ep == 'games.steam' else '' }}">
-          <span class="nav-icon">📈</span> Odds Steam &amp; Flow
-        </a>
-      </div>
-
-      <!-- TRACK & SETTLE SECTION -->
-      <div class="nav-group">
-        <div class="nav-heading">Track &amp; Settle</div>
-        <a href="{{ url_for('results.settlement') }}" class="nav-item{{ ' active' if ep == 'results.settlement' else '' }}">
-          <span class="nav-icon">🏁</span> Predictions &amp; Scores
-        </a>
-        <a href="{{ url_for('results.index') }}" class="nav-item{{ ' active' if ep == 'results.index' else '' }}">
-          <span class="nav-icon">💰</span> Bankroll &amp; Kelly
-        </a>
-        <a href="{{ url_for('rollover.index') }}" class="nav-item{{ ' active' if ep.startswith('rollover.') else '' }}">
-          <span class="nav-icon">🔄</span> Rollover Tracker
-        </a>
-      </div>
-
-      <!-- SYSTEM SECTION -->
-      <div class="nav-group">
-        <div class="nav-heading">System</div>
-        <a href="{{ url_for('imports.index') }}" class="nav-item{{ ' active' if ep.startswith('imports.') else '' }}">
-          <span class="nav-icon">🔄</span> Sync &amp; Bookmark
-        </a>
-        <a href="{{ url_for('codes.guide') }}" class="nav-item{{ ' active' if ep == 'codes.guide' else '' }}">
-          <span class="nav-icon">📖</span> Master Guide
+        <a href="{{ url_for('imports.index') }}" class="nav-item{{ ' active' if ep.startswith('imports.') or ep == 'codes.guide' else '' }}">
+          <span class="nav-icon">🔄</span> Sync &amp; Guide
         </a>
       </div>
     </div>

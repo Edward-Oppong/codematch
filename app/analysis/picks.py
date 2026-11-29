@@ -37,16 +37,33 @@ def headline(event, priced=None):
             "o25": g("Total: Over 2.5"), "u25": g("Total: Under 2.5"), "btts": g("BTTS: Yes")}
 
 
-def best_pick(event, families, minp=0.0, maxp=1.0, mino=1.0, maxo=1000.0, by="prob", priced=None):
+def best_pick(event, families, minp=0.0, maxp=1.0, mino=1.0, maxo=1000.0, by="prob", priced=None, cal_adj=None, use_model=True):
     """The single pick in this game inside the probability and odds window.
     by='prob' takes the most likely; by='return' the one with the smallest bookmaker margin.
-    priced: the game's markets already priced with markets.priced_all, to save doing it twice."""
+    priced: the game's markets already priced with markets.priced_all, to save doing it twice.
+    use_model: when True (default), uses Poisson model probabilities (from 1X2 + O/U 2.5 anchors)
+    to strip bookmaker margin padding on Totals/Unders/Handicaps/etc. when by='prob'.
+    cal_adj: optional {calibration_family: float} from calibrate.calibration_adjustments(); when supplied
+    each candidate's ranking probability is adjusted so underperforming market families are deprioritised."""
     priced = priced if priced is not None else markets.priced_all(event, families)
     cands = [(k, v) for k, v in priced.items()
              if not v.get("cond") and minp <= v["prob"] <= maxp and mino <= v["odds"] < maxo]
     if not cands:
         return None
-    score = (lambda kv: kv[1]["prob"]) if by == "prob" else (lambda kv: kv[1]["ret"])
+    if by == "prob":
+        rank_probs = {}
+        if use_model:
+            from .poisson import rank_prob_all
+            rank_probs = rank_prob_all(priced)
+        if cal_adj:
+            from .calibrate import label_family
+            for k, v in cands:
+                base_p = rank_probs.get(k, v["prob"])
+                delta = cal_adj.get(label_family(k), 0.0)
+                rank_probs[k] = max(0.001, min(0.999, base_p + delta))
+        score = lambda kv: rank_probs.get(kv[0], kv[1]["prob"])
+    else:
+        score = lambda kv: kv[1]["ret"]
     k, v = max(cands, key=score)
     return {"pick": k, "odds": v["odds"], "prob": v["prob"], "ret": v["ret"], "family": v["family"],
             "refund_on": v.get("refund_on"), "mid": v["mid"], "spec": v["spec"], "oid": v["oid"],

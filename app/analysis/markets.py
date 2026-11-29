@@ -598,9 +598,9 @@ def classify_outcome(mid, spec, d, names=None):
 def _generic(d, names):
     """Outcome text with team names replaced by Home / Away, so one cached result serves every game."""
     home, away = names
-    if home and home in d:
+    if home and (d.strip() == home or (len(home) > 2 and home in d)):
         d = d.replace(home, "\x00H")
-    if away and away in d:
+    if away and (d.strip() == away or (len(away) > 2 and away in d)):
         d = d.replace(away, "\x00A")
     return d.replace("\x00H", "Home").replace("\x00A", "Away")
 

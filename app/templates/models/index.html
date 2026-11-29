@@ -1,0 +1,147 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}Models &amp; Backtest · CodeMatch{% endblock %}
+{% block body %}
+<h1>Independent Models &amp; Backtest (3.0)</h1>
+<p class="lede">Import multi-season historical results, validate Elo + Dixon–Coles chronologically against bookmaker odds, and scan upcoming matches (1X2, O/U 2.5, BTTS) for independent positive EV. Looking for lowest-margin SportyBet picks across all leagues? Use <a href="{{ url_for('leagues.singles') }}">Value Singles</a>.</p>
+{{ m.messages(msgs) }}
+
+<div class="cards">
+  <form method="post" action="{{ url_for('models.fetch') }}" class="card filters" style="flex:1;min-width:280px">
+    <b>Fetch Season from football-data.co.uk</b>
+    <div class="row">
+      <label>League
+        <select name="league_code">
+          {% for code, name in leagues_map.items() %}
+          <option value="{{ code }}" {{ 'selected' if code == bt_league }}>{{ code }} · {{ name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Season <input name="season" value="2425" size="5" title="e.g. 2425 for 2024/25, 2324 for 2023/24"></label>
+      <button>Fetch &amp; Import</button>
+    </div>
+    <p class="muted small">Downloads official CSV results, stats, and Pinnacle/market closing odds.</p>
+  </form>
+
+  <form method="post" action="{{ url_for('models.upload') }}" enctype="multipart/form-data" class="card filters" style="flex:1;min-width:280px">
+    <b>Upload / Paste CSV</b>
+    <div class="row">
+      <label>League
+        <select name="league_code">
+          {% for code, name in leagues_map.items() %}
+          <option value="{{ code }}" {{ 'selected' if code == bt_league }}>{{ code }} · {{ name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Season <input name="season" value="2425" size="5"></label>
+      <label>CSV File <input type="file" name="file" accept=".csv,text/csv"></label>
+      <button class="secondary">Import CSV</button>
+    </div>
+  </form>
+</div>
+
+<h2>Loaded Historical Data</h2>
+{% if summary %}
+<div class="scroll"><table>
+  <tr><th>League</th><th>Season</th><th class="num">Matches</th><th>From</th><th>To</th></tr>
+  {% for s in summary %}
+  <tr>
+    <td><b>{{ s.league_code }}</b> <span class="muted">{{ leagues_map.get(s.league_code, '') }}</span></td>
+    <td>{{ s.season }}</td>
+    <td class="num">{{ s.n }}</td>
+    <td class="muted">{{ s.first_date }}</td>
+    <td class="muted">{{ s.last_date }}</td>
+  </tr>
+  {% endfor %}
+</table></div>
+{% else %}
+<p class="muted">No historical matches imported yet. Fetch a season above (e.g. <code>E0</code> / <code>2425</code>) or upload a CSV to enable independent Elo &amp; Dixon–Coles backtesting.</p>
+{% endif %}
+
+{% if loaded_leagues %}
+<h2>Chronological Walk-Forward Backtest</h2>
+<form method="get" class="card filters">
+  <div class="row">
+    <label>League
+      <select name="league" onchange="this.form.requestSubmit()">
+        {% for code in loaded_leagues %}
+        <option value="{{ code }}" {{ 'selected' if code == bt_league }}>{{ code }} · {{ leagues_map.get(code, '') }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Warmup Matches <input name="warmup" type="number" min="5" max="200" value="{{ warmup }}" size="4"></label>
+    <label>Min EV (%) <input name="min_ev" type="number" step="0.5" min="0" max="50" value="{{ '%g'|format(min_ev) }}" size="4"></label>
+    <button>Run Backtest</button>
+  </div>
+</form>
+
+{% if report and report.n_eval > 0 %}
+<div class="figures">
+  {{ m.figure("Evaluated Matches", report.n_eval) }}
+  {{ m.figure("Model Brier", '%.4f'|format(report.model_brier), small=('vs Mkt ' ~ '%.4f'|format(report.market_brier)) if report.market_brier else None, cls='good' if report.beats_market_brier else 'warn') }}
+  {{ m.figure("Model Log-Loss", '%.4f'|format(report.model_logloss), small=('vs Mkt ' ~ '%.4f'|format(report.market_logloss)) if report.market_logloss else None, cls='good' if report.beats_market_logloss else 'warn') }}
+  {% if report.brier_skill_score is not none %}
+  {{ m.figure("Brier Skill Score", '%+.2f%%'|format(report.brier_skill_score * 100), cls='good' if report.brier_skill_score > 0 else 'bad') }}
+  {% endif %}
+  {{ m.figure("Simulated Bets", report.n_bets) }}
+  {% if report.flat_roi_pct is not none %}
+  {{ m.figure("Flat ROI", '%+.1f%%'|format(report.flat_roi_pct), cls='good' if report.flat_roi_pct > 0 else 'bad') }}
+  {% endif %}
+  {{ m.figure("Max Drawdown", '%.1f%%'|format(report.max_drawdown_pct)) }}
+  {% if report.avg_clv_pct is not none %}
+  {{ m.figure("Avg CLV", '%+.2f%%'|format(report.avg_clv_pct), cls='good' if report.avg_clv_pct > 0 else 'bad') }}
+  {% endif %}
+</div>
+<p class="muted">
+  Verdict:
+  {% if report.verdict == 'beats_market' %}<span class="pill good">Beats Market Baseline</span>
+  {% elif report.verdict == 'underperforms_market' %}<span class="pill bad">Underperforms Market Baseline</span>
+  {% else %}<span class="pill">Insufficient Sample (&lt; 30 matches)</span>{% endif %}
+</p>
+
+{% if report.calibration %}
+<div class="scroll"><table>
+  <tr><th>Predicted Range</th><th class="num">Outcomes</th><th class="num">Avg Predicted</th><th class="num">Actual Rate</th></tr>
+  {% for c in report.calibration %}
+  <tr>
+    <td>{{ c.range }}</td>
+    <td class="num">{{ c.n }}</td>
+    <td class="num">{{ c.pred_avg|pct(1) }}</td>
+    <td class="num">{{ c.actual_rate|pct(1) }}</td>
+  </tr>
+  {% endfor %}
+</table></div>
+{% endif %}
+{% elif report %}
+<p class="muted">{{ report.reason }}</p>
+{% endif %}
+{% endif %}
+
+<h2>Independent EV Value Scanner (Upcoming Matches)</h2>
+{% if ev_rows %}
+<div class="scroll"><table class="stack">
+  <tr>
+    <th>Match</th><th>Pick</th><th class="num">Odds</th><th class="num" title="Independent Elo + Dixon-Coles win probability (with market prior shrinkage)">Model Prob</th>
+    <th class="num" title="De-vigged implied probability from SportyBet odds">Market Prob</th><th class="num" title="Expected Value per 1 staked: (Model Prob * Odds) - 1">EV</th><th class="num" title="Recommended bankroll % (Quarter-Kelly, capped at 5%)">Quarter-Kelly</th><th>Status</th>
+  </tr>
+  {% for r in ev_rows %}
+  <tr>
+    <td><a href="{{ url_for('games.game', event_id=r.event_id) }}"><b>{{ r.match }}</b></a><br><span class="muted small">{{ r.tournament }} · {{ r.start_ms|kickoff }}</span></td>
+    <td><b>{{ r.pick }}</b></td>
+    <td class="num">{{ '%.2f'|format(r.odds) }}</td>
+    <td class="num"><b>{{ r.eff_prob|pct(1) }}</b></td>
+    <td class="num">{{ r.market_prob|pct(1) }}</td>
+    <td class="num {{ 'good' if r.ev > 0 else 'bad' }}"><b>{{ '%+.1f%%'|format(r.ev * 100) }}</b></td>
+    <td class="num">{{ '%.2f%%'|format(r.kelly_frac * 100) }}</td>
+    <td>
+      {% if r.is_value %}<span class="pill good">Value ({{ r.confidence }})</span>
+      {% elif r.extreme_disagreement %}<span class="pill bad">Blocked (&gt;18pp gap)</span>
+      {% else %}<span class="pill muted">{{ r.confidence }} sample</span>{% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+</table></div>
+{% else %}
+<p class="muted">No upcoming SportyBet matches with matching historical team data found yet.</p>
+{% endif %}
+{% endblock %}

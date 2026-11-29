@@ -1,22 +1,26 @@
-# CodeMatch
+# CodeMatch `v3.0`
 
-**Quantitative Sports Betting Intelligence & High-Frequency Accumulator Engineering Platform**
+**Quantitative Sports Odds Analytics & Accumulator Optimization Platform**
 
-CodeMatch is an institutional-grade sports betting analytics and accumulator auditing engine. It reverses bookmaker overrounds, calculates exact multi-market joint probabilities, identifies toxic high-margin accumulator legs, and constructs mathematically optimal parlays and value singles using bookmaker pricing data.
+CodeMatch is a quantitative sports-odds analytics and accumulator auditing platform. It analyzes bookmaker overrounds, performs outcome-based probability analysis for supported market combinations, flags high-margin accumulator legs, and constructs high-estimated-probability parlays and value singles under configurable odds constraints.
 
-Unlike conventional betting tools that offer ungrounded "tips", CodeMatch applies quantitative financial principles — **Kelly criterion bankroll management, closing line value (CLV) regression, combinatorial knapsack optimization, and time-staggered hedging** — to maximize expected return and minimize house drag.
+Rather than offering ungrounded "tips", CodeMatch applies quantitative analysis — **Kelly-based stake calculation, historical CLV tracking, combinatorial knapsack search, and time-staggered accumulator construction** — to model expected return and minimize compounded house drag.
 
-The application never directly scrapes or attacks SportyBet servers. Data ingestion operates entirely client-side via a sandboxed, zero-dependency browser bookmarklet (**CodeMatch Bridge**) authenticated with constant-time secret tokens.
+Data ingestion operates client-side via a zero-dependency browser bookmarklet (**CodeMatch Bridge**) authenticated with constant-time token verification (`CODEMATCH_ALLOWED_HOSTS` controls host authorization locally, and should be scoped to your domain in cloud deployments).
 
 ---
 
 ## Technical Stack & Architecture
 
 - **Backend:** Python 3.12, Flask, Werkzeug, NumPy (vectorized odds & combinatorial searches).
-- **Data Persistence:** SQLite3 with Write-Ahead Logging (`PRAGMA journal_mode=WAL`), memory temp stores, and sub-10ms query execution across 276 leagues.
+- **Data Persistence:** SQLite3 with Write-Ahead Logging (`PRAGMA journal_mode=WAL`), memory temp stores, and fast local queries across imported leagues.
 - **Frontend:** Pure HTML5, Jinja2, Vanilla CSS3 (custom design system with light/night pitch dark mode, zero frontend frameworks or heavy dependencies).
-- **Security:** Strict Host authorization (`ALLOWED_HOSTS`), DNS rebinding mitigation, origin validation, CSRF protections, and sandboxed client-side bridge.
-- **Quality Assurance:** 100% test pass rate across 170 unit and integration tests (`pytest`).
+- **Security:** Host authorization (`ALLOWED_HOSTS`), DNS rebinding mitigation, origin validation, CSRF protections, and client-side bridge token checks.
+- **Quality Assurance:** Automated unit and integration test suite (`pytest`, 192+ tests covering market logic, brute-force optimizer checks, security, UI routes, independent prediction, backtesting, and EV detection).
+- **Independent Prediction Engine:** Elo ratings and Dixon-Coles Poisson model (`app/analysis/elo.py`, `app/analysis/dc_model.py`) produce match-outcome probabilities derived independently of bookmaker prices, enabling genuine `EV = p×O − 1` value detection.
+- **Historical Data Foundation:** `football-data.co.uk` CSV importer (`app/sources/football_data/`) with idempotent upserts, 12 leagues, and a leak-free chronological feature store (`app/analysis/features.py`).
+- **Walk-Forward Backtesting:** Chronological hold-out backtester (`app/analysis/backtest.py`) with incremental O(N) Elo, Brier score, log-loss, Brier Skill Score, flat ROI, and max drawdown — no look-ahead bias.
+- **Correlation-Aware Accumulators:** `app/analysis/acca.py` detects same-match contradictions and DC-score-matrix correlations before combining legs, with an EV ≥ 0.02 and total odds ≤ 15× cap.
 
 ### System Architecture Diagram
 
@@ -115,34 +119,52 @@ Categorizes selections by bookmaker implied probability:
 
 ---
 
+## CodeMatch 3.0 Architecture
+
+CodeMatch v3.0 adds an **independent prediction layer** so value detection is based on the platform's own models, not bookmaker-derived probabilities.
+
+### Five-Phase Quantitative Pipeline
+
+| Phase | Module | What it does |
+|---|---|---|
+| **1 — Data Foundation** | `app/sources/football_data/`, `app/analysis/features.py` | Imports `football-data.co.uk` CSVs (12 leagues, gzip), normalises team names via 50+ aliases, builds a leak-free chronological feature store |
+| **2 — Independent Prediction** | `app/analysis/elo.py`, `app/analysis/dc_model.py` | Elo ratings (home +65, goal-diff K-factor) + Dixon-Coles attack/defense model (exponential decay ξ=0.0025, Empirical-Bayes shrinkage, rest-day adjustment ±4%) |
+| **3 — Value Detection** | `app/analysis/value.py` | `EV = p×O − 1` with market-prior shrinkage, extreme-disagreement guard (>18pp blocks Kelly), Quarter-Kelly (capped 5%) |
+| **4 — Accumulator Intelligence** | `app/analysis/acca.py` | Same-match contradiction bitmask + DC score-matrix correlation, `max_total_odds=15×`, `min_ev=0.02`, `max_per_league=2` |
+| **5 — Backtesting** | `app/analysis/backtest.py` | Walk-forward chronological hold-out: incremental O(N) Elo, Brier score, log-loss, Brier Skill Score, flat ROI, max drawdown, avg CLV |
+
+The `/models/` route (`app/routes/models.py`) exposes this full pipeline — CSV import, backtest figures, calibration table, and EV scanner — in one dedicated UI.
+
+---
+
 ## Core Capabilities
 
 ### 1. Custom Parlay Generation Suite (`/leagues/parlay`)
-Builds slips algorithmically using four distinct mathematical optimization strategies:
-- **Target Odds Optimizer:** Dynamic knapsack algorithm that scans thousands of available market permutations across selected leagues to find the combination of legs that reaches an exact target multiplier (e.g. 3.0x, 10.0x) with the absolute highest joint probability $\prod P(\text{leg}_i)$.
-- **Time-Staggered Hedging Engine:** Constructs chronological accumulator chains with guaranteed kickoff intervals ($\ge 90$ minutes). Because earlier games conclude before later ones start, users can lock in guaranteed risk-free profits via bookmaker early cash-out checkpoints.
-- **Zone-Structured Portfolio Builder:** Allocates risk using institutional financial portfolio theory:
-  - *Barbell Portfolio:* 80% high-probability anchors ($P > 0.82$) paired with 20% high-leverage multipliers.
+Builds slips algorithmically using four selection strategies:
+- **Target Odds Optimizer:** Dynamic knapsack algorithm that searches available candidate picks across selected leagues to find the highest-estimated-probability combination (independence-based estimate, at most one leg per match) whose total odds meet or exceed a target multiplier (e.g. 3.0x, 10.0x).
+- **Time-Staggered Accumulator Construction:** Constructs chronological accumulator chains with configurable kickoff intervals ($\ge 90$ minutes) so earlier legs settle before later ones kick off, enabling optional cash-out or manual hedging decisions.
+- **Zone-Structured Portfolio Builder:** Rule-based portfolio construction strategies:
+  - *Barbell / Anchor-Engine:* High-probability anchors paired with higher-odds multipliers.
   - *Core-Satellite System:* Conservative match selections balanced by targeted alternative lines.
-- **Round-Robin & Systems Generator:** Automatic combinatorial expansion ($\binom{N}{2}, \binom{N}{3}$, etc.) into Doubles, Trebles, and Trixie covers, ensuring profit even if 1 or 2 legs fail.
+- **Round-Robin & Systems Generator:** Combinatorial expansion ($\binom{N}{2}, \binom{N}{3}$, etc.) into Doubles, Trebles, and system covers with break-even scenario modeling.
 
 ### 2. Global Batch Code Surgeon & Multi-Code Audit (`/codes/batch-surgeon`)
-Multi-leg accumulators rapidly compound the bookmaker's house edge ($1 - \prod (1 - m_i)$). A 10-leg slip where each leg carries an 8% margin surrenders **56.6%** of its stake to the house.
-- **Toxicity Grading:** Scans all saved booking codes and grades them from **Grade A** (healthy, low margin) to **Grade F** (toxic, extreme negative expected return).
-- **Automated Leg Curing:** Detects individual "toxic legs" (house margin $>9\%$ or win probability $<50\%$) and swaps them for safer, high-probability alternatives on the same match (e.g. replacing a high-variance Correct Score with Double Chance or Alternative Total) while maintaining code integrity.
-- **Joint Probability Boost:** Computes before-and-after win probability increases and dispatches cured codes back to SportyBet in 1 click.
+Under the independent-leg expected-return model, multi-leg accumulators compound bookmaker margin ($1 - \prod (1 - m_i)$). For example, a 10-leg slip where each leg carries an 8% margin has an estimated expected payout of **43.4%** per unit staked (an estimated expected loss of **56.6%**).
+- **Toxicity Grading:** Scans all saved booking codes and grades them from **Grade A** (low margin) to **Grade F** (high estimated expected drag).
+- **Automated Leg Curing:** Detects individual high-drag legs (house margin $>9\%$ or win probability $<50\%$) and swaps them for safer, higher-probability alternatives on the same match (e.g. replacing a high-variance Correct Score with Double Chance or Alternative Total) while maintaining code integrity.
+- **Joint Probability Boost:** Computes before-and-after independence-based win probability increases and dispatches cured codes back to SportyBet in 1 click.
 
-### 3. Value Singles Scanner (`/leagues/singles`)
-The quantitative advantage alternative to high-margin accumulators. Finds single-match markets where bookmaker overround is minimal (highest expected return / back per 1 staked):
-- Multi-factor sorting: **Highest Chance (most likely)**, **Smallest House Margin**, **Highest Odds**, and **Soonest Kick-off**.
-- Advanced market filters: Handicap, Corners, Bookings, GG/NG, Halves, and Totals (with toggles to exclude extreme alternative unders).
-- **Quarter-Kelly Staking:** Automatically calculates the mathematically optimal cash stake size for your bankroll:
-  $$f^* = 0.25 \times \frac{b p - q}{b}$$
+### 3. Value Singles Scanner & EV Scanner (`/leagues/singles`, `/models/`)
+Finds single-match markets where bookmaker overround is minimal (highest expected return / back per 1 staked):
+- **Multi-factor sorting:** **Sharp Signal**, **Highest Chance**, **Smallest House Margin**, **Highest Odds**, and **Soonest Kick-off**.
+- Advanced market filters: Handicap, Corners, Bookings, GG/NG, Halves, and Totals.
+- **Quarter-Kelly Stake Calculation:** `f* = 0.25 × (bp − q) / b`
+- **Independent EV Scanner (`/models/`):** When historical data has been imported, the EV scanner flags 1X2, O/U 2.5, and BTTS selections where `EV = p×O − 1 > 0` using the platform's own Elo/DC probabilities — not bookmaker-derived prices.
 
 ### 4. Closing Line Value (CLV) & Personal Calibration Engine (`/results/`)
-- **Closing Line Value (CLV) Tracker:** Compares your placed odds against the bookmaker's closing price at kickoff. Consistently beating the closing line (+CLV) provides empirical proof of positive expectation independent of short-term variance.
-- **Calibration Engine & Significance Gate:** Tests your empirical win rate against bookmaker probabilities across each market family with a 95% Wilson score confidence interval, applying a statistical threshold ($N \ge 50$) to prevent false precision.
-- **Account Longevity Shield:** Suggests whole-number stake rounding and alerts against single-market over-concentration ($>60\%$) to evade bookmaker algorithmic profiling and account restrictions.
+- **Closing Line Value (CLV) Tracker:** Compares placed odds against the last recorded odds before kickoff to evaluate price quality over time.
+- **Calibration Engine & Significance Gate:** Benchmarks empirical win rates against bookmaker probabilities across each market family with a 95% Wilson score confidence interval, applying a statistical threshold ($N \ge 50$) to prevent small-sample overconfidence.
+- **Risk & Concentration Monitoring:** Tracks single-market concentration ($>60\%$) and bankroll thresholds.
 
 ### 5. Automated Results & Predictions Settlement Hub (`/results/settlement`)
 - **Scoreline Settlement Engine:** Ingests completed match scorelines and automatically determines winning/losing outcomes across all placed and saved bets.
@@ -153,10 +175,10 @@ The quantitative advantage alternative to high-margin accumulators. Finds single
 - **Trending Slip Curation:** Displays public SportyBet booking codes filtered and ranked by community popularity, win probability, or expected return.
 - **Toxicity Badges & Health Scoring:** Immediately flags community tickets carrying Grade D or Grade F house margins before betting.
 - **Crowd Consensus Generator:** Synthesizes the most popular selections across all active community slips into an optimized consensus ticket, with **No Unders** and **Min Return** value filtering.
-- **Combined Quantitative Signals (`Sharp Signal`):**
-  - **Implied Poisson Goal Model (`app/analysis/poisson.py`):** Derives implied team expected goals ($\lambda_{\text{home}}, \lambda_{\text{away}}$) from SportyBet's own 1X2 and Over/Under 2.5 lines to flag model-backed picks and warn on traps without external APIs.
+- **Combined Quantitative Signals (`Sharp Signal` — v2.1):**
+  - **Dixon-Coles Implied Poisson Engine (`app/analysis/poisson.py`):** Fits team expected goals ($\lambda_{\text{home}}, \lambda_{\text{away}}$) from de-vigged `1 / odds` on the 1X2 and Over/Under 2.5 lines with a Dixon-Coles low-score correlation ($\rho = -0.11$), plus direct 1st-half fitting (`_fit_half_event`) when 1H main lines are present. Re-prices all Totals/Unders, Team Totals, Asian & European Handicaps, Combos, and 1H/2H markets onto one unbiased `rank_prob` surface, and normalizes `1 / odds` across complete non-goal markets (Corners, Bookings, Stats) via `_devig_by_market`—automatically stripping bookmaker probability padding without requiring historical results—and feeds directly into `target.py`, `picks.py`, `flow.py`, `consensus.py`, and `parlay_builder.py`.
   - **Steam + Value Combo:** Badges and ranks picks where odds shortened since first import while retaining low house margin.
-  - **Calibration-Adjusted Ranking:** Feeds settled market-family performance back into pick scoring.
+  - **Calibration-Adjusted Ranking:** Optionally layers settled market-family performance (`calibrate.py`) on top of `rank_prob`.
 - **Rollover Tracker (`/rollover`):** Step-by-step rolling bankroll ladder with live step projection, win/bust tracking, and direct links to `No Unders` Value Singles.
 
 ---
@@ -268,6 +290,12 @@ The platform is organized around a persistent, responsive **Sidebar Navigation**
 ### 5. System
 - **🔄 Sync & Bookmark (`/import/`):** Sandboxed browser bridge installation (with 400ms pause and pipelined async uploads for 4x faster fetching), HAR/JSON file import, and database maintenance.
 - **📖 Master Guide (`/codes/guide`):** Complete mathematical and architectural reference manual.
+
+### 6. Models & Backtest (`/models/`)
+- **📥 Historical Data Import:** Download from `football-data.co.uk` by season/league or paste CSV directly.
+- **📊 Backtest Report:** Walk-forward Elo + Dixon-Coles chronological backtester — Brier score, log-loss, Brier Skill Score, flat ROI, max drawdown, avg CLV, and `beats_market` / `underperforms_market` verdict.
+- **🎯 Calibration Table:** Per-probability-bucket empirical win rate vs model prediction.
+- **⚡ Independent EV Scanner:** Flags 1X2, O/U 2.5, and BTTS markets where `EV = p×O − 1 > 0` using the platform's own models — zero reliance on bookmaker pricing for probability input.
 Two legs on the same game are both kept, and their joint chance is worked out together rather than multiplied: exactly
 when one implies the other, when they contradict, or when the combination is itself a priced market; otherwise it's
 an estimate and the review says so.
@@ -456,12 +484,13 @@ run.py                  starts the app
 app/
   __init__.py           create_app(), template filters
   config.py             database path and upload limits
-  db.py                 schema, upgrades from older databases
+  db.py                 schema, upgrades from older databases (incl. v3.0 historical tables)
   store.py              saving and loading games, codes, price history, each game's priced picks
   sources/sportybet/    the only part that knows about SportyBet
     parse.py            reads its responses
     snippets.py         what each fetch asks SportyBet for: the console code and the CodeMatch button
     importer.py         uploads, pastes, HAR files
+  sources/football_data/  football-data.co.uk CSV importer (12 leagues, gzip, idempotent)
   analysis/             pure computation, independent of the source
     markets.py          which scorelines each pick wins on
     alternatives.py     safer and riskier picks
@@ -472,11 +501,19 @@ app/
     consensus.py        fixtures shared across codes, common-ground picks
     target.py           the highest-chance code for a given total odds (and a maximum number of selections)
     bettypes.py         bet types for the screener, reliable chances, whole-market margins
-  routes/               one file per section: codes, leagues, games, results, imports
+    features.py         leak-free chronological feature store for historical matches
+    elo.py              independent Elo ratings with home advantage and goal-diff K-factor
+    dc_model.py         Dixon-Coles attack/defense model (time-decay, Empirical-Bayes, rest-day adj.)
+    value.py            EV = p×O − 1 value detection with market-prior shrinkage and Kelly sizing
+    acca.py             correlation-aware accumulator builder with contradiction detection
+    backtest.py         walk-forward chronological backtester (Brier, log-loss, ROI, drawdown)
+  routes/               one file per section: codes, leagues, games, results, imports, models
                         bridge.py: the CodeMatch button's link to the app
+                        models.py: /models/ blueprint (import, backtest, EV scanner)
   templates/            the pages
+    models/index.html   Models & Backtest UI
   static/css/           styles (light and dark)
-tests/                  pytest suite, using a real Arsenal v Leeds response
+tests/                  pytest suite — 192 tests (market models, prediction, backtesting, UI)
 scripts/analyse_game.py look at one saved game from the command line
 data/                   the database (not committed)
 ```

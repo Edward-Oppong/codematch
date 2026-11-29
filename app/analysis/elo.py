@@ -1,0 +1,79 @@
+"""Independent Elo Rating Engine for football (CodeMatch 3.0 — Phase 2).
+
+Computes team Elo ratings chronologically from `historical_matches` strictly before
+`before_date`, using zero bookmaker odds.
+"""
+import math
+
+from .features import normalize_team
+
+BASE_ELO = 1500.0
+HOME_ADV = 65.0
+K_BASE = 24.0
+
+
+def _expected_score(diff: float) -> float:
+    return 1.0 / (1.0 + 10.0 ** (-diff / 400.0))
+
+
+def _k_factor(goal_diff: int) -> float:
+    gd = abs(goal_diff)
+    if gd <= 1:
+        return K_BASE
+    if gd == 2:
+        return K_BASE * 1.5
+    return K_BASE * (1.75 + (gd - 3) * 0.125)
+
+
+def compute_ratings(con, league_code: str | None = None, before_date: str | None = None) -> dict[str, float]:
+    """Replay historical matches chronologically to compute current Elo ratings."""
+    clauses = []
+    params = []
+    if league_code:
+        clauses.append("league_code = ?")
+        params.append(league_code)
+    if before_date:
+        clauses.append("match_date < ?")
+        params.append(before_date)
+    where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+    rows = con.execute(
+        f"SELECT home_team, away_team, fthg, ftag FROM historical_matches {where} ORDER BY match_date ASC, id ASC",
+        params,
+    ).fetchall()
+
+    ratings: dict[str, float] = {}
+    for r in rows:
+        h, a = r["home_team"], r["away_team"]
+        rh = ratings.get(h, BASE_ELO)
+        ra = ratings.get(a, BASE_ELO)
+        exp_h = _expected_score((rh + HOME_ADV) - ra)
+        gd = r["fthg"] - r["ftag"]
+        actual_h = 1.0 if gd > 0 else (0.5 if gd == 0 else 0.0)
+        k = _k_factor(gd)
+        delta = k * (actual_h - exp_h)
+        ratings[h] = rh + delta
+        ratings[a] = ra - delta
+    return ratings
+
+
+def predict_1x2(
+    ratings: dict[str, float],
+    home_team: str,
+    away_team: str,
+    con=None,
+    home_adv: float = HOME_ADV,
+) -> tuple[float, float, float]:
+    """Convert Elo difference into independent (p_home, p_draw, p_away) probabilities."""
+    h = normalize_team(home_team, con)
+    a = normalize_team(away_team, con)
+    rh = ratings.get(h, BASE_ELO)
+    ra = ratings.get(a, BASE_ELO)
+    diff = (rh + home_adv) - ra
+    exp_h = _expected_score(diff)
+    # Draw probability peaks around ~0.27 when teams are evenly matched (diff=0)
+    # and decays smoothly as one side becomes heavily favoured.
+    p_draw = 0.27 * math.exp(-((diff / 350.0) ** 2))
+    p_home = max(0.001, exp_h - 0.5 * p_draw)
+    p_away = max(0.001, (1.0 - exp_h) - 0.5 * p_draw)
+    s = p_home + p_draw + p_away
+    return round(p_home / s, 5), round(p_draw / s, 5), round(p_away / s, 5)

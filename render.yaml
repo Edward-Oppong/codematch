@@ -6,6 +6,7 @@ services:
     buildCommand: pip install -r requirements.txt
     startCommand: gunicorn run:app --bind 0.0.0.0:$PORT --workers 2 --threads 4 --timeout 120
     envVars:
+      # Security: replace "*" with your exact Render hostname (e.g. codematch.onrender.com) in production
       - key: CODEMATCH_ALLOWED_HOSTS
         value: "*"
       - key: PYTHON_VERSION

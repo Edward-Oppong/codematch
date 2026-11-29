@@ -277,3 +277,35 @@ def calibration_adjustments(settled_legs: list, min_n: int = 15) -> dict[str, fl
             # Clamp adjustment to [-0.15, +0.10] so one small streak doesn't dominate
             out[r["family"]] = max(-0.15, min(0.10, round(r["edge_pct"] / 100.0, 4)))
     return out
+
+
+# ---------------------------------------------------------------------------
+# Calibration helpers for pick ranking
+# ---------------------------------------------------------------------------
+
+def label_family(label: str) -> str:
+    """Map a priced-pick label like 'Total: Over 2.5' or 'BTTS: Yes' to a
+    calibration family (the same strings returned by market_edge).
+    Uses the prefix before the first ': ' as the market name."""
+    prefix = label.split(": ", 1)[0]
+    return _market_family(prefix)
+
+
+def apply_cal_adj(candidates: list, adj: dict) -> list:
+    """Stamp each candidate with 'rank_prob' = prob + calibration adjustment,
+    clamped to [0.001, 0.999].  rank_prob is used for pick ranking only;
+    the original prob is preserved for display.
+
+    adj: {family_string: float} as returned by calibration_adjustments().
+    Mutates candidates in-place and returns the list for chaining.
+    """
+    if not adj:
+        return candidates
+    for c in candidates:
+        label = c.get("label") or c.get("pick") or ""
+        fam = label_family(label)
+        delta = adj.get(fam, 0.0)
+        if delta != 0.0:
+            raw = c.get("prob") or 0.0
+            c["rank_prob"] = max(0.001, min(0.999, raw + delta))
+    return candidates

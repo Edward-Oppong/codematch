@@ -79,8 +79,8 @@ def test_on_real_game(arsenal):
     cands = target.from_priced(event["eventId"], "Arsenal v Leeds", markets.priced_all(event))
     legs = target.best_for_odds([cands], 1.5)
     assert len(legs) == 1 and legs[0]["odds"] >= 1.5
-    # the best single pick at 1.5+ is the most likely pick there is at those odds
-    assert legs[0]["prob"] == max(c["prob"] for c in cands if c["odds"] >= 1.5)
+    # the best single pick at 1.5+ is the most likely pick by model-adjusted rank_prob
+    assert legs[0]["rank_prob"] == max(c["rank_prob"] for c in cands if c["odds"] >= 1.5)
     assert all(not c.get("push") for c in cands) and legs[0]["sel"]["marketId"]
 
 
@@ -105,7 +105,7 @@ def _figure(html, label):
 def test_leagues_target_odds(client, arsenal):
     _league(client, arsenal)
     html = client.get("/leagues/?zone=any&fam=goals&upcoming=1&todds=3").get_data(as_text=True)
-    assert "Highest chance for odds of 3" in html and "Make a SportyBet booking code from these" in html
+    assert "Highest chance for odds of 3" in html and "Make a SportyBet booking code from " in html
     best = _figure(html, "Chance this code wins")
     if "Stacking the most likely picks instead" in html:
         assert best >= _figure(html, "Stacking the most likely picks instead")

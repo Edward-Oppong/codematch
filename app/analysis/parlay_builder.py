@@ -14,6 +14,18 @@ from . import flow, target
 from .picks import zone
 
 
+def _rp(c: Dict[str, Any]) -> float:
+    """Ranking probability: Poisson/calibration-adjusted when available, else raw prob."""
+    return c.get("rank_prob") or c.get("prob") or 0.0
+
+
+def _rret(c: Dict[str, Any]) -> float:
+    """Ranking expected return: odds * rank_prob when rank_prob is present, else raw ret."""
+    if c.get("rank_prob") is not None and c.get("odds"):
+        return c["odds"] * c["rank_prob"]
+    return c.get("ret") or 0.0
+
+
 def _clean_candidates(games: List[List[Dict[str, Any]]], min_chance: float = 0.0) -> List[List[Dict[str, Any]]]:
     """Ensure candidates are normalized, valid, have positive odds and meet minimum probability."""
     clean = []
@@ -83,10 +95,10 @@ def build_time_staggered(
     if not clean:
         return {"legs": [], "totals": None, "timeline": [], "n_available": 0}
 
-    # Extract best candidate from each fixture (highest expected return / probability)
+    # Extract best candidate from each fixture (highest model-adjusted expected return / probability)
     best_per_game = []
     for g in clean:
-        best_cand = max(g, key=lambda c: (c.get("ret", 0.0), c.get("prob", 0.0)))
+        best_cand = max(g, key=lambda c: (_rret(c), _rp(c)))
         start_ms = best_cand.get("start_ms") or 0
         if start_ms > 0:
             best_per_game.append(best_cand)
@@ -222,8 +234,8 @@ def build_zone_structured(
                 if min_o <= c["odds"] <= max_o and (c.get("prob") or 0) >= min_p:
                     tier_candidates.append({**c, "tier_name": tier["name"]})
 
-        # Rank candidates by Expected Return, then probability
-        tier_candidates.sort(key=lambda c: (-(c.get("ret") or 0), -(c.get("prob") or 0)))
+        # Rank candidates by model-adjusted Expected Return, then probability
+        tier_candidates.sort(key=lambda c: (-_rret(c), -_rp(c)))
 
         for c in tier_candidates:
             if c["event_id"] not in used_event_ids:
@@ -269,11 +281,11 @@ def build_round_robin(
     # Extract 1 best pick per game
     pool_candidates = []
     for g in clean:
-        best_cand = max(g, key=lambda c: (c.get("ret", 0.0), c.get("prob", 0.0)))
+        best_cand = max(g, key=lambda c: (_rret(c), _rp(c)))
         pool_candidates.append(best_cand)
 
-    # Sort by probability descending to pick the strongest M games
-    pool_candidates.sort(key=lambda c: (-(c.get("prob") or 0), -(c.get("ret") or 0)))
+    # Sort by model-adjusted probability descending to pick the strongest M games
+    pool_candidates.sort(key=lambda c: (-_rp(c), -_rret(c)))
     selected_pool = pool_candidates[:max(3, min(pool_size, 8))]
 
     m = len(selected_pool)

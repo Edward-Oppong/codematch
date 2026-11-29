@@ -66,6 +66,69 @@ CREATE TABLE IF NOT EXISTS rollover_steps(
 CREATE INDEX IF NOT EXISTS rollover_steps_rid ON rollover_steps(rollover_id);
 """
 
+HIST_SCHEMA = """
+CREATE TABLE IF NOT EXISTS historical_matches(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    source TEXT DEFAULT 'football-data',
+    league_code TEXT NOT NULL,
+    season TEXT NOT NULL,
+    match_date TEXT NOT NULL,
+    home_team TEXT NOT NULL,
+    away_team TEXT NOT NULL,
+    fthg INTEGER NOT NULL,
+    ftag INTEGER NOT NULL,
+    hthg INTEGER,
+    htag INTEGER,
+    hs INTEGER,
+    as_ INTEGER,
+    hst INTEGER,
+    ast INTEGER,
+    hc INTEGER,
+    ac INTEGER,
+    hy INTEGER,
+    ay INTEGER,
+    hr INTEGER,
+    ar INTEGER,
+    odds_h REAL,
+    odds_d REAL,
+    odds_a REAL,
+    odds_o25 REAL,
+    odds_u25 REAL,
+    close_h REAL,
+    close_d REAL,
+    close_a REAL,
+    UNIQUE(league_code, match_date, home_team, away_team)
+);
+CREATE INDEX IF NOT EXISTS hist_league_date ON historical_matches(league_code, match_date);
+CREATE INDEX IF NOT EXISTS hist_teams ON historical_matches(home_team, away_team);
+CREATE INDEX IF NOT EXISTS hist_date ON historical_matches(match_date);
+
+CREATE TABLE IF NOT EXISTS team_aliases(
+    alias TEXT PRIMARY KEY,
+    canonical_name TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS model_predictions(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    model_name TEXT NOT NULL,
+    event_id TEXT,
+    league_code TEXT,
+    match_date TEXT NOT NULL,
+    home_team TEXT NOT NULL,
+    away_team TEXT NOT NULL,
+    market TEXT NOT NULL,
+    outcome TEXT NOT NULL,
+    model_prob REAL NOT NULL,
+    market_prob REAL,
+    odds REAL,
+    actual_outcome INTEGER,
+    created_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS mp_model_date ON model_predictions(model_name, match_date);
+"""
+
+SCHEMA = SCHEMA + HIST_SCHEMA
+
 
 def _ensure_schema(con):
     """Create schema on fresh database and run upgrades if needed."""
@@ -107,6 +170,7 @@ def _before_schema(con):
 
 def _upgrade(con):
     """Bring a database from the single-file version of the app up to date."""
+    con.executescript(HIST_SCHEMA)
     have = {r["name"] for r in con.execute("PRAGMA table_info(selections)")}
     for col, typ in (("market_id", "TEXT"), ("specifier", "TEXT"), ("outcome_id", "TEXT"),
                      ("prob", "REAL"), ("pick_type", "TEXT")):

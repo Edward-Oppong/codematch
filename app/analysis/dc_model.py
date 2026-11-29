@@ -1,0 +1,158 @@
+"""Independent Dixon-Coles Attack/Defense Goal Model (CodeMatch 3.0 — Phase 2).
+
+Fits team attack and defense strengths directly from `historical_matches` strictly
+before `before_date`, with exponential time-decay weighting and shrinkage toward
+league-average rates. Uses zero bookmaker odds.
+"""
+import datetime
+import math
+
+from . import poisson
+from .features import normalize_team
+
+
+def fit_league_model(
+    con,
+    league_code: str,
+    before_date: str,
+    xi: float = 0.0025,
+    reg: float = 1.5,
+    iters: int = 25,
+) -> dict | None:
+    """Fit independent team attack/defense strengths for `league_code` strictly before `before_date`."""
+    rows = con.execute(
+        """SELECT match_date, home_team, away_team, fthg, ftag
+           FROM historical_matches
+           WHERE league_code = ? AND match_date < ?
+           ORDER BY match_date ASC""",
+        (league_code, before_date),
+    ).fetchall()
+    if not rows:
+        return None
+
+    ref = datetime.date.fromisoformat(before_date)
+    matches = []
+    teams = set()
+    team_counts = {}
+    w_sum = hg_sum = ag_sum = 0.0
+    for r in rows:
+        days = max(0, (ref - datetime.date.fromisoformat(r["match_date"])).days)
+        w = math.exp(-xi * days)
+        h, a = r["home_team"], r["away_team"]
+        hg, ag = float(r["fthg"]), float(r["ftag"])
+        matches.append((h, a, hg, ag, w))
+        teams.add(h)
+        teams.add(a)
+        team_counts[h] = team_counts.get(h, 0) + 1
+        team_counts[a] = team_counts.get(a, 0) + 1
+        w_sum += w
+        hg_sum += w * hg
+        ag_sum += w * ag
+
+    if w_sum <= 0 or not teams:
+        return None
+
+    mu_h = max(0.3, hg_sum / w_sum)
+    mu_a = max(0.3, ag_sum / w_sum)
+
+    att = {t: 1.0 for t in teams}
+    def_ = {t: 1.0 for t in teams}
+
+    for _ in range(iters):
+        att_num = {t: reg for t in teams}
+        att_den = {t: reg for t in teams}
+        for h, a, hg, ag, w in matches:
+            att_num[h] += w * hg
+            att_den[h] += w * mu_h * def_[a]
+            att_num[a] += w * ag
+            att_den[a] += w * mu_a * def_[h]
+        for t in teams:
+            att[t] = att_num[t] / max(1e-6, att_den[t])
+        mean_att = sum(att.values()) / len(att)
+        if mean_att > 0:
+            for t in teams:
+                att[t] /= mean_att
+
+        def_num = {t: reg for t in teams}
+        def_den = {t: reg for t in teams}
+        for h, a, hg, ag, w in matches:
+            def_num[h] += w * ag
+            def_den[h] += w * mu_a * att[a]
+            def_num[a] += w * hg
+            def_den[a] += w * mu_h * att[h]
+        for t in teams:
+            def_[t] = def_num[t] / max(1e-6, def_den[t])
+
+    # Empirical-Bayes shrinkage toward 1.0 for low-sample teams (prevents 1-2 match extremes)
+    for t in teams:
+        n_t = team_counts.get(t, 0)
+        shrink = n_t / (n_t + 4.0)
+        att[t] = min(max(shrink * att[t] + (1.0 - shrink) * 1.0, 0.35), 2.8)
+        def_[t] = min(max(shrink * def_[t] + (1.0 - shrink) * 1.0, 0.35), 2.8)
+
+    return {
+        "league_code": league_code,
+        "before_date": before_date,
+        "n_matches": len(matches),
+        "mu_h": round(mu_h, 4),
+        "mu_a": round(mu_a, 4),
+        "att": att,
+        "def": def_,
+        "team_counts": team_counts,
+    }
+
+
+def predict_lambdas(model: dict, home_team: str, away_team: str, con=None) -> tuple[float, float]:
+    """Return independent expected goals (lh, la) for a matchup."""
+    h = normalize_team(home_team, con)
+    a = normalize_team(away_team, con)
+    att_h = model["att"].get(h, 1.0)
+    def_h = model["def"].get(h, 1.0)
+    att_a = model["att"].get(a, 1.0)
+    def_a = model["def"].get(a, 1.0)
+    lh = min(max(model["mu_h"] * att_h * def_a, 0.15), 4.5)
+    la = min(max(model["mu_a"] * att_a * def_h, 0.15), 4.5)
+    return round(lh, 4), round(la, 4)
+
+
+def rest_adjusted_lambdas(
+    lh: float,
+    la: float,
+    home_rest: int | None = None,
+    away_rest: int | None = None,
+) -> tuple[float, float]:
+    """Apply a mild fatigue adjustment (-4% scoring rate) when one side has <=3 rest days
+    against an opponent with >=6 rest days."""
+    if home_rest is not None and away_rest is not None:
+        if home_rest <= 3 and away_rest >= 6:
+            lh *= 0.96
+        elif away_rest <= 3 and home_rest >= 6:
+            la *= 0.96
+    return round(min(max(lh, 0.15), 4.5), 4), round(min(max(la, 0.15), 4.5), 4)
+
+
+def predict_fit(
+    model: dict,
+    home_team: str,
+    away_team: str,
+    con=None,
+    home_rest: int | None = None,
+    away_rest: int | None = None,
+) -> dict:
+    """Return a fit dict compatible with poisson.model_prob()."""
+    lh, la = predict_lambdas(model, home_team, away_team, con=con)
+    lh, la = rest_adjusted_lambdas(lh, la, home_rest=home_rest, away_rest=away_rest)
+    return {"lh": lh, "la": la, "total_xg": round(lh + la, 2)}
+
+
+def predict_1x2(model: dict, home_team: str, away_team: str, con=None) -> tuple[float, float, float]:
+    """Return independent Dixon-Coles (p_home, p_draw, p_away) probabilities."""
+    lh, la = predict_lambdas(model, home_team, away_team, con=con)
+    ph, pd, pa, _ = poisson._match_probs(lh, la)
+    return round(ph, 5), round(pd, 5), round(pa, 5)
+
+
+def predict_label(model: dict, home_team: str, away_team: str, label: str, con=None) -> float | None:
+    """Price any supported goal/BTTS/1X2/DC/Handicap/Combo label using independent Dixon-Coles."""
+    fit = predict_fit(model, home_team, away_team, con=con)
+    return poisson.model_prob(fit, label)

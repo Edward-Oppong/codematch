@@ -26,17 +26,27 @@ STEPS = 1000         # resolution of the odds in the search: the result lands wi
 
 
 def frontier(cands):
-    """The picks in one game that no other pick beats on both odds and chance. Only these can be in the best code."""
+    """The picks in one game that no other pick beats on both odds and chance. Only these can be in the best code.
+    Uses rank_prob (calibration-adjusted) when present, otherwise raw prob."""
     out, best = [], 0.0
-    for c in sorted(cands, key=lambda c: (-c["prob"], -c["odds"])):
+    for c in sorted(cands, key=lambda c: (-(c.get("rank_prob") or c["prob"]), -c["odds"])):
         if c["odds"] > best + 1e-12:
             out.append(c)
             best = c["odds"]
     return out
 
 
+def _rp(c):
+    """Ranking probability: calibration-adjusted when available, otherwise raw."""
+    rp = c.get("rank_prob")
+    return rp if rp is not None else c["prob"]
+
+
 def usable(c):
-    return c.get("prob") is not None and 0 < c["prob"] <= 1 and c.get("odds") and c["odds"] > 1
+    rp = c.get("rank_prob")
+    if rp is None:
+        rp = c.get("prob")
+    return rp is not None and 0 < rp <= 1 and c.get("odds") and c["odds"] > 1
 
 
 def best_for_odds(games, target):
@@ -58,7 +68,7 @@ def best_for_odds(games, target):
         for i, c in enumerate(g):
             w = int(math.log(c["odds"]) / step + 0.5)  # nearest step: 1.25 x 1.60 must still count as reaching 2.00
             if w > 0:
-                items.append((i, min(w, W), math.log(c["prob"])))
+                items.append((i, min(w, W), math.log(_rp(c))))
         # picks that reach the target on their own all land in the last cell: only the most likely matters
         whole = [it for it in items if it[1] >= W]
         items = [it for it in items if it[1] < W] + ([max(whole, key=lambda it: it[2])] if whole else [])
@@ -140,7 +150,7 @@ def best_by_legs(games, target, max_legs):
         for i, c in enumerate(g):
             w = int(math.log(c["odds"]) / step + 0.5)
             if w > 0:
-                items.append((i, min(w, W), math.log(c["prob"])))
+                items.append((i, min(w, W), math.log(_rp(c))))
         whole = [it for it in items if it[1] >= W]
         items = [it for it in items if it[1] < W] + ([max(whole, key=lambda it: it[2])] if whole else [])
         dp, moves = (_step2_np if np is not None else _step2_py)(dp, items, W, K)
@@ -215,8 +225,8 @@ def best_with_min_legs(games, target, min_legs, cap=15):
 def stack_safest(games, target):
     """The usual way: each game's most likely pick, most likely first, added until the total odds reach the target.
     Returns the picks, or None if even all of them don't reach it."""
-    tops = [max((c for c in g if usable(c)), key=lambda c: (c["prob"], c["odds"]), default=None) for g in games]
-    tops = sorted((t for t in tops if t), key=lambda c: -c["prob"])
+    tops = [max((c for c in g if usable(c)), key=lambda c: (_rp(c), c["odds"]), default=None) for g in games]
+    tops = sorted((t for t in tops if t), key=lambda c: -_rp(c))
     out, odds = [], 1.0
     for t in tops:
         if odds >= target * TOL:
@@ -235,18 +245,32 @@ def totals(legs):
     return {"odds": odds, "prob": prob, "ret": odds * prob, "n": len(legs)}
 
 
-def from_priced(event_id, match, priced, minp=0.0, maxp=1.0, mino=1.0, maxo=1000.0):
+def from_priced(event_id, match, priced, minp=0.0, maxp=1.0, mino=1.0, maxo=1000.0, cal_adj=None, use_model=True):
     """Candidate picks from one game's priced markets ({label: pick} from markets.build_priced / priced_all).
     Refund picks are left out: their 'chance' isn't the chance of being paid in full, so they can't be combined
-    on the same footing."""
+    on the same footing.
+    use_model: when True (default), uses Poisson model probabilities (from 1X2 + O/U 2.5 anchors) as
+    'rank_prob' to strip bookmaker margin padding on Totals/Unders/Handicaps/etc.
+    cal_adj: optional {calibration_family: float} from calibrate.calibration_adjustments(); when supplied,
+    adjusts 'rank_prob' further based on settled history."""
     from .picks import zone
+    from .calibrate import label_family
+    from .poisson import rank_prob_all
+
+    model_probs = rank_prob_all(priced) if use_model else {}
     out = []
     for k, v in priced.items():
         if v.get("cond") or v.get("push") or v.get("prob") is None:
             continue
         if not (minp <= v["prob"] <= maxp and mino <= v["odds"] < maxo):
             continue
-        out.append({"event_id": event_id, "match": match, "label": k, "odds": v["odds"], "prob": v["prob"],
-                    "ret": v["ret"], "family": v.get("family"), "zone": zone(v["odds"]),
-                    "sel": {"eventId": event_id, "marketId": v["mid"], "specifier": v["spec"], "outcomeId": v["oid"]}})
+        cand = {"event_id": event_id, "match": match, "label": k, "odds": v["odds"], "prob": v["prob"],
+                "ret": v["ret"], "family": v.get("family"), "zone": zone(v["odds"]),
+                "sel": {"eventId": event_id, "marketId": v["mid"], "specifier": v["spec"], "outcomeId": v["oid"]}}
+        rp = model_probs.get(k, v["prob"])
+        if cal_adj:
+            rp += cal_adj.get(label_family(k), 0.0)
+        if use_model or cal_adj:
+            cand["rank_prob"] = max(0.001, min(0.999, rp))
+        out.append(cand)
     return out
