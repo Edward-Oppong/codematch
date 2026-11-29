@@ -16,22 +16,28 @@
 <p class="msg">This game has kicked off. These are pre-match odds and are no longer on offer.</p>
 {% endif %}
 <p class="muted">{{ n_markets }} markets, odds imported {{ saved|ago }}. Odds move, so refresh close to kick-off.</p>
-{% if sr_ctx and (sr_ctx.home.found or sr_ctx.away.found or sr_ctx.h2h_summary) %}
+{% if sr_ctx and (sr_ctx.home.found or sr_ctx.away.found or sr_ctx.h2h_summary or sr_ctx.home.standing or sr_ctx.away.standing) %}
 <section class="card" aria-label="Team Form & Standings" style="margin:12px 0;">
   <h2 style="margin-top:4px">Recent Form &amp; Standings</h2>
   <div class="figures">
-    {% if sr_ctx.home.found %}
+    {% if sr_ctx.home.found or sr_ctx.home.standing %}
     <div class="figure">
       <span>{{ info.home }}{% if sr_ctx.home.league_pos %} (#{{ sr_ctx.home.league_pos }}){% endif %}</span>
-      <b>{{ sr_ctx.home.recent_wdl[-5:] or '-' }}</b>
+      <b>{{ sr_ctx.home.recent_wdl[-5:] or (sr_ctx.home.standing.points ~ ' pts' if sr_ctx.home.standing else '-') }}</b>
       {% if sr_ctx.home.form_5 is not none %}<span class="muted small">Form5: {{ '%.2f'|format(sr_ctx.home.form_5) }}</span>{% endif %}
+      {% if sr_ctx.home.standing and sr_ctx.home.standing.pos_home %}
+      <span class="muted small">Home: #{{ sr_ctx.home.standing.pos_home }} · {{ sr_ctx.home.standing.gf_home }}:{{ sr_ctx.home.standing.ga_home }} ({{ sr_ctx.home.standing.points_home }}p)</span>
+      {% endif %}
     </div>
     {% endif %}
-    {% if sr_ctx.away.found %}
+    {% if sr_ctx.away.found or sr_ctx.away.standing %}
     <div class="figure">
       <span>{{ info.away }}{% if sr_ctx.away.league_pos %} (#{{ sr_ctx.away.league_pos }}){% endif %}</span>
-      <b>{{ sr_ctx.away.recent_wdl[-5:] or '-' }}</b>
+      <b>{{ sr_ctx.away.recent_wdl[-5:] or (sr_ctx.away.standing.points ~ ' pts' if sr_ctx.away.standing else '-') }}</b>
       {% if sr_ctx.away.form_5 is not none %}<span class="muted small">Form5: {{ '%.2f'|format(sr_ctx.away.form_5) }}</span>{% endif %}
+      {% if sr_ctx.away.standing and sr_ctx.away.standing.pos_away %}
+      <span class="muted small">Away: #{{ sr_ctx.away.standing.pos_away }} · {{ sr_ctx.away.standing.gf_away }}:{{ sr_ctx.away.standing.ga_away }} ({{ sr_ctx.away.standing.points_away }}p)</span>
+      {% endif %}
     </div>
     {% endif %}
     {% if sr_ctx.h2h_summary %}

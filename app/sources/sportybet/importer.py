@@ -85,11 +85,18 @@ def _store_standings(con, rows: list):
         con.execute(
             """INSERT OR REPLACE INTO league_standings
                (tournament_id, team_name, pos, played, won, drawn, lost,
-                gf, ga, gd, points, fetched_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                gf, ga, gd, points,
+                pos_home, pos_away, played_home, played_away,
+                gf_home, ga_home, gf_away, ga_away, points_home, points_away,
+                fetched_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (r["tournament_id"], r["team_name"], r.get("pos"), r.get("played"),
              r.get("won"), r.get("drawn"), r.get("lost"),
-             r.get("gf"), r.get("ga"), r.get("gd"), r.get("points"), r.get("fetched_at")),
+             r.get("gf"), r.get("ga"), r.get("gd"), r.get("points"),
+             r.get("pos_home"), r.get("pos_away"), r.get("played_home"), r.get("played_away"),
+             r.get("gf_home"), r.get("ga_home"), r.get("gf_away"), r.get("ga_away"),
+             r.get("points_home"), r.get("points_away"),
+             r.get("fetched_at")),
         )
     con.commit()
 

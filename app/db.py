@@ -149,6 +149,11 @@ CREATE TABLE IF NOT EXISTS league_standings(
     team_name TEXT NOT NULL,
     pos INTEGER, played INTEGER, won INTEGER, drawn INTEGER, lost INTEGER,
     gf INTEGER, ga INTEGER, gd INTEGER, points INTEGER,
+    pos_home INTEGER, pos_away INTEGER,
+    played_home INTEGER, played_away INTEGER,
+    gf_home INTEGER, ga_home INTEGER,
+    gf_away INTEGER, ga_away INTEGER,
+    points_home INTEGER, points_away INTEGER,
     fetched_at INTEGER,
     PRIMARY KEY(tournament_id, team_name)
 );
@@ -210,13 +215,24 @@ def _upgrade(con):
         """CREATE TABLE IF NOT EXISTS league_standings(
             tournament_id TEXT NOT NULL, team_name TEXT NOT NULL,
             pos INTEGER, played INTEGER, won INTEGER, drawn INTEGER, lost INTEGER,
-            gf INTEGER, ga INTEGER, gd INTEGER, points INTEGER, fetched_at INTEGER,
+            gf INTEGER, ga INTEGER, gd INTEGER, points INTEGER,
+            pos_home INTEGER, pos_away INTEGER,
+            played_home INTEGER, played_away INTEGER,
+            gf_home INTEGER, ga_home INTEGER,
+            gf_away INTEGER, ga_away INTEGER,
+            points_home INTEGER, points_away INTEGER,
+            fetched_at INTEGER,
             PRIMARY KEY(tournament_id, team_name))""",
     ):
         try:
             con.execute(ddl)
         except Exception:
             pass
+    have_ls = {r["name"] for r in con.execute("PRAGMA table_info(league_standings)")}
+    for col in ("pos_home", "pos_away", "played_home", "played_away",
+                "gf_home", "ga_home", "gf_away", "ga_away", "points_home", "points_away"):
+        if col not in have_ls:
+            con.execute(f"ALTER TABLE league_standings ADD COLUMN {col} INTEGER")
     have = {r["name"] for r in con.execute("PRAGMA table_info(selections)")}
     for col, typ in (("market_id", "TEXT"), ("specifier", "TEXT"), ("outcome_id", "TEXT"),
                      ("prob", "REAL"), ("pick_type", "TEXT")):

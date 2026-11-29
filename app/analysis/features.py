@@ -264,43 +264,52 @@ def sportradar_form(con, team_name: str) -> dict:
         return empty
 
 
-def league_position(con, team_name: str) -> int | None:
-    """Return current league table position from league_standings cache, or None."""
+def league_standing_row(con, team_name: str) -> dict | None:
+    """Return full cached standing row (including home/away splits) for `team_name`, or None."""
     try:
-        # Try exact, then fuzzy
         row = con.execute(
-            "SELECT pos FROM league_standings WHERE lower(team_name) = lower(?) ORDER BY fetched_at DESC LIMIT 1",
-            (team_name,)
+            "SELECT * FROM league_standings WHERE lower(team_name) = lower(?) ORDER BY fetched_at DESC LIMIT 1",
+            (team_name,),
         ).fetchone()
         if row:
-            return row["pos"]
+            return dict(row)
         words = [w for w in re.split(r"\W+", team_name) if len(w) >= 4]
         for w in words:
             row = con.execute(
-                "SELECT pos FROM league_standings WHERE lower(team_name) LIKE lower(?) ORDER BY fetched_at DESC LIMIT 1",
-                (f"%{w}%",)
+                "SELECT * FROM league_standings WHERE lower(team_name) LIKE lower(?) ORDER BY fetched_at DESC LIMIT 1",
+                (f"%{w}%",),
             ).fetchone()
             if row:
-                return row["pos"]
+                return dict(row)
     except Exception:
         pass
     return None
 
 
+def league_position(con, team_name: str) -> int | None:
+    """Return current league table position from league_standings cache, or None."""
+    row = league_standing_row(con, team_name)
+    return row["pos"] if row else None
+
+
 def sportradar_match_context(con, home_team: str, away_team: str) -> dict:
-    """Convenience wrapper: return Sportradar form + league position for both teams.
+    """Convenience wrapper: return Sportradar form + league position/splits for both teams.
 
     Returns:
         {
-            "home": {form_5, form_3, form_7, recent_wdl, league_pos, found, age_hours},
+            "home": {form_5, form_3, form_7, recent_wdl, league_pos, standing, found, age_hours},
             "away": {same},
             "h2h_summary": {"home_wins": int, "draws": int, "away_wins": int, "total": int} | None,
         }
     """
     home_sr = sportradar_form(con, home_team)
     away_sr = sportradar_form(con, away_team)
-    home_sr["league_pos"] = league_position(con, home_team)
-    away_sr["league_pos"] = league_position(con, away_team)
+    home_st = league_standing_row(con, home_team)
+    away_st = league_standing_row(con, away_team)
+    home_sr["league_pos"] = home_st["pos"] if home_st else None
+    away_sr["league_pos"] = away_st["pos"] if away_st else None
+    home_sr["standing"] = home_st
+    away_sr["standing"] = away_st
 
     # H2H from cache
     h2h_summary = None

@@ -237,14 +237,24 @@ def test_season_livetable_real_format(tmp_path):
                                 },
                                 {
                                     "pos": 4,
+                                    "posHome": 12,
+                                    "posAway": 1,
                                     "total": 11,
+                                    "home": 6,
+                                    "away": 5,
                                     "winTotal": 6,
                                     "drawTotal": 3,
                                     "lossTotal": 2,
                                     "goalsForTotal": 18,
                                     "goalsAgainstTotal": 10,
+                                    "goalsForHome": 8,
+                                    "goalsAgainstHome": 6,
+                                    "goalsForAway": 10,
+                                    "goalsAgainstAway": 4,
                                     "goalDiffTotal": 8,
                                     "pointsTotal": 21,
+                                    "pointsHome": 8,
+                                    "pointsAway": 13,
                                     "team": {"name": "Liverpool", "mediumname": "Liverpool FC"},
                                 },
                             ]
@@ -264,10 +274,19 @@ def test_season_livetable_real_format(tmp_path):
     assert rows[0]["points"] == 28
     assert rows[1]["team_name"] == "Liverpool"
     assert rows[1]["pos"] == 4
+    assert rows[1]["pos_home"] == 12
+    assert rows[1]["pos_away"] == 1
+    assert rows[1]["gf_home"] == 8
+    assert rows[1]["ga_home"] == 6
+    assert rows[1]["points_home"] == 8
+    assert rows[1]["points_away"] == 13
 
     con = connect(str(tmp_path / "lt.db"))
     msgs = importer.import_text(con, json.dumps(livetable))
     assert msgs[0][0] is True
     assert features.league_position(con, "Arsenal") == 1
     assert features.league_position(con, "Liverpool") == 4
+    ctx = features.sportradar_match_context(con, "Liverpool", "Arsenal")
+    assert ctx["home"]["standing"]["pos_home"] == 12
+    assert ctx["home"]["standing"]["gf_home"] == 8
     con.close()

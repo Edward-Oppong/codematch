@@ -281,6 +281,16 @@ def parse_standings(obj: dict) -> list[dict] | None:
                 "ga": int(row.get("goalsAgainstTotal") if row.get("goalsAgainstTotal") is not None else (row.get("goals_against") or row.get("goalsreceived") or 0)),
                 "gd": int(row.get("goalDiffTotal") if row.get("goalDiffTotal") is not None else (row.get("goal_diff") or row.get("goaldiff") or 0)),
                 "points": int(row.get("pointsTotal") if row.get("pointsTotal") is not None else (row.get("points") or 0)),
+                "pos_home": row.get("posHome"),
+                "pos_away": row.get("posAway"),
+                "played_home": row.get("home"),
+                "played_away": row.get("away"),
+                "gf_home": row.get("goalsForHome"),
+                "ga_home": row.get("goalsAgainstHome"),
+                "gf_away": row.get("goalsForAway"),
+                "ga_away": row.get("goalsAgainstAway"),
+                "points_home": row.get("pointsHome"),
+                "points_away": row.get("pointsAway"),
                 "fetched_at": fetched,
             })
     return rows_out or None
