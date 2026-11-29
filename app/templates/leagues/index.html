@@ -41,6 +41,12 @@
     <label>Rank by <select name="by">
       <option value="prob" {{ 'selected' if f.by == 'prob' }}>most likely</option>
       <option value="return" {{ 'selected' if f.by == 'return' }}>smallest margin</option></select></label>
+    <label>Picks <select name="dir">
+      <option value="all" {{ 'selected' if f.dir == 'all' }}>All picks</option>
+      <option value="no_unders" {{ 'selected' if f.dir == 'no_unders' }}>No Unders (Overs, DC &amp; 1X2)</option>
+      <option value="no_extreme_under" {{ 'selected' if f.dir == 'no_extreme_under' }}>Exclude Extreme Unders (4.5+)</option>
+      <option value="over" {{ 'selected' if f.dir == 'over' }}>Over Lines Only</option>
+    </select></label>
   </div>
   <div class="row">
     <label>Target: the code should win at least <input name="target" value="{{ target }}" size="3" placeholder="70" inputmode="decimal">% of the time</label>
@@ -117,6 +123,13 @@ A higher target means fewer picks and lower odds: you can raise the chance only 
 <td>{{ r.start_ms|kickoff }}
 <td><a href="{{ url_for('games.game', event_id=r.event_id, fam=r.family, pick=r.pick) }}">{{ r.home }} v {{ r.away }}</a><br>
   <span class="muted">{{ r.tournament }}, odds {{ r.saved_at|ago }}</span>
+  {% if r.sr and (r.sr.home.found or r.sr.away.found or r.sr.home.standing or r.sr.away.standing) %}
+  <br><span class="muted small">
+    {% if r.sr.home.found or r.sr.home.standing %}H: {{ r.sr.home.recent_wdl[-5:] or '-' }}{% if r.sr.home.league_pos %} (#{{ r.sr.home.league_pos }}{% if r.sr.home.standing and r.sr.home.standing.pos_home %}, H#{{ r.sr.home.standing.pos_home }}{% endif %}){% endif %}{% endif %}
+    {% if (r.sr.home.found or r.sr.home.standing) and (r.sr.away.found or r.sr.away.standing) %} · {% endif %}
+    {% if r.sr.away.found or r.sr.away.standing %}A: {{ r.sr.away.recent_wdl[-5:] or '-' }}{% if r.sr.away.league_pos %} (#{{ r.sr.away.league_pos }}{% if r.sr.away.standing and r.sr.away.standing.pos_away %}, A#{{ r.sr.away.standing.pos_away }}{% endif %}){% endif %}{% endif %}
+  </span>
+  {% endif %}
 <td>{{ r.pick }} {{ m.zone_badge(r.zone, zl) }}
 <td class="num">{{ r.odds }}<td class="num">{{ r.prob|pct(1) }}<td class="num">{{ m.ret(r.ret) }}
 <td class="acc num">{{ '%.2f'|format(r.acc_odds) }}<td class="acc num">{{ r.acc_prob|one_in if r.acc_prob < 0.5 else r.acc_prob|pct(1) }}<td class="acc num">{{ m.ret(r.acc_ret) }}

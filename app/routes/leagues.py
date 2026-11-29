@@ -59,9 +59,13 @@ def index():
     fams = [f for f in request.args.getlist("fam") if f in markets.FAMILIES] or ["goals"]
     z = request.args.get("zone", "low")
     lo, hi = picks.zone_range(z) or (num(request.args, "mino", 1.0), num(request.args, "maxo", 1000.0))
+    dir_filter = request.args.get("dir", "all").strip()
+    if dir_filter not in ("all", "no_unders", "no_extreme_under", "over"):
+        dir_filter = "all"
     f = {"minp": num(request.args, "minp", 0), "maxp": num(request.args, "maxp", 100),
          "by": "return" if request.args.get("by") == "return" else "prob",
-         "upcoming": request.args.get("upcoming", "1" if not request.args else "") == "1"}
+         "upcoming": request.args.get("upcoming", "1" if not request.args else "") == "1",
+         "dir": dir_filter}
     blocked = store.banned_ids(con)
     now = now_ms()
     goal = num(request.args, "todds", None)
@@ -76,6 +80,12 @@ def index():
     for g in listed:
         scanned += 1
         priced = priced_by_game[g["event_id"]]
+        if dir_filter == "no_unders":
+            priced = {k: v for k, v in priced.items() if "Under" not in k}
+        elif dir_filter == "no_extreme_under":
+            priced = {k: v for k, v in priced.items() if not any(x in k for x in ("Under 4", "Under 5", "Under 6"))}
+        elif dir_filter == "over":
+            priced = {k: v for k, v in priced.items() if "Over" in k or "Under" not in k}
         if goal:
             games.append(reach.from_priced(g["event_id"], f'{g["home"]} v {g["away"]}', priced,
                                            f["minp"] / 100, f["maxp"] / 100, lo, hi))
@@ -85,8 +95,9 @@ def index():
         if not bp_:
             no_pick += 1
             continue
+        sr_ctx = features.sportradar_match_context(con, g["home"], g["away"])
         rows.append({**{k: g[k] for k in ("event_id", "home", "away", "tournament", "start_ms", "saved_at",
-                                         "n_markets")}, **bp_})
+                                         "n_markets")}, **bp_, "sr": sr_ctx})
     # with a target, the code is built most likely first (that fits the most picks); otherwise rank as asked
     target = num(request.args, "target", None)
     by_prob = f["by"] == "prob" or bool(target)

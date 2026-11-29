@@ -334,3 +334,37 @@ def test_sr_singles_signal_bounded():
     assert 0.0 < sig_home <= 0.03
     assert -0.03 <= sig_away < 0.0
     assert 0.0 < sig_over <= 0.03
+
+
+def test_bookmarklet_v4_and_sidebar_links(tmp_path):
+    assert snippets.BUTTON_VERSION == "4"
+    bm = snippets.BOOKMARKLET
+    assert "lmt.fn.sportradar.com" in bm
+    assert "season_livetable" in bm
+
+    app = create_app({"TESTING": True, "DB_PATH": str(tmp_path / "nav.db")})
+    with app.app_context():
+        from app.db import get_db
+        con = get_db()
+        con.execute(
+            """INSERT INTO events(event_id, tournament_id, tournament, category, home, away, start_ms, n_markets, saved_at, body)
+               VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                "sr:match:998", "sr:tournament:17", "Premier League", "England",
+                "Liverpool", "Arsenal", int(time.time() * 1000) + 86400000,
+                50, int(time.time()), json.dumps({
+                    "eventId": "sr:match:998",
+                    "homeTeamName": "Liverpool",
+                    "awayTeamName": "Arsenal",
+                    "markets": [],
+                }),
+            ),
+        )
+        con.commit()
+    client = app.test_client()
+    resp = client.get("/leagues/")
+    assert resp.status_code == 200
+    html = resp.data.decode("utf-8")
+    assert "Value Singles" in html
+    assert "Leagues Scanner" in html
+    assert "No Unders (Overs, DC &amp; 1X2)" in html
