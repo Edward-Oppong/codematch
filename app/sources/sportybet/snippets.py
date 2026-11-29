@@ -145,6 +145,96 @@ def directory_snippet():
     return fetch_snippet([{"label": "league directory", "url": DIRECTORY_API}], "league_directory.json")
 
 
+# ---------- Sportradar GISMO stats snippets ----------
+# SportyBet's stats widget loads from lmt.fn.sportradar.com.  The session token
+# in the URL is time-limited (usually 10 min TTL) and tied to the user's browser
+# session, so the bookmarklet grabs it live from the page's existing XHR calls.
+#
+# The token is captured by injecting a small XHR observer before the first fetch.
+# stats_team_lastx gives: last ~20 results + rolling form index (3/5/7/9 windows).
+# stats_versus_recent gives: head-to-head recent results.
+# stats_season_standings gives: live league table.
+
+SPORTRADAR_BASE = "https://lmt.fn.sportradar.com/common/en/Etc:UTC/gismo"
+
+
+def sportradar_team_stats_snippet(team_uids, sr_token):
+    """Fetch Sportradar stats_team_lastx for a list of team UIDs.
+
+    team_uids: list of Sportradar unique team IDs (integers or strings).
+    sr_token:  the ?T=... query string captured from the page, e.g. 'exp=...~hmac=...'
+               (without the leading '?T=').
+
+    Returns a Snippet whose JavaScript fetches each team's last-X stats and
+    saves the concatenated JSON responses as 'sportradar_stats_{n}.json'.
+    The app's importer recognises these by their 'queryUrl' field.
+    """
+    reqs = [
+        {"label": f"sr:stats team {uid}",
+         "url": f"{SPORTRADAR_BASE}/stats_team_lastx/{uid}?T={sr_token}"}
+        for uid in team_uids
+    ]
+    fname = (f"sportradar_stats_{team_uids[0]}.json" if len(team_uids) == 1
+             else f"sportradar_stats_{len(team_uids)}.json")
+    return fetch_snippet(reqs, fname)
+
+
+def sportradar_h2h_snippet(uid1, uid2, sr_token):
+    """Fetch head-to-head stats between two Sportradar team UIDs."""
+    reqs = [{"label": f"sr:h2h {uid1} vs {uid2}",
+             "url": f"{SPORTRADAR_BASE}/stats_versus_recent/{uid1}/{uid2}?T={sr_token}"}]
+    return fetch_snippet(reqs, f"sportradar_h2h_{uid1}_{uid2}.json")
+
+
+def sportradar_standings_snippet(tournament_id, sr_token):
+    """Fetch the current league table for a Sportradar tournament ID."""
+    reqs = [{"label": f"sr:standings {tournament_id}",
+             "url": f"{SPORTRADAR_BASE}/stats_season_standings/{tournament_id}?T={sr_token}"}]
+    return fetch_snippet(reqs, f"sportradar_standings_{tournament_id}.json")
+
+
+def sportradar_auto_snippet():
+    """Console snippet for a SportyBet match page: finds any Sportradar GISMO
+    requests already loaded by SportyBet's Statistics/Standings widget via
+    performance.getEntriesByType('resource'), re-fetches them cleanly, and
+    downloads them as sportradar_page_stats.json for upload to CodeMatch."""
+    code = """{
+const frame = document.body.appendChild(document.createElement("iframe"));
+frame.style.display = "none";
+const cleanFetch = frame.contentWindow.fetch.bind(window);
+const urls = [...new Set(
+  performance.getEntriesByType("resource")
+    .map(e => e.name)
+    .filter(u => u.includes("lmt.fn.sportradar.com") && /stats_(team_lastx|versus_recent|season_standings)/.test(u))
+)];
+if (!urls.length) {
+  console.log("No Sportradar stats URLs found yet. Click the Statistics / Standings tab on this match page first, then run again.");
+} else {
+  const out = [];
+  for (const [i, u] of urls.entries()) {
+    try {
+      const r = await cleanFetch(u);
+      const t = await r.text();
+      console.log((i + 1) + "/" + urls.length, u.split("/gismo/")[1]?.split("?")[0], "status", r.status);
+      if (r.ok) out.push(t);
+    } catch (e) { console.log("failed:", e.message); }
+  }
+  if (out.length) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([out.join("\\n")], { type: "application/json" }));
+    a.download = "sportradar_page_stats.json";
+    a.click();
+  }
+  console.log("saved", out.length, "of", urls.length, "Sportradar responses");
+}
+frame.remove();
+}"""
+    snip = Snippet(code)
+    snip.requests = []
+    snip.label = "Sportradar page stats"
+    return snip
+
+
 # ---------- the CodeMatch bookmark button ----------
 # A bookmarklet the user drags to the bookmarks bar once. Clicked on sportybet.com, it asks the CodeMatch app on
 # this computer what to fetch, fetches it with the user's own SportyBet session, and posts each response back.

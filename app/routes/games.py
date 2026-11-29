@@ -111,8 +111,9 @@ def game(event_id):
     history = store.price_history(con, event_id, pick) if pick else []
     movers = sorted(((k, first[k], v["odds"]) for k, v in priced.items() if first.get(k) and first[k] != v["odds"]),
                     key=lambda m: -abs(m[2] / m[1] - 1))[:8]
-    from ..analysis import settle
+    from ..analysis import features, settle
     result = store.results(con).get(event_id)
+    sr_ctx = features.sportradar_match_context(con, info["home"], info["away"])
     return render_template(
         "games/game.html", info=info, ev=ev, saved=saved, n_markets=n_markets, present=present, fam=fam,
         fams=list(markets.FAMILIES), rows=rows[:300], n_rows=len(rows), pick=pick, base=base, safer=safer or [],
@@ -124,7 +125,9 @@ def game(event_id):
         fam_label=lambda f: f.capitalize(),
         started=(info["start_ms"] or 0) < now_ms(),
         result=result,
+        sr_ctx=sr_ctx,
         leg_status=settle.leg_status,
+        stats_snippet=snippets.sportradar_auto_snippet(),
         snippet=snippets.events_snippet([(event_id, f'{info["home"]} v {info["away"]}')]))
 
 

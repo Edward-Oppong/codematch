@@ -1,0 +1,213 @@
+"""Tests for Sportradar GISMO stats parsing, DB caching, DC form blending, and UI."""
+import json
+import time
+
+from app import create_app
+from app.analysis import dc_model, features
+from app.db import connect
+from app.sources.sportradar import parser as sr_parser
+from app.sources.sportybet import importer, snippets
+
+
+SAMPLE_LASTX = {
+    "queryUrl": "stats_team_lastx/44",
+    "doc": [
+        {
+            "event": "stats_team_lastx",
+            "data": {
+                "team": {"_id": 44, "name": "Liverpool", "mediumname": "Liverpool FC"},
+                "tournaments": {
+                    "1": {"_id": 1, "name": "Premier League", "friendly": False},
+                    "86": {"_id": 86, "name": "Club Friendly Games", "friendly": True},
+                },
+                "matches": [
+                    {
+                        "_id": 72221404,
+                        "_tid": 1,
+                        "teams": {
+                            "home": {"uid": 44, "name": "Liverpool"},
+                            "away": {"uid": 35, "name": "Manchester United"},
+                        },
+                        "periods": {"ft": {"home": 4, "away": 0}},
+                        "result": {"home": 4, "away": 0, "winner": "home"},
+                        "time": {"uts": 1795365000},
+                        "form": [
+                            {
+                                "uniqueteamid": "44",
+                                "form": {
+                                    "total": {"3": "1.18", "5": "1.07", "7": "1.01"}
+                                },
+                            }
+                        ],
+                    },
+                    {
+                        "_id": 71943150,
+                        "_tid": 86,
+                        "teams": {
+                            "home": {"uid": 44, "name": "Liverpool"},
+                            "away": {"uid": 1653, "name": "Monaco"},
+                        },
+                        "periods": {"ft": {"home": 2, "away": 3}},
+                        "result": {"home": 2, "away": 3, "winner": "away"},
+                        "time": {"uts": 1786282200},
+                    },
+                ],
+            },
+        }
+    ],
+}
+
+SAMPLE_H2H = {
+    "queryUrl": "stats_versus_recent/44/35",
+    "doc": [
+        {
+            "event": "stats_versus_recent",
+            "data": {
+                "matches": [
+                    {
+                        "_id": 1001,
+                        "teams": {"home": {"name": "Liverpool"}, "away": {"name": "Manchester United"}},
+                        "periods": {"ft": {"home": 4, "away": 0}},
+                        "result": {"winner": "home"},
+                        "time": {"uts": 1795365000},
+                    },
+                    {
+                        "_id": 1002,
+                        "teams": {"home": {"name": "Manchester United"}, "away": {"name": "Liverpool"}},
+                        "periods": {"ft": {"home": 1, "away": 1}},
+                        "result": {"winner": None},
+                        "time": {"uts": 1780000000},
+                    },
+                ]
+            },
+        }
+    ],
+}
+
+SAMPLE_STANDINGS = {
+    "queryUrl": "stats_season_standings/140756",
+    "doc": [
+        {
+            "event": "stats_season_standings",
+            "data": {
+                "tables": [
+                    {
+                        "rows": [
+                            {
+                                "pos": 1,
+                                "team": {"name": "Liverpool"},
+                                "played": 11,
+                                "won": 8,
+                                "drawn": 2,
+                                "lost": 1,
+                                "goals_for": 24,
+                                "goals_against": 9,
+                                "goal_diff": 15,
+                                "points": 26,
+                            },
+                            {
+                                "pos": 6,
+                                "team": {"name": "Manchester United"},
+                                "played": 11,
+                                "won": 5,
+                                "drawn": 3,
+                                "lost": 3,
+                                "goals_for": 16,
+                                "goals_against": 14,
+                                "goal_diff": 2,
+                                "points": 18,
+                            },
+                        ]
+                    }
+                ]
+            },
+        }
+    ],
+}
+
+
+def test_sportradar_parsers_and_import(tmp_path):
+    assert sr_parser.classify(SAMPLE_LASTX) == "team_lastx"
+    assert sr_parser.classify(SAMPLE_H2H) == "h2h"
+    assert sr_parser.classify(SAMPLE_STANDINGS) == "standings"
+
+    con = connect(str(tmp_path / "sr.db"))
+    payload = "\n".join([json.dumps(SAMPLE_LASTX), json.dumps(SAMPLE_H2H), json.dumps(SAMPLE_STANDINGS)])
+    msgs = importer.import_text(con, payload)
+    assert all(ok for ok, _ in msgs), msgs
+    assert len(msgs) == 3
+
+    ctx = features.sportradar_match_context(con, "Liverpool", "Manchester United")
+    assert ctx["home"]["found"] is True
+    assert ctx["home"]["form_5"] == 1.07
+    assert ctx["home"]["recent_wdl"] == "W"  # friendly excluded from WDL
+    assert ctx["home"]["league_pos"] == 1
+    assert ctx["away"]["league_pos"] == 6
+    assert ctx["h2h_summary"] == {"home_wins": 1, "draws": 1, "away_wins": 0, "total": 2}
+    con.close()
+
+
+def test_dc_form5_adjustment_capped(tmp_path):
+    con = connect(str(tmp_path / "dc.db"))
+    model = {
+        "league_code": "E0",
+        "before_date": "2026-11-29",
+        "n_matches": 50,
+        "mu_h": 1.5,
+        "mu_a": 1.2,
+        "att": {"Liverpool": 1.2, "Manchester United": 1.0},
+        "def": {"Liverpool": 0.9, "Manchester United": 1.1},
+        "team_counts": {"Liverpool": 10, "Manchester United": 10},
+    }
+    base = dc_model.predict_fit(model, "Liverpool", "Manchester United", con=con)
+    boosted = dc_model.predict_fit(
+        model, "Liverpool", "Manchester United", con=con, home_form5=1.25, away_form5=0.80
+    )
+    assert boosted["lh"] > base["lh"]
+    assert boosted["la"] < base["la"]
+    # Extreme values are clamped to [0.75, 1.30]
+    extreme = dc_model.predict_fit(
+        model, "Liverpool", "Manchester United", con=con, home_form5=5.0, away_form5=0.1
+    )
+    capped = dc_model.predict_fit(
+        model, "Liverpool", "Manchester United", con=con, home_form5=1.30, away_form5=0.75
+    )
+    assert extreme == capped
+    con.close()
+
+
+def test_sportradar_snippets_and_game_route(tmp_path):
+    s1 = snippets.sportradar_team_stats_snippet([44, 35], "exp=1~hmac=abc")
+    assert "stats_team_lastx/44?T=exp=1~hmac=abc" in s1
+    s2 = snippets.sportradar_auto_snippet()
+    assert "lmt.fn.sportradar.com" in s2
+
+    app = create_app({"TESTING": True, "DB_PATH": str(tmp_path / "web.db")})
+    with app.app_context():
+        from app.db import get_db
+        con = get_db()
+        importer.import_text(con, json.dumps(SAMPLE_LASTX))
+        importer.import_text(con, json.dumps(SAMPLE_STANDINGS))
+        con.execute(
+            """INSERT INTO events(event_id, tournament_id, tournament, category, home, away, start_ms, n_markets, saved_at, body)
+               VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                "sr:match:999", "sr:tournament:17", "Premier League", "England",
+                "Liverpool", "Manchester United", int(time.time() * 1000) + 86400000,
+                120, int(time.time()), json.dumps({
+                    "eventId": "sr:match:999",
+                    "homeTeamName": "Liverpool",
+                    "awayTeamName": "Manchester United",
+                    "markets": [],
+                }),
+            ),
+        )
+        con.commit()
+
+    client = app.test_client()
+    resp = client.get("/games/sr:match:999")
+    assert resp.status_code == 200
+    html = resp.data.decode("utf-8")
+    assert "Recent Form &amp; Standings" in html
+    assert "Form5: 1.07" in html
+    assert "(#1)" in html

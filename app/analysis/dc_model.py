@@ -148,10 +148,28 @@ def predict_fit(
     con=None,
     home_rest: int | None = None,
     away_rest: int | None = None,
+    home_form5: float | None = None,
+    away_form5: float | None = None,
 ) -> dict:
-    """Return a fit dict compatible with poisson.model_prob()."""
+    """Return a fit dict compatible with poisson.model_prob().
+
+    home_form5 / away_form5: Sportradar 5-match form index (1.0 = average).
+    When provided, we apply a capped blend:
+      lambda *= clamp(form5, 0.75, 1.30)^0.25   (25% weight, capped adjustment)
+    This keeps the adjustment modest — the historical DC fit is the primary signal.
+    """
     lh, la = predict_lambdas(model, home_team, away_team, con=con)
     lh, la = rest_adjusted_lambdas(lh, la, home_rest=home_rest, away_rest=away_rest)
+
+    if home_form5 is not None:
+        fi = max(0.75, min(1.30, float(home_form5)))
+        lh = lh * (fi ** 0.25)
+    if away_form5 is not None:
+        fi = max(0.75, min(1.30, float(away_form5)))
+        la = la * (fi ** 0.25)
+
+    lh = round(min(max(lh, 0.15), 4.5), 4)
+    la = round(min(max(la, 0.15), 4.5), 4)
     return {"lh": lh, "la": la, "total_xg": round(lh + la, 2)}
 
 
@@ -170,7 +188,13 @@ def predict_label(
     con=None,
     home_rest: int | None = None,
     away_rest: int | None = None,
+    home_form5: float | None = None,
+    away_form5: float | None = None,
 ) -> float | None:
     """Price any supported goal/BTTS/1X2/DC/Handicap/Combo label using independent Dixon-Coles."""
-    fit = predict_fit(model, home_team, away_team, con=con, home_rest=home_rest, away_rest=away_rest)
+    fit = predict_fit(
+        model, home_team, away_team, con=con,
+        home_rest=home_rest, away_rest=away_rest,
+        home_form5=home_form5, away_form5=away_form5,
+    )
     return poisson.model_prob(fit, label)

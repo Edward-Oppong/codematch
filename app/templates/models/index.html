@@ -177,7 +177,17 @@
   </tr>
   {% for r in ev_rows %}
   <tr>
-    <td><a href="{{ url_for('games.game', event_id=r.event_id) }}"><b>{{ r.match }}</b></a><br><span class="muted small">{{ r.tournament }} · {{ r.start_ms|kickoff }}</span></td>
+    <td>
+      <a href="{{ url_for('games.game', event_id=r.event_id) }}"><b>{{ r.match }}</b></a>
+      <br><span class="muted small">{{ r.tournament }} · {{ r.start_ms|kickoff }}</span>
+      {% if r.sr and (r.sr.home.found or r.sr.away.found) %}
+      <br><span class="muted small">
+        {% if r.sr.home.found %}H: {{ r.sr.home.recent_wdl[-5:] or '-' }}{% if r.sr.home.league_pos %} (#{{ r.sr.home.league_pos }}){% endif %}{% endif %}
+        {% if r.sr.home.found and r.sr.away.found %} · {% endif %}
+        {% if r.sr.away.found %}A: {{ r.sr.away.recent_wdl[-5:] or '-' }}{% if r.sr.away.league_pos %} (#{{ r.sr.away.league_pos }}){% endif %}{% endif %}
+      </span>
+      {% endif %}
+    </td>
     <td><b>{{ r.pick }}</b></td>
     <td class="num">{{ '%.2f'|format(r.odds) }}</td>
     <td class="num"><b>{{ r.eff_prob|pct(1) }}</b></td>

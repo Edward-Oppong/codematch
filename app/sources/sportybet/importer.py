@@ -3,6 +3,9 @@
 Accepts one or several responses in one paste or file (the console snippets save several, one per line),
 and HAR exports. Only the JSON responses are kept: anything around them (URLs, headers, cookies pasted by
 mistake) is skipped without being read or stored, and in a HAR only the response bodies are looked at.
+
+Also handles Sportradar GISMO responses (stats_team_lastx, stats_versus_recent,
+stats_season_standings) which SportyBet's stats widget loads from lmt.fn.sportradar.com.
 """
 import base64
 import json
@@ -11,6 +14,7 @@ from collections import Counter
 from ... import store
 from ...analysis import markets
 from .parse import ParseError, classify, final_score, parse_code, parse_hub
+from ...sources.sportradar import parser as sr_parser
 
 
 def extract_all_json(text):
@@ -49,8 +53,84 @@ def _har_bodies(obj):
         yield text
 
 
+def _store_team_form(con, parsed: dict):
+    """Upsert parsed team_lastx result into team_form_cache."""
+    con.execute(
+        """INSERT OR REPLACE INTO team_form_cache
+           (team_id, team_name, fetched_at, form_3, form_5, form_7, recent_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?)""",
+        (parsed["team_id"], parsed["team_name"], parsed["fetched_at"],
+         parsed.get("form_3"), parsed.get("form_5"), parsed.get("form_7"),
+         json.dumps(parsed.get("matches", []))),
+    )
+    con.commit()
+
+
+def _store_h2h(con, parsed: dict):
+    """Upsert parsed h2h result into h2h_cache."""
+    pair = f"{parsed['team1_id']}_{parsed['team2_id']}"
+    con.execute(
+        """INSERT OR REPLACE INTO h2h_cache
+           (pair_key, team1_id, team2_id, fetched_at, matches_json)
+           VALUES (?, ?, ?, ?, ?)""",
+        (pair, str(parsed["team1_id"]), str(parsed["team2_id"]),
+         parsed["fetched_at"], json.dumps(parsed.get("matches", []))),
+    )
+    con.commit()
+
+
+def _store_standings(con, rows: list):
+    """Upsert league standings rows."""
+    for r in rows:
+        con.execute(
+            """INSERT OR REPLACE INTO league_standings
+               (tournament_id, team_name, pos, played, won, drawn, lost,
+                gf, ga, gd, points, fetched_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (r["tournament_id"], r["team_name"], r.get("pos"), r.get("played"),
+             r.get("won"), r.get("drawn"), r.get("lost"),
+             r.get("gf"), r.get("ga"), r.get("gd"), r.get("points"), r.get("fetched_at")),
+        )
+    con.commit()
+
+
+def _handle_sportradar(con, obj: dict, sr_kind: str):
+    """Handle a Sportradar GISMO response. Returns (kind_str, [(ok, message)])."""
+    try:
+        if sr_kind == "team_lastx":
+            parsed = sr_parser.parse_team_lastx(obj)
+            if not parsed:
+                return "sportradar_stats", [(False, "Could not parse Sportradar stats_team_lastx response")]
+            _store_team_form(con, parsed)
+            n = len(parsed.get("matches", []))
+            fi = parsed.get("form_5")
+            fi_str = f" (5-match form index: {fi:.3f})" if fi is not None else ""
+            return "sportradar_stats", [(True, f"Sportradar stats: {parsed['team_name']} — {n} recent matches{fi_str}")]
+        if sr_kind == "h2h":
+            parsed = sr_parser.parse_h2h(obj)
+            if not parsed:
+                return "sportradar_h2h", [(False, "Could not parse Sportradar h2h response")]
+            _store_h2h(con, parsed)
+            n = len(parsed.get("matches", []))
+            return "sportradar_h2h", [(True, f"Sportradar H2H: {n} head-to-head matches saved")]
+        if sr_kind == "standings":
+            rows = sr_parser.parse_standings(obj)
+            if not rows:
+                return "sportradar_standings", [(False, "Could not parse Sportradar standings response")]
+            _store_standings(con, rows)
+            return "sportradar_standings", [(True, f"Sportradar standings: {len(rows)} teams saved")]
+    except Exception as e:
+        return f"sportradar_{sr_kind}", [(False, f"Sportradar import error ({sr_kind}): {type(e).__name__}: {e}")]
+    return f"sportradar_{sr_kind}", [(False, f"Unknown Sportradar kind: {sr_kind}")]
+
+
 def _handle(con, obj):
     """Import one parsed response. Returns (kind, [(ok, message), ...])."""
+    # --- Sportradar GISMO stats (stats_team_lastx, h2h, standings) ---
+    sr_kind = sr_parser.classify(obj)
+    if sr_kind:
+        return _handle_sportradar(con, obj, sr_kind)
+
     kind = classify(obj)
     msgs = []
     try:

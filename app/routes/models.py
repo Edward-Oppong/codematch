@@ -99,10 +99,14 @@ def index(msgs=()):
                 dc_cache[lg] = dc_model.fit_league_model(con, lg, today)
                 el_cache[lg] = elo.compute_ratings(con, lg, today)
             odds_age_hours = (((cur_ms / 1000.0) - u["saved_at"]) / 3600.0) if u["saved_at"] else None
+            sr_ctx = features.sportradar_match_context(con, u["home"], u["away"])
+            h_form5 = sr_ctx["home"].get("form_5")
+            a_form5 = sr_ctx["away"].get("form_5")
             ev_eval = value.evaluate_match_1x2(
                 con, lg, h, a, today, oh, od, oa,
                 dc_model_obj=dc_cache[lg], elo_ratings=el_cache[lg],
                 odds_age_hours=odds_age_hours,
+                home_form5=h_form5, away_form5=a_form5,
             )
             if not ev_eval:
                 continue
@@ -116,9 +120,10 @@ def index(msgs=()):
                         "start_ms": u["start_ms"],
                         "league_code": lg,
                         "pick": f"1X2: {side}",
+                        "sr": sr_ctx,
                         **s,
                     })
-            # Also evaluate O/U 2.5 and BTTS via independent Dixon-Coles (with rest-day adjustment)
+            # Also evaluate O/U 2.5 and BTTS via independent Dixon-Coles (with rest-day + form adjustment)
             if dc_cache[lg]:
                 for lbl_a, lbl_b in (("Total: Over 2.5", "Total: Under 2.5"), ("BTTS: Yes", "BTTS: No")):
                     oa_, ob_ = odds_map.get(lbl_a), odds_map.get(lbl_b)
@@ -128,6 +133,7 @@ def index(msgs=()):
                             mp = dc_model.predict_label(
                                 dc_cache[lg], h, a, lbl, con=con,
                                 home_rest=ev_eval.get("home_rest"), away_rest=ev_eval.get("away_rest"),
+                                home_form5=h_form5, away_form5=a_form5,
                             )
                             s = value.evaluate_selection(
                                 mp, o_val, (1.0 / o_val) / s_inv, ev_eval["sample_n"],
@@ -141,6 +147,7 @@ def index(msgs=()):
                                     "start_ms": u["start_ms"],
                                     "league_code": lg,
                                     "pick": lbl,
+                                    "sr": sr_ctx,
                                     **s,
                                 })
         ev_rows.sort(key=lambda r: (-r["is_value"], -r["adj_ev"], -r["ev"]))

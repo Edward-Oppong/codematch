@@ -199,3 +199,153 @@ def match_features(
         "home_venue": team_form(con, home, match_date, n=window, venue="home"),
         "away_venue": team_form(con, away, match_date, n=window, venue="away"),
     }
+
+
+# ---------------------------------------------------------------------------
+# Sportradar GISMO live-stats overlay
+# ---------------------------------------------------------------------------
+
+def sportradar_form(con, team_name: str) -> dict:
+    """Return cached Sportradar form-index data for `team_name` (fuzzy name match).
+
+    Returns:
+        {
+            "found": bool,
+            "team_id": int | None,
+            "form_5": float | None,   # 5-match form index (1.0 = average)
+            "form_3": float | None,
+            "form_7": float | None,
+            "recent_wdl": str,        # e.g. "WWDLW" (most recent last), "" if none
+            "recent_matches": list,   # raw match list from cache
+            "age_hours": float | None,
+        }
+    """
+    empty = {
+        "found": False, "team_id": None,
+        "form_5": None, "form_3": None, "form_7": None,
+        "recent_wdl": "", "recent_matches": [], "age_hours": None,
+    }
+    try:
+        import time, json as _json
+        # Try exact name match first, then case-insensitive
+        row = con.execute(
+            "SELECT * FROM team_form_cache WHERE lower(team_name) = lower(?) LIMIT 1",
+            (team_name,)
+        ).fetchone()
+        if row is None:
+            # Fuzzy: any cached team whose name contains a word from team_name
+            words = [w for w in re.split(r"\W+", team_name) if len(w) >= 4]
+            for w in words:
+                row = con.execute(
+                    "SELECT * FROM team_form_cache WHERE lower(team_name) LIKE lower(?) LIMIT 1",
+                    (f"%{w}%",)
+                ).fetchone()
+                if row:
+                    break
+        if row is None:
+            return empty
+        age_h = (time.time() - row["fetched_at"]) / 3600.0
+        matches = _json.loads(row["recent_json"]) if row["recent_json"] else []
+        # Build WDL string from non-friendly matches, most recent last
+        wdl = "".join(
+            m["result"] for m in matches if not m.get("is_friendly")
+        )[-7:]  # last 7 results
+        return {
+            "found": True,
+            "team_id": row["team_id"],
+            "form_5": row["form_5"],
+            "form_3": row["form_3"],
+            "form_7": row["form_7"],
+            "recent_wdl": wdl,
+            "recent_matches": matches[-5:],  # last 5 for display
+            "age_hours": round(age_h, 1),
+        }
+    except Exception:
+        return empty
+
+
+def league_position(con, team_name: str) -> int | None:
+    """Return current league table position from league_standings cache, or None."""
+    try:
+        # Try exact, then fuzzy
+        row = con.execute(
+            "SELECT pos FROM league_standings WHERE lower(team_name) = lower(?) ORDER BY fetched_at DESC LIMIT 1",
+            (team_name,)
+        ).fetchone()
+        if row:
+            return row["pos"]
+        words = [w for w in re.split(r"\W+", team_name) if len(w) >= 4]
+        for w in words:
+            row = con.execute(
+                "SELECT pos FROM league_standings WHERE lower(team_name) LIKE lower(?) ORDER BY fetched_at DESC LIMIT 1",
+                (f"%{w}%",)
+            ).fetchone()
+            if row:
+                return row["pos"]
+    except Exception:
+        pass
+    return None
+
+
+def sportradar_match_context(con, home_team: str, away_team: str) -> dict:
+    """Convenience wrapper: return Sportradar form + league position for both teams.
+
+    Returns:
+        {
+            "home": {form_5, form_3, form_7, recent_wdl, league_pos, found, age_hours},
+            "away": {same},
+            "h2h_summary": {"home_wins": int, "draws": int, "away_wins": int, "total": int} | None,
+        }
+    """
+    home_sr = sportradar_form(con, home_team)
+    away_sr = sportradar_form(con, away_team)
+    home_sr["league_pos"] = league_position(con, home_team)
+    away_sr["league_pos"] = league_position(con, away_team)
+
+    # H2H from cache
+    h2h_summary = None
+    try:
+        import json as _json
+        hid = home_sr.get("team_id")
+        aid = away_sr.get("team_id")
+        row = None
+        if hid and aid:
+            for pair in (f"{hid}_{aid}", f"{aid}_{hid}"):
+                row = con.execute(
+                    "SELECT matches_json FROM h2h_cache WHERE pair_key = ?", (pair,)
+                ).fetchone()
+                if row:
+                    break
+        if row is None:
+            # Fallback: match by team name inside cached H2H matches
+            h_words = [w.lower() for w in re.split(r"\W+", home_team) if len(w) >= 4]
+            a_words = [w.lower() for w in re.split(r"\W+", away_team) if len(w) >= 4]
+            if h_words and a_words:
+                for cand in con.execute("SELECT matches_json FROM h2h_cache ORDER BY fetched_at DESC").fetchall():
+                    txt = (cand["matches_json"] or "").lower()
+                    if any(w in txt for w in h_words) and any(w in txt for w in a_words):
+                        row = cand
+                        break
+        if row:
+            matches = _json.loads(row["matches_json"]) if row["matches_json"] else []
+            hw = dw = aw = 0
+            h_low = home_team.lower()
+            a_low = away_team.lower()
+            for m in matches:
+                w = m.get("winner")
+                if not w:
+                    dw += 1
+                    continue
+                win_team = (m.get("home") if w == "home" else m.get("away") or "").lower()
+                if any(tok in win_team for tok in h_low.split() if len(tok) >= 4) or h_low in win_team:
+                    hw += 1
+                elif any(tok in win_team for tok in a_low.split() if len(tok) >= 4) or a_low in win_team:
+                    aw += 1
+                else:
+                    dw += 1
+            h2h_summary = {"home_wins": hw, "draws": dw, "away_wins": aw,
+                           "total": len(matches)}
+    except Exception:
+        pass
+
+    return {"home": home_sr, "away": away_sr, "h2h_summary": h2h_summary}

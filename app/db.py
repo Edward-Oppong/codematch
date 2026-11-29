@@ -125,6 +125,33 @@ CREATE TABLE IF NOT EXISTS model_predictions(
     created_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS mp_model_date ON model_predictions(model_name, match_date);
+
+CREATE TABLE IF NOT EXISTS team_form_cache(
+    team_id INTEGER PRIMARY KEY,
+    team_name TEXT NOT NULL,
+    fetched_at INTEGER NOT NULL,
+    form_3 REAL,
+    form_5 REAL,
+    form_7 REAL,
+    recent_json TEXT
+);
+
+CREATE TABLE IF NOT EXISTS h2h_cache(
+    pair_key TEXT PRIMARY KEY,
+    team1_id TEXT,
+    team2_id TEXT,
+    fetched_at INTEGER NOT NULL,
+    matches_json TEXT
+);
+
+CREATE TABLE IF NOT EXISTS league_standings(
+    tournament_id TEXT NOT NULL,
+    team_name TEXT NOT NULL,
+    pos INTEGER, played INTEGER, won INTEGER, drawn INTEGER, lost INTEGER,
+    gf INTEGER, ga INTEGER, gd INTEGER, points INTEGER,
+    fetched_at INTEGER,
+    PRIMARY KEY(tournament_id, team_name)
+);
 """
 
 SCHEMA = SCHEMA + HIST_SCHEMA
@@ -171,6 +198,25 @@ def _before_schema(con):
 def _upgrade(con):
     """Bring a database from the single-file version of the app up to date."""
     con.executescript(HIST_SCHEMA)
+    # Sportradar GISMO stats tables (CodeMatch 3.1)
+    for ddl in (
+        """CREATE TABLE IF NOT EXISTS team_form_cache(
+            team_id INTEGER PRIMARY KEY, team_name TEXT NOT NULL,
+            fetched_at INTEGER NOT NULL, form_3 REAL, form_5 REAL, form_7 REAL,
+            recent_json TEXT)""",
+        """CREATE TABLE IF NOT EXISTS h2h_cache(
+            pair_key TEXT PRIMARY KEY, team1_id TEXT, team2_id TEXT,
+            fetched_at INTEGER NOT NULL, matches_json TEXT)""",
+        """CREATE TABLE IF NOT EXISTS league_standings(
+            tournament_id TEXT NOT NULL, team_name TEXT NOT NULL,
+            pos INTEGER, played INTEGER, won INTEGER, drawn INTEGER, lost INTEGER,
+            gf INTEGER, ga INTEGER, gd INTEGER, points INTEGER, fetched_at INTEGER,
+            PRIMARY KEY(tournament_id, team_name))""",
+    ):
+        try:
+            con.execute(ddl)
+        except Exception:
+            pass
     have = {r["name"] for r in con.execute("PRAGMA table_info(selections)")}
     for col, typ in (("market_id", "TEXT"), ("specifier", "TEXT"), ("outcome_id", "TEXT"),
                      ("prob", "REAL"), ("pick_type", "TEXT")):

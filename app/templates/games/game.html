@@ -16,8 +16,36 @@
 <p class="msg">This game has kicked off. These are pre-match odds and are no longer on offer.</p>
 {% endif %}
 <p class="muted">{{ n_markets }} markets, odds imported {{ saved|ago }}. Odds move, so refresh close to kick-off.</p>
+{% if sr_ctx and (sr_ctx.home.found or sr_ctx.away.found or sr_ctx.h2h_summary) %}
+<section class="card" aria-label="Team Form & Standings" style="margin:12px 0;">
+  <h2 style="margin-top:4px">Recent Form &amp; Standings</h2>
+  <div class="figures">
+    {% if sr_ctx.home.found %}
+    <div class="figure">
+      <span>{{ info.home }}{% if sr_ctx.home.league_pos %} (#{{ sr_ctx.home.league_pos }}){% endif %}</span>
+      <b>{{ sr_ctx.home.recent_wdl[-5:] or '-' }}</b>
+      {% if sr_ctx.home.form_5 is not none %}<span class="muted small">Form5: {{ '%.2f'|format(sr_ctx.home.form_5) }}</span>{% endif %}
+    </div>
+    {% endif %}
+    {% if sr_ctx.away.found %}
+    <div class="figure">
+      <span>{{ info.away }}{% if sr_ctx.away.league_pos %} (#{{ sr_ctx.away.league_pos }}){% endif %}</span>
+      <b>{{ sr_ctx.away.recent_wdl[-5:] or '-' }}</b>
+      {% if sr_ctx.away.form_5 is not none %}<span class="muted small">Form5: {{ '%.2f'|format(sr_ctx.away.form_5) }}</span>{% endif %}
+    </div>
+    {% endif %}
+    {% if sr_ctx.h2h_summary %}
+    <div class="figure">
+      <span>H2H (last {{ sr_ctx.h2h_summary.total }})</span>
+      <b>{{ sr_ctx.h2h_summary.home_wins }}W · {{ sr_ctx.h2h_summary.draws }}D · {{ sr_ctx.h2h_summary.away_wins }}L</b>
+    </div>
+    {% endif %}
+  </div>
+</section>
+{% endif %}
 {% if n_markets < 100 %}{{ m.snippet(snippet, "This game only has its league markets. Fetch every market", open=True) }}
 {% else %}{{ m.snippet(snippet, "Refresh this game's odds") }}{% endif %}
+{{ m.snippet(stats_snippet, "Fetch team form, H2H & standings from SportyBet's Statistics tab") }}
 
 <nav class="tabs" aria-label="Markets">
   {% for f in fams if present[f] or f == 'goals' %}
