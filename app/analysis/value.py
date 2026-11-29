@@ -120,6 +120,8 @@ def evaluate_match_1x2(
     odds_age_hours: float | None = None,
     home_form5: float | None = None,
     away_form5: float | None = None,
+    home_standing: dict | None = None,
+    away_standing: dict | None = None,
 ) -> dict | None:
     """Independently predict 1X2 for a match before `match_date` and evaluate all 3 outcomes for value."""
     dc_m = dc_model_obj if dc_model_obj is not None else dc_model.fit_league_model(con, league_code, match_date)
@@ -135,6 +137,7 @@ def evaluate_match_1x2(
             dc_m, home_team, away_team, con=con,
             home_rest=h_form.get("rest_days"), away_rest=a_form.get("rest_days"),
             home_form5=home_form5, away_form5=away_form5,
+            home_standing=home_standing, away_standing=away_standing,
         )
         ph, pd, pa, _ = poisson._match_probs(fit["lh"], fit["la"])
         dc_p = (round(ph, 5), round(pd, 5), round(pa, 5))

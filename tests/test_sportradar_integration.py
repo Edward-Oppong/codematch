@@ -290,3 +290,47 @@ def test_season_livetable_real_format(tmp_path):
     assert ctx["home"]["standing"]["pos_home"] == 12
     assert ctx["home"]["standing"]["gf_home"] == 8
     con.close()
+
+
+def test_dc_standings_fallback_for_sparse_team(tmp_path):
+    con = connect(str(tmp_path / "fb.db"))
+    model = {
+        "league_code": "E0",
+        "before_date": "2026-11-29",
+        "n_matches": 50,
+        "mu_h": 1.4,
+        "mu_a": 1.1,
+        "att": {"Arsenal": 1.3},
+        "def": {"Arsenal": 0.8},
+        "team_counts": {"Arsenal": 15},  # PromotedTeam has 0 historical matches
+    }
+    base = dc_model.predict_lambdas(model, "PromotedTeam", "Arsenal", con=con)
+    # High-scoring home standing for PromotedTeam should raise lh vs default 1.0
+    strong_home = {"played_home": 6, "gf_home": 15, "ga_home": 3}
+    with_fb = dc_model.predict_lambdas(
+        model, "PromotedTeam", "Arsenal", con=con, home_standing=strong_home
+    )
+    assert with_fb[0] > base[0]
+    assert with_fb[1] < base[1]
+
+    # Existing team with >= 5 historical matches ignores standing fallback
+    arsenal_fb = dc_model.predict_lambdas(
+        model, "Arsenal", "PromotedTeam", con=con, home_standing={"played_home": 6, "gf_home": 1, "ga_home": 20}
+    )
+    arsenal_base = dc_model.predict_lambdas(model, "Arsenal", "PromotedTeam", con=con)
+    assert arsenal_fb == arsenal_base
+    con.close()
+
+
+def test_sr_singles_signal_bounded():
+    from app.routes.leagues import _sr_singles_signal
+    ctx = {
+        "home": {"form_5": 1.25, "standing": {"pos_home": 2, "played_home": 6, "gf_home": 14, "ga_home": 6}},
+        "away": {"form_5": 0.80, "standing": {"pos_away": 16, "played_away": 6, "gf_away": 5, "ga_away": 14}},
+    }
+    sig_home = _sr_singles_signal(ctx, "1X2: Home")
+    sig_away = _sr_singles_signal(ctx, "1X2: Away")
+    sig_over = _sr_singles_signal(ctx, "Total: Over 2.5")
+    assert 0.0 < sig_home <= 0.03
+    assert -0.03 <= sig_away < 0.0
+    assert 0.0 < sig_over <= 0.03

@@ -106,6 +106,13 @@
       <td>
         <a href="{{ url_for('games.game', event_id=r.event_id) }}"><b>{{ r.home }} v {{ r.away }}</b></a><br>
         <span class="muted">{{ r.tournament }}, {{ r.start_ms|kickoff }}</span>
+        {% if r.sr and (r.sr.home.found or r.sr.away.found or r.sr.home.standing or r.sr.away.standing) %}
+        <br><span class="muted small">
+          {% if r.sr.home.found or r.sr.home.standing %}H: {{ r.sr.home.recent_wdl[-5:] or '-' }}{% if r.sr.home.league_pos %} (#{{ r.sr.home.league_pos }}{% if r.sr.home.standing and r.sr.home.standing.pos_home %}, H#{{ r.sr.home.standing.pos_home }}{% endif %}){% endif %}{% endif %}
+          {% if (r.sr.home.found or r.sr.home.standing) and (r.sr.away.found or r.sr.away.standing) %} · {% endif %}
+          {% if r.sr.away.found or r.sr.away.standing %}A: {{ r.sr.away.recent_wdl[-5:] or '-' }}{% if r.sr.away.league_pos %} (#{{ r.sr.away.league_pos }}{% if r.sr.away.standing and r.sr.away.standing.pos_away %}, A#{{ r.sr.away.standing.pos_away }}{% endif %}){% endif %}{% endif %}
+        </span>
+        {% endif %}
       </td>
       <td data-label="Pick">
         <b>{{ r.label }}</b> {{ m.zone_badge(r.zone, zl) }}

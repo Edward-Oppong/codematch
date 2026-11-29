@@ -3,7 +3,7 @@ from flask import Blueprint, jsonify, redirect, render_template, request, url_fo
 
 from . import day_range, now_ms, num
 from .. import store
-from ..analysis import calibrate, markets, picks, poisson
+from ..analysis import calibrate, features, markets, picks, poisson
 from ..analysis import flow
 from ..analysis import target as reach
 from ..db import get_db
@@ -226,6 +226,52 @@ def _one_or_compatible(rows, one, noconf):
     return kept, len(rows) - len(kept)
 
 
+def _sr_singles_signal(sr_ctx: dict, label: str) -> float:
+    """Bounded [-0.03, +0.03] sharp_score adjustment from Sportradar form_5 and venue standings."""
+    if not sr_ctx:
+        return 0.0
+    h = sr_ctx.get("home") or {}
+    a = sr_ctx.get("away") or {}
+    h_st = h.get("standing") or {}
+    a_st = a.get("standing") or {}
+    low = (label or "").lower()
+    adj = 0.0
+
+    is_home_pick = low.startswith("1x2: home") or low.startswith("dc: home") or low.startswith("home ")
+    is_away_pick = low.startswith("1x2: away") or low.startswith("dc: draw or away") or low.startswith("away ")
+
+    if is_home_pick:
+        if h.get("form_5") is not None:
+            f5 = max(0.75, min(1.30, float(h["form_5"])))
+            adj += (f5 - 1.0) * 0.06
+        if h_st.get("pos_home") and a_st.get("pos_away"):
+            if h_st["pos_home"] <= a_st["pos_away"] - 4:
+                adj += 0.01
+            elif h_st["pos_home"] >= a_st["pos_away"] + 6:
+                adj -= 0.01
+    elif is_away_pick:
+        if a.get("form_5") is not None:
+            f5 = max(0.75, min(1.30, float(a["form_5"])))
+            adj += (f5 - 1.0) * 0.06
+        if a_st.get("pos_away") and h_st.get("pos_home"):
+            if a_st["pos_away"] <= h_st["pos_home"] - 4:
+                adj += 0.01
+            elif a_st["pos_away"] >= h_st["pos_home"] + 6:
+                adj -= 0.01
+    elif "over" in low or "btts: yes" in low:
+        ph, pa = h_st.get("played_home"), a_st.get("played_away")
+        if ph and pa and ph >= 3 and pa >= 3:
+            h_rate = ((h_st.get("gf_home") or 0) + (h_st.get("ga_home") or 0)) / ph
+            a_rate = ((a_st.get("gf_away") or 0) + (a_st.get("ga_away") or 0)) / pa
+            avg_goals = 0.5 * (h_rate + a_rate)
+            if avg_goals >= 3.0:
+                adj += 0.01
+            elif avg_goals <= 2.0:
+                adj -= 0.01
+
+    return round(max(-0.03, min(0.03, adj)), 4)
+
+
 @bp.get("/singles")
 def singles():
     """Value Singles Scanner: Finds single-match picks where SportyBet takes the smallest cut (highest expected return),
@@ -260,6 +306,7 @@ def singles():
     steam = store.steam_map(con, row_eids)
     consensus = store.consensus_counts(con, row_eids)
     cal_adj = _settled_calibration(con)
+    sr_cache = {}
 
     # Fit implied Poisson goal model once per unique game in results
     poisson_fits = {}
@@ -297,6 +344,12 @@ def singles():
         mkt_part = r["label"].split(":", 1)[0] if ":" in r["label"] else r["label"]
         r["cal_edge"] = cal_adj.get(calibrate._market_family(mkt_part))
         r["consensus_n"] = _match_consensus(consensus, r)
+        eid = r["event_id"]
+        if eid not in sr_cache:
+            sr_cache[eid] = features.sportradar_match_context(con, r["home"], r["away"])
+        sr_ctx = sr_cache[eid]
+        r["sr"] = sr_ctx
+        r["sr_signal"] = _sr_singles_signal(sr_ctx, r["label"])
 
         score = (r.get("ret") or 0.9) * 0.6 + p * 0.4
         if r["sharp_steam"]:
@@ -307,6 +360,7 @@ def singles():
             score += r["cal_edge"] * 0.5
         if r["consensus_n"] >= 2:
             score += 0.02
+        score += r["sr_signal"]
         r["sharp_score"] = round(score, 4)
 
     if by == "sharp":

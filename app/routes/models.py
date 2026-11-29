@@ -102,11 +102,14 @@ def index(msgs=()):
             sr_ctx = features.sportradar_match_context(con, u["home"], u["away"])
             h_form5 = sr_ctx["home"].get("form_5")
             a_form5 = sr_ctx["away"].get("form_5")
+            h_stand = sr_ctx["home"].get("standing")
+            a_stand = sr_ctx["away"].get("standing")
             ev_eval = value.evaluate_match_1x2(
                 con, lg, h, a, today, oh, od, oa,
                 dc_model_obj=dc_cache[lg], elo_ratings=el_cache[lg],
                 odds_age_hours=odds_age_hours,
                 home_form5=h_form5, away_form5=a_form5,
+                home_standing=h_stand, away_standing=a_stand,
             )
             if not ev_eval:
                 continue
@@ -134,6 +137,7 @@ def index(msgs=()):
                                 dc_cache[lg], h, a, lbl, con=con,
                                 home_rest=ev_eval.get("home_rest"), away_rest=ev_eval.get("away_rest"),
                                 home_form5=h_form5, away_form5=a_form5,
+                                home_standing=h_stand, away_standing=a_stand,
                             )
                             s = value.evaluate_selection(
                                 mp, o_val, (1.0 / o_val) / s_inv, ev_eval["sample_n"],

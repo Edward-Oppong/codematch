@@ -112,14 +112,49 @@ def fit_league_model(
     }
 
 
-def predict_lambdas(model: dict, home_team: str, away_team: str, con=None) -> tuple[float, float]:
-    """Return independent expected goals (lh, la) for a matchup."""
+def _standings_fallback(standing: dict | None, side: str, mu_att: float, mu_def: float) -> tuple[float, float] | None:
+    """Estimate shrunk (att, def) multipliers from venue-split league standings when
+    historical match data for a team is sparse (<5 matches)."""
+    if not standing:
+        return None
+    played = standing.get("played_home" if side == "home" else "played_away")
+    gf = standing.get("gf_home" if side == "home" else "gf_away")
+    ga = standing.get("ga_home" if side == "home" else "ga_away")
+    if not played or played < 3 or gf is None or ga is None:
+        return None
+    raw_att = (float(gf) / float(played)) / max(0.3, mu_att)
+    raw_def = (float(ga) / float(played)) / max(0.3, mu_def)
+    w = float(played) / (float(played) + 6.0)
+    att = min(max(w * raw_att + (1.0 - w) * 1.0, 0.50), 2.0)
+    def_ = min(max(w * raw_def + (1.0 - w) * 1.0, 0.50), 2.0)
+    return att, def_
+
+
+def predict_lambdas(
+    model: dict,
+    home_team: str,
+    away_team: str,
+    con=None,
+    home_standing: dict | None = None,
+    away_standing: dict | None = None,
+) -> tuple[float, float]:
+    """Return independent expected goals (lh, la) for a matchup.
+    Falls back to venue-split league_standings when a team has <5 historical matches."""
     h = normalize_team(home_team, con)
     a = normalize_team(away_team, con)
+    counts = model.get("team_counts") or {}
     att_h = model["att"].get(h, 1.0)
     def_h = model["def"].get(h, 1.0)
+    if counts.get(h, 0) < 5:
+        fb = _standings_fallback(home_standing, "home", model["mu_h"], model["mu_a"])
+        if fb:
+            att_h, def_h = fb
     att_a = model["att"].get(a, 1.0)
     def_a = model["def"].get(a, 1.0)
+    if counts.get(a, 0) < 5:
+        fb = _standings_fallback(away_standing, "away", model["mu_a"], model["mu_h"])
+        if fb:
+            att_a, def_a = fb
     lh = min(max(model["mu_h"] * att_h * def_a, 0.15), 4.5)
     la = min(max(model["mu_a"] * att_a * def_h, 0.15), 4.5)
     return round(lh, 4), round(la, 4)
@@ -150,6 +185,8 @@ def predict_fit(
     away_rest: int | None = None,
     home_form5: float | None = None,
     away_form5: float | None = None,
+    home_standing: dict | None = None,
+    away_standing: dict | None = None,
 ) -> dict:
     """Return a fit dict compatible with poisson.model_prob().
 
@@ -158,7 +195,10 @@ def predict_fit(
       lambda *= clamp(form5, 0.75, 1.30)^0.25   (25% weight, capped adjustment)
     This keeps the adjustment modest — the historical DC fit is the primary signal.
     """
-    lh, la = predict_lambdas(model, home_team, away_team, con=con)
+    lh, la = predict_lambdas(
+        model, home_team, away_team, con=con,
+        home_standing=home_standing, away_standing=away_standing,
+    )
     lh, la = rest_adjusted_lambdas(lh, la, home_rest=home_rest, away_rest=away_rest)
 
     if home_form5 is not None:
@@ -190,11 +230,14 @@ def predict_label(
     away_rest: int | None = None,
     home_form5: float | None = None,
     away_form5: float | None = None,
+    home_standing: dict | None = None,
+    away_standing: dict | None = None,
 ) -> float | None:
     """Price any supported goal/BTTS/1X2/DC/Handicap/Combo label using independent Dixon-Coles."""
     fit = predict_fit(
         model, home_team, away_team, con=con,
         home_rest=home_rest, away_rest=away_rest,
         home_form5=home_form5, away_form5=away_form5,
+        home_standing=home_standing, away_standing=away_standing,
     )
     return poisson.model_prob(fit, label)
