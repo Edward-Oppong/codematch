@@ -5,7 +5,7 @@
 {{ m.flow_tracker(2) }}
 
 <h1>Custom Parlay Builder</h1>
-<p class="lede">Algorithmic accumulator engineering: build slips mathematically by target odds, time-staggered hedging, risk-tiered portfolios, or round-robin systems.</p>
+<p class="lede">Algorithmic accumulator engineering: build slips mathematically by target odds or round-robin systems.</p>
 
 {{ m.hunt_tabs('parlay', start, end) }}
 
@@ -25,16 +25,8 @@
     <div class="title">🎯 1. Target Odds Optimizer</div>
     <div class="desc">Finds the mathematically highest-chance combination to hit your exact multiplier.</div>
   </a>
-  <a href="{{ url_for('leagues.parlay', strat='staggered', start=start.isoformat(), end=end.isoformat()) }}" class="strategy-card {{ 'active' if strat == 'staggered' else '' }}">
-    <div class="title">⏱️ 2. Time-Staggered Hedging</div>
-    <div class="desc">Chains games kicking off one after another for guaranteed cash-out profit checkpoints.</div>
-  </a>
-  <a href="{{ url_for('leagues.parlay', strat='zone', start=start.isoformat(), end=end.isoformat()) }}" class="strategy-card {{ 'active' if strat == 'zone' else '' }}">
-    <div class="title">⚡ 3. Zone Portfolio</div>
-    <div class="desc">Barbell & Anchor-Multiplier structures combining solid bankers with targeted value.</div>
-  </a>
   <a href="{{ url_for('leagues.parlay', strat='round_robin', start=start.isoformat(), end=end.isoformat()) }}" class="strategy-card {{ 'active' if strat == 'round_robin' else '' }}">
-    <div class="title">🔄 4. Round-Robin &amp; Systems</div>
+    <div class="title">🔄 2. Round-Robin &amp; Systems</div>
     <div class="desc">Permutation covers (Doubles, Trebles) ensuring profit even if 1 or 2 legs fail.</div>
   </a>
 </div>
@@ -72,24 +64,6 @@
     <label>Max Legs <input name="max_legs" type="number" min="2" max="30" value="{{ max_legs }}" style="width:4em;"></label>
     <label>Min Chance per Leg <input name="min_chance" type="number" min="5" max="95" value="{{ '%.0f'|format(min_chance) }}" style="width:4em;">%</label>
     <button style="margin-left:auto;">Generate Optimal Slip</button>
-  </div>
-  {% elif strat == 'staggered' %}
-  <div class="row" style="background:var(--paper); padding:10px 14px; border-radius:var(--r-sm); border:1px solid var(--rule);">
-    <label>Number of Legs <input name="n_legs" type="number" min="2" max="10" value="{{ n_legs }}" style="width:4.5em; font-weight:700;"></label>
-    <label>Min Gap Between Kick-offs <input name="min_gap" type="number" min="60" max="720" value="{{ min_gap }}" style="width:5em;"> mins</label>
-    <label>Min Chance per Leg <input name="min_chance" type="number" min="5" max="95" value="{{ '%.0f'|format(min_chance) }}" style="width:4em;">%</label>
-    <button style="margin-left:auto;">Generate Timeline Slip</button>
-  </div>
-  {% elif strat == 'zone' %}
-  <div class="row" style="background:var(--paper); padding:10px 14px; border-radius:var(--r-sm); border:1px solid var(--rule);">
-    <label>Portfolio Formula:
-      <select name="preset" onchange="this.form.requestSubmit()" style="font-weight:650;">
-        {% for k, p in presets.items() %}
-        <option value="{{ k }}" {{ 'selected' if preset_key == k }}>{{ p.name }}</option>
-        {% endfor %}
-      </select>
-    </label>
-    <button style="margin-left:auto;">Build Portfolio</button>
   </div>
   {% elif strat == 'round_robin' %}
   <div class="row" style="background:var(--paper); padding:10px 14px; border-radius:var(--r-sm); border:1px solid var(--rule);">
@@ -142,110 +116,9 @@
     <p class="msg">No combination of picks reaches {{ '%.2f'|format(target_odds) }} odds under these filters. Try lowering the target odds, reducing the minimum chance, or importing more leagues.</p>
   {% endif %}
 
-{# ─────────────────────────────────────────────────────────────────────────── #}
-{# 2. TIME-STAGGERED DISPLAY #}
-{# ─────────────────────────────────────────────────────────────────────────── #}
-{% elif strat == 'staggered' %}
-  <h2>⏱️ Time-Staggered Cash-Out Slip ({{ result.legs|length }} Legs)</h2>
-  {% if result.legs %}
-    <div class="figures target">
-      {{ m.figure("Accumulator Odds", '%.2f'|format(result.totals.odds)) }}
-      {{ m.figure("Win Probability", result.totals.prob|pct(1)) }}
-      {{ m.figure("Kick-off Spread", (result.min_gap_mins / 60)|round(1) ~ " hrs minimum gap") }}
-    </div>
-
-    <div class="card" style="margin: 16px 0; border-left: 4px solid var(--accent); background:var(--surface);">
-      <h3 style="margin:0 0 8px;">📈 Cash-Out &amp; Hedge Progression Timeline</h3>
-      <p class="muted">Because no two games overlap, each win dramatically increases your guaranteed cashout value before the next kick-off:</p>
-      
-      <div class="scroll"><table class="stack">
-        <tr>
-          <th>Step</th>
-          <th>Kick-off</th>
-          <th>Game &amp; Selection</th>
-          <th class="num">Leg Odds</th>
-          <th class="num">Accumulated Odds</th>
-          <th class="num">Est. Cashout Multiple</th>
-          <th>Hedging Milestone</th>
-        </tr>
-        {% for s in result.timeline %}
-        <tr>
-          <td><span class="pill {{ 'good' if s.is_final else '' }}">Leg {{ s.step }}</span></td>
-          <td>{{ s.leg.start_ms|kickoff }}</td>
-          <td><b>{{ s.leg.match }}</b><br><span class="muted small">{{ s.leg.label }}</span></td>
-          <td class="num"><b>{{ '%.2f'|format(s.leg.odds) }}</b></td>
-          <td class="num"><b>{{ '%.2f'|format(s.cum_odds) }}x</b></td>
-          <td class="num"><b class="good">{{ '%.2f'|format(s.cashout_estimate) }}x stake</b></td>
-          <td>
-            {% if s.step == 1 %}
-              <small class="muted">First game kicks off. Cashout unlocks upon completion.</small>
-            {% elif not s.is_final %}
-              <small class="good">If prior legs hit: Take cashout or let roll.</small>
-            {% else %}
-              <small class="warn"><b>Final leg:</b> Hedge opposing outcome for guaranteed locked-in profit!</small>
-            {% endif %}
-          </td>
-        </tr>
-        {% endfor %}
-      </table></div>
-    </div>
-
-    <form method="post" class="picker" onsubmit="return false">
-      <div class="scroll"><table class="stack">
-        <tr><th>{{ m.tick_all() }}<th>Kick-off<th>Game<th>Pick<th class="num">Odds<th class="num">Chance</tr>
-        {% for l in result.legs %}
-        <tr>
-          <td><input type="checkbox" name="sel" aria-label="Use pick" checked value='{{ l.sel|tojson }}' {{ m.pick_data(l.odds, l.prob, l.event_id) }}></td>
-          <td>{{ l.start_ms|kickoff }}</td>
-          <td><b>{{ l.match }}</b></td>
-          <td><b>{{ l.label }}</b></td>
-          <td class="num"><b>{{ '%.2f'|format(l.odds) }}</b></td>
-          <td class="num">{{ l.prob|pct(1) }}</td>
-        </tr>
-        {% endfor %}
-      </table></div>
-      {{ m.make_bar("Make a SportyBet booking code for this Time-Staggered slip", split=True) }}
-    </form>
-  {% else %}
-    <p class="msg">Not enough chronological matches found with {{ min_gap }} minutes gap. Try widening your dates, lowering the gap, or importing more leagues.</p>
-  {% endif %}
 
 {# ─────────────────────────────────────────────────────────────────────────── #}
-{# 3. ZONE-STRUCTURED DISPLAY #}
-{# ─────────────────────────────────────────────────────────────────────────── #}
-{% elif strat == 'zone' %}
-  <h2>⚡ {{ result.preset.name }}</h2>
-  <p class="muted">{{ result.preset.description }}</p>
-
-  {% if result.legs %}
-    <div class="figures target">
-      {{ m.figure("Combined Total Odds", '%.2f'|format(result.totals.odds)) }}
-      {{ m.figure("Win Probability", result.totals.prob|pct(1)) }}
-      {{ m.figure("Expected Return", '%.3f'|format(result.totals.ret), cls='good' if result.totals.ret >= 0.88 else 'warn') }}
-    </div>
-
-    <form method="post" class="picker" onsubmit="return false">
-      <div class="scroll"><table class="stack">
-        <tr><th>{{ m.tick_all() }}<th>Role / Tier<th>Game<th>Pick<th class="num">Odds<th class="num">Chance</tr>
-        {% for l in result.legs %}
-        <tr>
-          <td><input type="checkbox" name="sel" aria-label="Use pick" checked value='{{ l.sel|tojson }}' {{ m.pick_data(l.odds, l.prob, l.event_id) }}></td>
-          <td><span class="pill good">{{ l.tier_name }}</span></td>
-          <td><b>{{ l.match }}</b><br><span class="muted small">{{ l.tournament }}</span></td>
-          <td><b>{{ l.label }}</b></td>
-          <td class="num"><b>{{ '%.2f'|format(l.odds) }}</b></td>
-          <td class="num">{{ l.prob|pct(1) }}</td>
-        </tr>
-        {% endfor %}
-      </table></div>
-      {{ m.make_bar("Make a SportyBet booking code from this portfolio formula", split=True) }}
-    </form>
-  {% else %}
-    <p class="msg">Could not satisfy all tiers of this formula with the currently available games. Try selecting another formula or adding more leagues.</p>
-  {% endif %}
-
-{# ─────────────────────────────────────────────────────────────────────────── #}
-{# 4. ROUND-ROBIN DISPLAY #}
+{# 2. ROUND-ROBIN DISPLAY #}
 {# ─────────────────────────────────────────────────────────────────────────── #}
 {% elif strat == 'round_robin' %}
   <h2>🔄 Round-Robin Permutation System ({{ result.n_combinations }} Total Slips)</h2>

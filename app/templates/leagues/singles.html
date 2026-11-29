@@ -9,6 +9,18 @@
 
 {{ m.hunt_tabs('singles', start, end) }}
 
+{% if cal_warnings %}
+<div class="card" style="border-left:4px solid var(--warn,#f59e0b); background:var(--surface); padding:12px 16px; margin:10px 0 16px; display:flex; gap:12px; align-items:flex-start;">
+  <span style="font-size:1.3em;">⚠️</span>
+  <div>
+    <b>Auto-Audit: Track-record warning</b>
+    <p class="muted" style="margin:4px 0 0;">Based on your settled bet history, the following market families have underperformed — their picks are automatically deprioritised in the rankings:
+    <strong>{{ cal_warnings | join(', ') }}</strong>.
+    This calibration runs in the background every time you open this page.</p>
+  </div>
+</div>
+{% endif %}
+
 {% set zl = {} %}{% for k, label, lo, hi in zones %}{% set _ = zl.update({k: label}) %}{% endfor %}
 
 {% if imported %}

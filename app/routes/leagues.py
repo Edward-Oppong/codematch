@@ -382,6 +382,7 @@ def singles():
                            all_chosen=set(chosen) == {l["tournament_id"] for l in imported},
                            mino=mino, maxo=maxo, minp=minp * 100.0, min_ret=min_ret * 100.0,
                            zones=picks.ZONES, bankroll=bankroll, fam=fam, by=by, dir=dir_filter, one=one,
+                           cal_warnings=[fam for fam, edge in cal_adj.items() if isinstance(edge, (int, float)) and edge < -0.01],
                            show_all_url=url_for("leagues.singles", **{k: request.args.getlist(k) for k in request.args if k != "tid"}))
 
 
@@ -406,8 +407,8 @@ def parlay():
     ids = [g["event_id"] for g in games_raw]
 
     strat = request.args.get("strat", "target")
-    if strat not in ("target", "staggered", "zone", "round_robin"):
-        strat = "target"
+    if strat not in ("target", "round_robin"):
+        strat = "target"  # staggered/zone removed from UI; redirect legacy links to target
 
     from ..analysis import flow, parlay_builder
     priced_by_game = store.load_picks(con, ids, markets.MAIN_FAMILIES, minp=0.15, maxp=1.0, mino=1.10, maxo=10.0)
@@ -458,13 +459,13 @@ def parlay():
         result = parlay_builder.build_target_odds(game_pool, target_odds=target_odds,
                                                   min_legs=min_legs, max_legs=max_legs,
                                                   min_chance=min_chance)
-    elif strat == "staggered":
-        result = parlay_builder.build_time_staggered(game_pool, n_legs=n_legs, min_gap_mins=min_gap, min_chance=min_chance)
-    elif strat == "zone":
-        result = parlay_builder.build_zone_structured(game_pool, preset_key=preset_key)
     elif strat == "round_robin":
         result = parlay_builder.build_round_robin(game_pool, pool_size=pool_size, fold_size=fold_size,
                                                   unit_stake=unit_stake, min_chance=min_chance)
+    else:
+        result = parlay_builder.build_target_odds(game_pool, target_odds=target_odds,
+                                                  min_legs=min_legs, max_legs=max_legs,
+                                                  min_chance=min_chance)
 
     return render_template("leagues/parlay.html", strat=strat, result=result,
                            presets=parlay_builder.PRESETS, preset_key=preset_key,

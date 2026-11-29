@@ -18,7 +18,6 @@
   {{ m_.figure("Result in all", '%+.2f'|format(t.net), cls='good' if t.net > 0 else ('bad' if t.net < 0 else '')) }}
   {{ m_.figure("Bets won", t.won ~ " of " ~ (t.won + t.lost)) }}
 </div>
-</div>
 {% if t.pending %}<p class="muted">{{ '%.2f'|format(t.pending) }} is still in bets that haven't finished.</p>{% endif %}
 {% if limit and mo.staked > limit %}<p class="msg bad">You're over the monthly limit you set ({{ '%g'|format(limit) }}).</p>
 {% elif limit and mo.staked > 0.8 * limit %}<p class="msg">You've used {{ (100 * mo.staked / limit)|round|int }}% of your monthly limit.</p>{% endif %}
