@@ -211,3 +211,63 @@ def test_sportradar_snippets_and_game_route(tmp_path):
     assert "Recent Form &amp; Standings" in html
     assert "Form5: 1.07" in html
     assert "(#1)" in html
+
+
+def test_season_livetable_real_format(tmp_path):
+    livetable = {
+        "queryUrl": "season_livetable/140756",
+        "doc": [
+            {
+                "event": "season_livetable",
+                "data": {
+                    "tables": [
+                        {
+                            "tablerows": [
+                                {
+                                    "pos": 1,
+                                    "total": 11,
+                                    "winTotal": 9,
+                                    "drawTotal": 1,
+                                    "lossTotal": 1,
+                                    "goalsForTotal": 17,
+                                    "goalsAgainstTotal": 7,
+                                    "goalDiffTotal": 10,
+                                    "pointsTotal": 28,
+                                    "team": {"name": "Arsenal", "mediumname": "Arsenal FC"},
+                                },
+                                {
+                                    "pos": 4,
+                                    "total": 11,
+                                    "winTotal": 6,
+                                    "drawTotal": 3,
+                                    "lossTotal": 2,
+                                    "goalsForTotal": 18,
+                                    "goalsAgainstTotal": 10,
+                                    "goalDiffTotal": 8,
+                                    "pointsTotal": 21,
+                                    "team": {"name": "Liverpool", "mediumname": "Liverpool FC"},
+                                },
+                            ]
+                        }
+                    ]
+                },
+            }
+        ],
+    }
+    assert sr_parser.classify(livetable) == "standings"
+    rows = sr_parser.parse_standings(livetable)
+    assert len(rows) == 2
+    assert rows[0]["team_name"] == "Arsenal"
+    assert rows[0]["pos"] == 1
+    assert rows[0]["played"] == 11
+    assert rows[0]["won"] == 9
+    assert rows[0]["points"] == 28
+    assert rows[1]["team_name"] == "Liverpool"
+    assert rows[1]["pos"] == 4
+
+    con = connect(str(tmp_path / "lt.db"))
+    msgs = importer.import_text(con, json.dumps(livetable))
+    assert msgs[0][0] is True
+    assert features.league_position(con, "Arsenal") == 1
+    assert features.league_position(con, "Liverpool") == 4
+    con.close()

@@ -186,11 +186,11 @@ def sportradar_h2h_snippet(uid1, uid2, sr_token):
     return fetch_snippet(reqs, f"sportradar_h2h_{uid1}_{uid2}.json")
 
 
-def sportradar_standings_snippet(tournament_id, sr_token):
-    """Fetch the current league table for a Sportradar tournament ID."""
-    reqs = [{"label": f"sr:standings {tournament_id}",
-             "url": f"{SPORTRADAR_BASE}/stats_season_standings/{tournament_id}?T={sr_token}"}]
-    return fetch_snippet(reqs, f"sportradar_standings_{tournament_id}.json")
+def sportradar_standings_snippet(season_id, sr_token):
+    """Fetch the current league table for a Sportradar season ID (season_livetable)."""
+    reqs = [{"label": f"sr:standings {season_id}",
+             "url": f"{SPORTRADAR_BASE}/season_livetable/{season_id}?T={sr_token}"}]
+    return fetch_snippet(reqs, f"sportradar_standings_{season_id}.json")
 
 
 def sportradar_auto_snippet():
@@ -205,7 +205,7 @@ const cleanFetch = frame.contentWindow.fetch.bind(window);
 const urls = [...new Set(
   performance.getEntriesByType("resource")
     .map(e => e.name)
-    .filter(u => u.includes("lmt.fn.sportradar.com") && /stats_(team_lastx|versus_recent|season_standings)/.test(u))
+    .filter(u => u.includes("lmt.fn.sportradar.com") && /(stats_team_lastx|stats_versus_recent|stats_season_standings|season_livetable)/.test(u))
 )];
 if (!urls.length) {
   console.log("No Sportradar stats URLs found yet. Click the Statistics / Standings tab on this match page first, then run again.");

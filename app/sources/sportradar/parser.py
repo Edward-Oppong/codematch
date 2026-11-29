@@ -37,7 +37,7 @@ def classify(obj: dict) -> str | None:
             return "team_lastx"
         if q.startswith("stats_versus_recent"):
             return "h2h"
-        if q.startswith("stats_season_standings"):
+        if q.startswith("stats_season_standings") or q.startswith("season_livetable"):
             return "standings"
     # Also accept unwrapped doc array elements
     docs = obj.get("doc", [])
@@ -47,7 +47,7 @@ def classify(obj: dict) -> str | None:
             return "team_lastx"
         if "stats_versus_recent" in event:
             return "h2h"
-        if "stats_season_standings" in event or "standing" in event:
+        if "stats_season_standings" in event or "season_livetable" in event or "standing" in event:
             return "standings"
     return None
 
@@ -273,14 +273,14 @@ def parse_standings(obj: dict) -> list[dict] | None:
                 "tournament_id": tid,
                 "team_name": tname,
                 "pos": int(row.get("pos") or row.get("rank") or 0),
-                "played": int(row.get("played") or row.get("total_played") or 0),
-                "won": int(row.get("won") or row.get("total_won") or 0),
-                "drawn": int(row.get("drawn") or row.get("total_drawn") or 0),
-                "lost": int(row.get("lost") or row.get("total_lost") or 0),
-                "gf": int(row.get("goals_for") or row.get("goalsscored") or 0),
-                "ga": int(row.get("goals_against") or row.get("goalsreceived") or 0),
-                "gd": int(row.get("goal_diff") or row.get("goaldiff") or 0),
-                "points": int(row.get("points") or 0),
+                "played": int(row.get("total") if row.get("total") is not None else (row.get("played") or row.get("total_played") or 0)),
+                "won": int(row.get("winTotal") if row.get("winTotal") is not None else (row.get("won") or row.get("total_won") or 0)),
+                "drawn": int(row.get("drawTotal") if row.get("drawTotal") is not None else (row.get("drawn") or row.get("total_drawn") or 0)),
+                "lost": int(row.get("lossTotal") if row.get("lossTotal") is not None else (row.get("lost") or row.get("total_lost") or 0)),
+                "gf": int(row.get("goalsForTotal") if row.get("goalsForTotal") is not None else (row.get("goals_for") or row.get("goalsscored") or 0)),
+                "ga": int(row.get("goalsAgainstTotal") if row.get("goalsAgainstTotal") is not None else (row.get("goals_against") or row.get("goalsreceived") or 0)),
+                "gd": int(row.get("goalDiffTotal") if row.get("goalDiffTotal") is not None else (row.get("goal_diff") or row.get("goaldiff") or 0)),
+                "points": int(row.get("pointsTotal") if row.get("pointsTotal") is not None else (row.get("points") or 0)),
                 "fetched_at": fetched,
             })
     return rows_out or None
