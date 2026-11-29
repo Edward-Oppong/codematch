@@ -59,18 +59,6 @@
   <button>Show picks</button>
 </form>
 
-{% if rows %}
-<div class="card" style="border-left:4px solid var(--accent); background:var(--accent-soft,var(--surface)); padding:14px 18px; margin:16px 0; display:flex; justify-content:space-between; align-items:center; gap:16px; flex-wrap:wrap;">
-  <div>
-    <b>✅ {{ scanned }} games imported across {{ imported|length }} league{{ 's' if imported|length != 1 else '' }}.</b>
-    <span class="muted"> Ready to find your best value picks?</span>
-  </div>
-  <a href="{{ url_for('leagues.singles') }}" style="display:inline-block; background:var(--accent); color:var(--accent-ink); padding:8px 20px; border-radius:var(--r-sm); text-decoration:none; font-weight:700; white-space:nowrap;">
-    🎯 Step 2: Hunt Value Singles →
-  </a>
-</div>
-{% endif %}
-
 {% if best %}
 <h2>Highest chance for odds of {{ '%g'|format(best.goal) }}</h2>
 {% if best.legs %}

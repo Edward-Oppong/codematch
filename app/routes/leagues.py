@@ -509,6 +509,10 @@ def queue():
     snip = snippets.leagues_snippet(leagues)
     label = leagues[0][1] if len(leagues) == 1 else f"{len(leagues)} leagues"
     job = make_job(con, label, snip.requests)
+    if job:
+        job["league_import"] = True
+        from .bridge import _save
+        _save(con, job)
     return jsonify(id=job["id"], n=len(job["requests"]))
 
 

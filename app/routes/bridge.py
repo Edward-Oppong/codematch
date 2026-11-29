@@ -16,7 +16,7 @@ import secrets
 import threading
 import time
 
-from flask import Blueprint, abort, jsonify, request
+from flask import Blueprint, abort, jsonify, request, url_for
 
 from .. import store
 from ..db import get_db
@@ -365,6 +365,8 @@ def status():
     if j["status"] == "done" and j.get("check"):
         from flask import render_template
         out["check_html"] = render_template("_odds_check.html", c=odds_check(get_db(), j))
+    if j["status"] == "done" and j.get("league_import") and not j.get("check"):
+        out["redirect_to"] = url_for("leagues.singles")
     return jsonify(**out)
 
 

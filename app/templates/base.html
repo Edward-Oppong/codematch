@@ -319,6 +319,11 @@
         btn.disabled = false;
         const list = (s.msgs || []).slice(-6).map(m => "<li class='" + (m[0] ? "" : "bad") + "'>" + esc(m[1]) + "</li>").join("");
         if (s.check_html) { out.innerHTML = s.check_html; return; }       // a code was made: show what moved
+        if (s.redirect_to) {
+          out.innerHTML = "<div style='margin-top:8px; padding:10px 14px; background:var(--surface); border:1px solid var(--accent); border-radius:var(--r-md); font-weight:600; color:var(--accent);'>✅ " + esc(s.summary) + " Taking you to Step 2…</div>";
+          setTimeout(() => { location.href = s.redirect_to; }, 1200);
+          return;
+        }
         out.innerHTML = "<div style='margin-top:8px; padding:10px 14px; background:var(--surface); border:1px solid var(--accent); border-radius:var(--r-md);'>" +
           "<b>Done:</b> " + esc(s.summary) + (s.failed ? " " + s.failed + " request(s) failed." : "") +
           (list ? "<ul class='cm-msgs'>" + list + "</ul>" : "") +
