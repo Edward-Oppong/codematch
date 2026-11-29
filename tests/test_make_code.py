@@ -66,7 +66,7 @@ def test_old_bookmark_is_flagged(client):
     k = _key(client)
     client.get(f"/bridge/job?k={k}", headers=SB)                       # a version-1 button sends no version
     assert "Update needed" in client.get("/import/").get_data(as_text=True)
-    client.get(f"/bridge/job?v=4&k={k}", headers=SB)
+    client.get(f"/bridge/job?v=5&k={k}", headers=SB)
     assert "Update needed" not in client.get("/import/").get_data(as_text=True)
     client.get(f"/bridge/job?v=2&k={k}", headers=SB)                    # version 2 can't take added requests
     assert "Update needed" in client.get("/import/").get_data(as_text=True)

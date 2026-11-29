@@ -160,7 +160,7 @@ def test_no_games_without_the_tick(client):
 def test_bookmark_takes_added_requests():
     code = snippets.bookmarklet("http://127.0.0.1:5000/", "key")
     from urllib.parse import unquote
-    assert "R.push(...x.add)" in unquote(code) and snippets.BUTTON_VERSION == "4"
+    assert "R.push(...x.add)" in unquote(code) and snippets.BUTTON_VERSION == "5"
 
 
 def test_codes_page_best_panel_and_cleanup(client, app):

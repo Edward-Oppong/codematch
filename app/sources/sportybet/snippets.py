@@ -239,8 +239,8 @@ frame.remove();
 # A bookmarklet the user drags to the bookmarks bar once. Clicked on sportybet.com, it asks the CodeMatch app on
 # this computer what to fetch, fetches it with the user's own SportyBet session, and posts each response back.
 # On a match page with nothing queued, it fetches that game. Everything it sends goes to the user's own app.
-BUTTON_VERSION = "4"     # raise when the bookmark's code changes, so the app can ask for a fresh one
-# v4: also auto-capture Sportradar GISMO stats/standings URLs from performance entries (CORS-clean)
+BUTTON_VERSION = "5"     # raise when the bookmark's code changes, so the app can ask for a fresh one
+# v5: auto-inject Sportradar session token into server-queued GISMO stats URLs (sr_gismo flag)
 BOOKMARKLET = r"""(async()=>{const A=%(base)s,K=%(key)s,V=%(version)s,d=document,P=40,C=4;
 let b=d.getElementById("cm-box");if(!b){b=d.body.appendChild(d.createElement("div"));b.id="cm-box"}
 b.style.cssText="position:fixed;z-index:2147483647;right:16px;bottom:16px;max-width:380px;padding:12px 16px;border-radius:10px;background:#16211c;color:#f2f4f1;font:14px/1.45 system-ui,sans-serif;box-shadow:0 8px 28px rgba(0,0,0,.35)";
@@ -250,7 +250,9 @@ const f=d.body.appendChild(d.createElement("iframe"));f.style.display="none";
 const F=f.contentWindow.fetch.bind(window),H={clientid:"web",operid:"3",platform:"web"};
 const post=(p,body)=>F(A+p+(p.includes("?")?"&":"?")+"k="+K,{method:"POST",headers:{"content-type":"text/plain"},body});
 const srRe=/lmt\.fn\.sportradar\.com.*(stats_team_lastx|stats_versus_recent|stats_season_standings|season_livetable)/;
-const sr=[...new Set(performance.getEntriesByType("resource").map(e=>e.name).filter(u=>srRe.test(u)))].map(u=>({label:"stats: "+(u.split("/gismo/")[1]||"sr").split("?")[0],url:u}));
+const srUrls=performance.getEntriesByType("resource").map(e=>e.name).filter(u=>srRe.test(u));
+const sr=[...new Set(srUrls)].map(u=>({label:"stats: "+(u.split("/gismo/")[1]||"sr").split("?")[0],url:u}));
+const srToken=(()=>{const u=srUrls.find(u=>u.includes("?T="));return u?(new URL(u)).searchParams.get("T")||"":""})();
 let keep=12000;
 try{say("asking the app what to fetch...");
 let j=await(await F(A+"bridge/job?v="+V+"&k="+K)).json();
@@ -259,8 +261,12 @@ if(!m&&!sr.length){say(j.message||"nothing to fetch. Choose something in CodeMat
 j={id:"",requests:m?[{label:"this game",url:location.origin+"/api/gh/factsCenter/event?productId=3&eventId="+encodeURIComponent(m[0])}]:[]}}
 let ok=0,bad=0,idx=0,done=0;const R=[...j.requests,...sr];
 const worker=async()=>{while(idx<R.length){const i=idx++,q=R[i];say((++done)+" of "+R.length+": "+q.label);
-try{const isSr=q.url.includes("lmt.fn.sportradar.com");
-const r=await F(q.url,isSr?{}:(q.body?{method:"POST",credentials:"include",headers:{...H,"content-type":"application/json"},body:q.body}:{credentials:"include",headers:H}));
+try{
+let url=q.url;
+if(q.sr_gismo&&srToken&&!url.includes("?T="))url=url+(url.includes("?")?"&":"?")+"T="+srToken;
+const isSr=url.includes("lmt.fn.sportradar.com");
+if(q.sr_gismo&&!srToken){bad++;if(idx<R.length)await new Promise(s=>setTimeout(s,P));continue}
+const r=await F(url,isSr?{}:(q.body?{method:"POST",credentials:"include",headers:{...H,"content-type":"application/json"},body:q.body}:{credentials:"include",headers:H}));
 const t=await r.text();
 if(!r.ok){bad++;await post("bridge/import?job="+j.id+"&refused="+r.status+"&label="+encodeURIComponent(q.label),t.slice(0,300))}
 else{

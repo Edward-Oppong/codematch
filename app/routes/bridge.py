@@ -206,6 +206,50 @@ def _made_or_why(j, text, msgs):
                     "SportyBet answered with nothing.")]
 
 
+GISMO_BASE = "https://lmt.fn.sportradar.com/common/en/Etc:UTC/gismo"
+_SR_STALE_SECS = 86400   # re-fetch team form if older than 24 h
+
+
+def _sr_add_for_event(con, text, j):
+    """When a SportyBet game event arrives, return Sportradar GISMO stats URLs for teams whose
+    form data is missing or stale (> 24 h). Marked sr_gismo=True so the bookmarklet can inject
+    the session token automatically. Never returns URLs for teams already queued this trip."""
+    try:
+        obj = json.loads(text, strict=False)
+    except ValueError:
+        return []
+    data = obj.get("data") if isinstance(obj, dict) else None
+    if not isinstance(data, dict) or "eventId" not in data or "markets" not in data:
+        return []          # only act on full single-game responses, not league lists
+
+    home = (data.get("homeTeamName") or "").strip()
+    away = (data.get("awayTeamName") or "").strip()
+    if not home or not away:
+        return []
+
+    # Avoid re-queuing teams already scheduled this trip
+    already = {r["url"] for r in j.get("requests", [])}
+
+    now = int(time.time())
+    add = []
+    for team_name in (home, away):
+        row = con.execute(
+            "SELECT team_id, fetched_at FROM team_form_cache WHERE team_name=? COLLATE NOCASE LIMIT 1",
+            (team_name,),
+        ).fetchone()
+        if not row:
+            continue       # never seen this team in Sportradar data — can't build the URL
+        team_id = row[0]
+        fetched_at = row[1] or 0
+        if now - fetched_at < _SR_STALE_SECS:
+            continue       # fresh enough
+        url = f"{GISMO_BASE}/stats_team_lastx/{team_id}"
+        if url in already:
+            continue
+        add.append({"label": f"form: {team_name}", "url": url, "sr_gismo": True})
+    return add
+
+
 @bp.post("/import")
 def import_one():
     con = get_db()
@@ -229,6 +273,10 @@ def import_one():
     add = _follow_hub(con, j, text) if j.get("follow") == "hub_games" else []
     if add:
         j["msgs"].append([True, f"Fetching the {len(add)} games in these codes too, for their full odds"])
+    # Auto-queue stale Sportradar team-form stats for the just-imported game
+    sr_add = _sr_add_for_event(con, text, j)
+    if sr_add:
+        add = add + sr_add
     j["received"] += 1
     j["msgs"] += [list(m) for m in msgs]
     _save(con, j)

@@ -337,10 +337,11 @@ def test_sr_singles_signal_bounded():
 
 
 def test_bookmarklet_v4_and_sidebar_links(tmp_path):
-    assert snippets.BUTTON_VERSION == "4"
+    assert snippets.BUTTON_VERSION == "5"
     bm = snippets.BOOKMARKLET
     assert "lmt.fn.sportradar.com" in bm
     assert "season_livetable" in bm
+    assert "sr_gismo" in bm
 
     app = create_app({"TESTING": True, "DB_PATH": str(tmp_path / "nav.db")})
     with app.app_context():
@@ -368,3 +369,39 @@ def test_bookmarklet_v4_and_sidebar_links(tmp_path):
     assert "Value Singles" in html
     assert "Leagues Scanner" in html
     assert "No Unders (Overs, DC &amp; 1X2)" in html
+
+
+def test_bridge_auto_queues_stale_sportradar_form(tmp_path):
+    from app.routes.bridge import _sr_add_for_event
+    con = connect(str(tmp_path / "sr_add.db"))
+    now = int(time.time())
+    # Liverpool stale (2 days old), Arsenal fresh (1 hour old)
+    con.execute(
+        "INSERT INTO team_form_cache (team_id, team_name, fetched_at, form_5) VALUES (?, ?, ?, ?)",
+        (44, "Liverpool", now - 2 * 86400, 1.07),
+    )
+    con.execute(
+        "INSERT INTO team_form_cache (team_id, team_name, fetched_at, form_5) VALUES (?, ?, ?, ?)",
+        (42, "Arsenal", now - 3600, 1.15),
+    )
+    con.commit()
+
+    ev_text = json.dumps({
+        "bizCode": 10000,
+        "data": {
+            "eventId": "sr:match:12345",
+            "homeTeamName": "Liverpool",
+            "awayTeamName": "Arsenal",
+            "markets": [],
+        },
+    })
+    add = _sr_add_for_event(con, ev_text, {"requests": []})
+    assert len(add) == 1
+    assert add[0]["sr_gismo"] is True
+    assert add[0]["url"].endswith("/stats_team_lastx/44")
+    assert add[0]["label"] == "form: Liverpool"
+
+    # Already queued URL is not duplicated
+    add2 = _sr_add_for_event(con, ev_text, {"requests": [{"url": add[0]["url"]}]})
+    assert add2 == []
+    con.close()

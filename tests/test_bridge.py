@@ -21,11 +21,11 @@ def test_round_trip(client, arsenal):
     r = client.post("/bridge/queue", json={"label": "Arsenal v Leeds", "requests": reqs})
     job_id = r.get_json()["id"]
 
-    r = client.get(f"/bridge/job?v=4&k={k}", headers=SB)
+    r = client.get(f"/bridge/job?v=5&k={k}", headers=SB)
     assert r.get_json()["requests"] == reqs
     assert r.headers["Access-Control-Allow-Origin"] == "https://www.sportybet.com"
     assert r.headers["Access-Control-Allow-Private-Network"] == "true"
-    assert client.get(f"/bridge/job?v=4&k={k}", headers=SB).get_json()["requests"] == []   # handed out once
+    assert client.get(f"/bridge/job?v=5&k={k}", headers=SB).get_json()["requests"] == []   # handed out once
 
     body = json.dumps({"bizCode": 10000, "data": future(arsenal)})
     assert client.post(f"/bridge/import?job={job_id}&k={k}", data=body, headers=SB,
