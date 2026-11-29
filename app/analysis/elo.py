@@ -25,8 +25,40 @@ def _k_factor(goal_diff: int) -> float:
     return K_BASE * (1.75 + (gd - 3) * 0.125)
 
 
-def compute_ratings(con, league_code: str | None = None, before_date: str | None = None) -> dict[str, float]:
+def estimate_home_adv(con, league_code: str | None = None, before_date: str | None = None) -> float:
+    """Estimate league-specific Elo home advantage from historical home vs away results."""
+    if con is None:
+        return HOME_ADV
+    clauses = []
+    params = []
+    if league_code:
+        clauses.append("league_code = ?")
+        params.append(league_code)
+    if before_date:
+        clauses.append("match_date < ?")
+        params.append(before_date)
+    where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+    rows = con.execute(f"SELECT fthg, ftag FROM historical_matches {where}", params).fetchall()
+    if len(rows) < 15:
+        return HOME_ADV
+    pts_h = sum(1.0 if r["fthg"] > r["ftag"] else (0.5 if r["fthg"] == r["ftag"] else 0.0) for r in rows)
+    p_h = min(max(pts_h / len(rows), 0.35), 0.72)
+    # Elo rating difference corresponding to empirical home expected score
+    est = -400.0 * math.log10((1.0 / p_h) - 1.0)
+    # Shrink toward global HOME_ADV for smaller samples
+    w = len(rows) / (len(rows) + 40.0)
+    blended = w * est + (1.0 - w) * HOME_ADV
+    return round(min(max(blended, 30.0), 110.0), 2)
+
+
+def compute_ratings(
+    con,
+    league_code: str | None = None,
+    before_date: str | None = None,
+    home_adv: float | None = None,
+) -> dict[str, float]:
     """Replay historical matches chronologically to compute current Elo ratings."""
+    h_adv = home_adv if home_adv is not None else estimate_home_adv(con, league_code, before_date)
     clauses = []
     params = []
     if league_code:
@@ -46,7 +78,7 @@ def compute_ratings(con, league_code: str | None = None, before_date: str | None
         h, a = r["home_team"], r["away_team"]
         rh = ratings.get(h, BASE_ELO)
         ra = ratings.get(a, BASE_ELO)
-        exp_h = _expected_score((rh + HOME_ADV) - ra)
+        exp_h = _expected_score((rh + h_adv) - ra)
         gd = r["fthg"] - r["ftag"]
         actual_h = 1.0 if gd > 0 else (0.5 if gd == 0 else 0.0)
         k = _k_factor(gd)

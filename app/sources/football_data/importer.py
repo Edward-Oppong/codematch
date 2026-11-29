@@ -167,3 +167,61 @@ def fetch_and_import(con, league_code: str, season: str, timeout: int = 20) -> i
             raw_bytes = gzip.decompress(raw_bytes)
         csv_text = raw_bytes.decode("utf-8", errors="replace")
     return import_csv_text(con, csv_text, league_code, season)
+
+
+_TOURNAMENT_TO_CODE = {
+    "premier league": "E0",
+    "championship": "E1",
+    "laliga": "SP1",
+    "la liga": "SP1",
+    "bundesliga": "D1",
+    "serie a": "I1",
+    "ligue 1": "F1",
+    "eredivisie": "N1",
+    "primeira liga": "P1",
+    "liga portugal": "P1",
+    "premiership": "SC0",
+    "super lig": "T1",
+    "uefa champions league": "UCL",
+    "uefa europa league": "UEL",
+}
+
+
+def sync_settled_events(con) -> int:
+    """Upsert finished SportyBet `results` + `events` into `historical_matches`
+    so Elo and Dixon-Coles stay current between external CSV/API updates."""
+    from ...analysis.features import normalize_team
+    evs = con.execute(
+        """SELECT e.home, e.away, e.tournament, e.start_ms, r.h1, r.a1, r.h2, r.a2
+           FROM results r
+           JOIN events e ON e.event_id = r.event_id
+           WHERE r.h1 IS NOT NULL AND r.a1 IS NOT NULL
+             AND r.h2 IS NOT NULL AND r.a2 IS NOT NULL
+             AND e.start_ms IS NOT NULL"""
+    ).fetchall()
+    if not evs:
+        return 0
+    rows = []
+    for e in evs:
+        dt = datetime.datetime.fromtimestamp(e["start_ms"] / 1000.0, tz=datetime.timezone.utc).date()
+        t_low = (e["tournament"] or "").strip().lower()
+        lg = next((code for key, code in _TOURNAMENT_TO_CODE.items() if key in t_low), None)
+        if not lg:
+            lg = (e["tournament"] or "SB").strip()[:16] or "SB"
+        y = dt.year if dt.month >= 7 else dt.year - 1
+        season = f"{y % 100:02d}{(y + 1) % 100:02d}"
+        rows.append((
+            "sportybet", lg, season, dt.isoformat(),
+            normalize_team(e["home"], con), normalize_team(e["away"], con),
+            int(e["h1"]) + int(e["h2"]), int(e["a1"]) + int(e["a2"]),
+            int(e["h1"]), int(e["a1"]),
+        ))
+    con.executemany(
+        """INSERT OR IGNORE INTO historical_matches(
+               source, league_code, season, match_date, home_team, away_team,
+               fthg, ftag, hthg, htag
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        rows,
+    )
+    con.commit()
+    return len(rows)

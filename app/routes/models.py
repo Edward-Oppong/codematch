@@ -3,6 +3,7 @@ from flask import Blueprint, redirect, render_template, request, url_for
 
 from ..analysis import backtest, dc_model, elo, features, value
 from ..db import get_db
+from ..sources.espn import importer as espn_importer
 from ..sources.football_data import importer
 
 bp = Blueprint("models", __name__, url_prefix="/models")
@@ -51,12 +52,13 @@ def index(msgs=()):
         import datetime
         from . import now_ms
         today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+        cur_ms = now_ms()
         upcoming = con.execute(
-            """SELECT e.event_id, e.home, e.away, e.tournament, e.start_ms
+            """SELECT e.event_id, e.home, e.away, e.tournament, e.start_ms, e.saved_at
                FROM events e
                WHERE (e.start_ms IS NULL OR e.start_ms >= ?)
                ORDER BY e.start_ms ASC LIMIT 80""",
-            (now_ms(),),
+            (cur_ms,),
         ).fetchall()
         # Cache models by league_code
         dc_cache = {}
@@ -96,9 +98,11 @@ def index(msgs=()):
             if lg not in dc_cache:
                 dc_cache[lg] = dc_model.fit_league_model(con, lg, today)
                 el_cache[lg] = elo.compute_ratings(con, lg, today)
+            odds_age_hours = (((cur_ms / 1000.0) - u["saved_at"]) / 3600.0) if u["saved_at"] else None
             ev_eval = value.evaluate_match_1x2(
                 con, lg, h, a, today, oh, od, oa,
                 dc_model_obj=dc_cache[lg], elo_ratings=el_cache[lg],
+                odds_age_hours=odds_age_hours,
             )
             if not ev_eval:
                 continue
@@ -114,15 +118,21 @@ def index(msgs=()):
                         "pick": f"1X2: {side}",
                         **s,
                     })
-            # Also evaluate O/U 2.5 and BTTS via independent Dixon-Coles
+            # Also evaluate O/U 2.5 and BTTS via independent Dixon-Coles (with rest-day adjustment)
             if dc_cache[lg]:
                 for lbl_a, lbl_b in (("Total: Over 2.5", "Total: Under 2.5"), ("BTTS: Yes", "BTTS: No")):
                     oa_, ob_ = odds_map.get(lbl_a), odds_map.get(lbl_b)
                     if oa_ and ob_ and oa_ > 1.0 and ob_ > 1.0:
                         s_inv = (1.0 / oa_) + (1.0 / ob_)
                         for lbl, o_val in ((lbl_a, oa_), (lbl_b, ob_)):
-                            mp = dc_model.predict_label(dc_cache[lg], h, a, lbl, con=con)
-                            s = value.evaluate_selection(mp, o_val, (1.0 / o_val) / s_inv, ev_eval["sample_n"])
+                            mp = dc_model.predict_label(
+                                dc_cache[lg], h, a, lbl, con=con,
+                                home_rest=ev_eval.get("home_rest"), away_rest=ev_eval.get("away_rest"),
+                            )
+                            s = value.evaluate_selection(
+                                mp, o_val, (1.0 / o_val) / s_inv, ev_eval["sample_n"],
+                                odds_age_hours=odds_age_hours,
+                            )
                             if s and s["ev"] > 0:
                                 ev_rows.append({
                                     "event_id": u["event_id"],
@@ -133,7 +143,7 @@ def index(msgs=()):
                                     "pick": lbl,
                                     **s,
                                 })
-        ev_rows.sort(key=lambda r: (-r["is_value"], -r["ev"]))
+        ev_rows.sort(key=lambda r: (-r["is_value"], -r["adj_ev"], -r["ev"]))
 
     return render_template(
         "models/index.html",
@@ -180,3 +190,21 @@ def upload():
     if n == 0:
         return index(msgs=[(False, "No valid match rows found in that CSV.")])
     return index(msgs=[(True, f"Imported {n} historical matches for {league_code} ({season}).")])
+
+
+@bp.post("/sync-stats")
+def sync_stats():
+    con = get_db()
+    sb_n = importer.sync_settled_events(con)
+    league_code = (request.form.get("league_code") or "E0").strip()
+    espn_n = 0
+    err = None
+    if league_code in espn_importer.ESPN_LEAGUES:
+        try:
+            espn_n = espn_importer.fetch_recent(con, league_code=league_code, days_back=14)
+        except Exception as exc:
+            err = str(exc)
+    msgs = [(True, f"Synced {sb_n} settled SportyBet results and {espn_n} ESPN boxscore matches ({league_code}).")]
+    if err:
+        msgs.append((False, f"ESPN fetch note: {err}"))
+    return index(msgs=msgs)

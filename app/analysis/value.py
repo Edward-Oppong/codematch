@@ -4,6 +4,8 @@ Computes independent outcome probabilities (combining Dixon-Coles and Elo),
 compares them against bookmaker odds via EV = p * O - 1, and applies
 sample-size uncertainty and Quarter-Kelly stake sizing.
 """
+import math
+
 from . import dc_model, elo, features
 
 
@@ -33,12 +35,16 @@ def evaluate_selection(
     max_kelly: float = 0.05,
     max_edge_guard: float = 0.18,
     market_prior: float = 0.10,
+    odds_age_hours: float | None = None,
+    max_age_hours: float = 24.0,
+    market_supported: bool = True,
 ) -> dict | None:
     """Evaluate a single selection for Expected Value (EV = p*O - 1), probability edge,
-    confidence tier, and Quarter-Kelly stake fraction.
+    uncertainty-adjusted EV, odds freshness, confidence tier, and Quarter-Kelly stake fraction.
 
-    Protects against two real-world failure modes:
+    Protects against real-world failure modes:
     - Low sample size (`sample_n < 5`): flags low confidence and sets `is_value = False`.
+    - Stale odds (`odds_age_hours > max_age_hours`): flags `is_stale = True` and sets `is_value = False`.
     - Extreme disagreement (`edge > max_edge_guard`): flags `extreme_disagreement = True`
       and sets `is_value = False` because huge gaps vs sharp odds usually indicate
       missing lineup/injury information rather than free value.
@@ -55,10 +61,15 @@ def evaluate_selection(
     ev = eff_prob * odds - 1.0
     edge = eff_prob - mkt_p
     extreme_disagreement = edge > max_edge_guard
+    is_stale = bool(odds_age_hours is not None and odds_age_hours > max_age_hours)
+
+    # Uncertainty-discounted EV: penalizes small sample sizes so high-sample edges rank higher
+    certainty_w = math.sqrt(max(0, sample_n) / (max(0, sample_n) + 10.0))
+    adj_ev = ev * certainty_w * (0.0 if is_stale else 1.0)
 
     b = odds - 1.0
     raw_kelly = (b * eff_prob - (1.0 - eff_prob)) / b
-    if extreme_disagreement or sample_n < 5 or raw_kelly <= 0:
+    if extreme_disagreement or is_stale or not market_supported or sample_n < 5 or raw_kelly <= 0:
         stake_frac = 0.0
     else:
         stake_frac = max(0.0, min(max_kelly, kelly_fraction * raw_kelly))
@@ -77,11 +88,21 @@ def evaluate_selection(
         "odds": round(float(odds), 3),
         "fair_odds": round(fair_odds, 3),
         "ev": round(ev, 5),
+        "adj_ev": round(adj_ev, 5),
         "edge": round(edge, 5),
         "kelly_frac": round(stake_frac, 5),
         "confidence": confidence,
         "extreme_disagreement": extreme_disagreement,
-        "is_value": ev > 0.0 and edge > 0.0 and sample_n >= 5 and not extreme_disagreement,
+        "is_stale": is_stale,
+        "market_supported": market_supported,
+        "is_value": (
+            ev > 0.0
+            and edge > 0.0
+            and sample_n >= 5
+            and not extreme_disagreement
+            and not is_stale
+            and market_supported
+        ),
     }
 
 
@@ -96,6 +117,7 @@ def evaluate_match_1x2(
     odds_a: float,
     dc_model_obj: dict | None = None,
     elo_ratings: dict[str, float] | None = None,
+    odds_age_hours: float | None = None,
 ) -> dict | None:
     """Independently predict 1X2 for a match before `match_date` and evaluate all 3 outcomes for value."""
     dc_m = dc_model_obj if dc_model_obj is not None else dc_model.fit_league_model(con, league_code, match_date)
@@ -129,10 +151,12 @@ def evaluate_match_1x2(
         "away_team": features.normalize_team(away_team, con),
         "match_date": match_date,
         "sample_n": sample_n,
+        "home_rest": h_form.get("rest_days"),
+        "away_rest": a_form.get("rest_days"),
         "dc_probs": dc_p,
         "elo_probs": el_p,
         "ensemble_probs": ens,
-        "Home": evaluate_selection(ens[0], odds_h, mkt_probs[0], sample_n),
-        "Draw": evaluate_selection(ens[1], odds_d, mkt_probs[1], sample_n),
-        "Away": evaluate_selection(ens[2], odds_a, mkt_probs[2], sample_n),
+        "Home": evaluate_selection(ens[0], odds_h, mkt_probs[0], sample_n, odds_age_hours=odds_age_hours),
+        "Draw": evaluate_selection(ens[1], odds_d, mkt_probs[1], sample_n, odds_age_hours=odds_age_hours),
+        "Away": evaluate_selection(ens[2], odds_a, mkt_probs[2], sample_n, odds_age_hours=odds_age_hours),
     }

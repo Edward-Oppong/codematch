@@ -39,9 +39,9 @@ To prevent Gambler's Ruin while capitalizing on positive edge ($b p - q > 0$):
 $$f^* = 0.25 \times \frac{b \cdot p - (1 - p)}{b}$$
 Where $b = \text{odds} - 1$, $p = \text{probability}$, and the 0.25 dampening factor restricts drawdown to acceptable risk tolerances.
 
-### 4. Closing Line Value (CLV) & Expected Value Proof
+### 4. Closing Line Value (CLV) & Price-Quality Evidence
 $$\text{CLV} = \frac{\text{Odds}_{\text{placed}}}{\text{Odds}_{\text{closing}}} - 1$$
-By archiving the odds movement timeline up to kickoff, CodeMatch provides empirical proof that a bettor's strategy yields positive expected value (+EV) regardless of short-term variance.
+By archiving the odds movement timeline up to kickoff, CodeMatch provides quantitative **evidence of price quality** relative to closing market prices (combined with walk-forward Brier Skill Score and calibration tracking to evaluate true edge).
 
 ---
 

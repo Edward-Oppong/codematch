@@ -18,10 +18,12 @@ def fit_league_model(
     xi: float = 0.0025,
     reg: float = 1.5,
     iters: int = 25,
+    use_sot: bool = True,
 ) -> dict | None:
-    """Fit independent team attack/defense strengths for `league_code` strictly before `before_date`."""
+    """Fit independent team attack/defense strengths for `league_code` strictly before `before_date`.
+    When shots-on-target (`hst`, `ast`) are available, blends 20% SoT-implied goals to reduce noise."""
     rows = con.execute(
-        """SELECT match_date, home_team, away_team, fthg, ftag
+        """SELECT match_date, home_team, away_team, fthg, ftag, hst, ast
            FROM historical_matches
            WHERE league_code = ? AND match_date < ?
            ORDER BY match_date ASC""",
@@ -29,6 +31,11 @@ def fit_league_model(
     ).fetchall()
     if not rows:
         return None
+
+    # Estimate league conversion rate (goals per shot on target) strictly from prior matches
+    sot_goals = sum(float(r["fthg"]) + float(r["ftag"]) for r in rows if r["hst"] is not None and r["ast"] is not None)
+    sot_total = sum(float(r["hst"]) + float(r["ast"]) for r in rows if r["hst"] is not None and r["ast"] is not None)
+    g_per_sot = (sot_goals / sot_total) if (use_sot and sot_total >= 50) else None
 
     ref = datetime.date.fromisoformat(before_date)
     matches = []
@@ -40,6 +47,9 @@ def fit_league_model(
         w = math.exp(-xi * days)
         h, a = r["home_team"], r["away_team"]
         hg, ag = float(r["fthg"]), float(r["ftag"])
+        if g_per_sot is not None and r["hst"] is not None and r["ast"] is not None:
+            hg = 0.80 * hg + 0.20 * (float(r["hst"]) * g_per_sot)
+            ag = 0.80 * ag + 0.20 * (float(r["ast"]) * g_per_sot)
         matches.append((h, a, hg, ag, w))
         teams.add(h)
         teams.add(a)
@@ -152,7 +162,15 @@ def predict_1x2(model: dict, home_team: str, away_team: str, con=None) -> tuple[
     return round(ph, 5), round(pd, 5), round(pa, 5)
 
 
-def predict_label(model: dict, home_team: str, away_team: str, label: str, con=None) -> float | None:
+def predict_label(
+    model: dict,
+    home_team: str,
+    away_team: str,
+    label: str,
+    con=None,
+    home_rest: int | None = None,
+    away_rest: int | None = None,
+) -> float | None:
     """Price any supported goal/BTTS/1X2/DC/Handicap/Combo label using independent Dixon-Coles."""
-    fit = predict_fit(model, home_team, away_team, con=con)
+    fit = predict_fit(model, home_team, away_team, con=con, home_rest=home_rest, away_rest=away_rest)
     return poisson.model_prob(fit, label)

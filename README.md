@@ -332,8 +332,10 @@ What the numbers are: *odds* are SportyBet's displayed odds; *chance* is the pro
 its odds (its own estimate, margin taken out), shown only when that market's probabilities add up to a whole number
 (1, or 2 for double chance), otherwise "not given" and never used in the search; *margin* is worked out from every
 outcome of the whole market, and shown only when they are all on offer. A code's chance is an estimate that multiplies
-the selections' chances, assuming the games don't affect each other; the search uses at most one selection per match,
-because legs on the same match aren't independent. CodeMatch makes no predictions of its own.
+the selections' chances, assuming the games don't affect each other (`independent_estimate`); the search uses at most one selection per match,
+because legs on the same match aren't independent. Note the distinction between CodeMatch's two modes:
+- **Legacy Odds-Audit Views (`/leagues/`, `/codes/`):** Use SportyBet's own de-vigged probabilities (and `poisson.py` implied Dixon-Coles fitted from SportyBet's 1X2 + O/U 2.5 odds) to measure relative house margin and overround.
+- **Independent Prediction Engine (`/models/`, v3.0):** Trains independent Elo (`elo.py`) and Dixon-Coles (`dc_model.py`) models strictly on historical match results (from `football-data.co.uk`, ESPN boxscores, and settled SportyBet results) — using zero bookmaker odds as model inputs.
 **Where SportyBet keeps least** (linked from Leagues) shows the average margin for every kind of market and every
 league over the saved games, split by odds zone, smallest first: where to look for picks that cost least.
 You can now set a **Target Odds** directly on this page to automatically build an optimal booking slip composed
@@ -376,9 +378,7 @@ on the Results page. Once set, the app shows exact cash stake amounts on the Val
 recommendation on each code review, based on the code's estimated edge and your bankroll. Quarter-Kelly is the default
 (and safest) fraction — it limits drawdown while still following the optimal sizing signal.
 **Closing Line Value (CLV) Tracker.** The Results page computes how your placed odds compare to the closing odds
-SportyBet settled at (the last odds in the history before kick-off). Placing at higher odds than closing means you found
-value before the market corrected — beating the closing line (+CLV) is the professional standard for proving positive
-expected value over time. The tracker shows: bets analysed, how many beat the closing line, average weighted CLV %,
+SportyBet settled at (the last odds in the history before kick-off). Placing at higher odds than closing means you beat the closing price — positive CLV (+CLV) is strong **evidence of price quality**, though not conclusive proof of long-term profitability on its own. The tracker shows: bets analysed, how many beat the closing line, average weighted CLV %,
 expected P&L (what your edge implied you should win), and realized P&L (what you actually won).
 **Personal Calibration Engine & Significance Gate.** Overcomes the circular data trap (using SportyBet's probabilities to beat SportyBet)
 by measuring your actual empirical win rate across settled legs by market family (1X2, Totals, BTTS, Corners, etc.).

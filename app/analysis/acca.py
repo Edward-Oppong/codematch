@@ -112,6 +112,11 @@ def evaluate_acca(legs: list[dict], fits_by_event: dict[str, dict] | None = None
         "kelly_frac": round(kelly_frac, 5),
         "has_same_match": len(groups) < len(legs),
         "methods": methods,
+        "prob_basis": (
+            "independent_estimate"
+            if len(groups) > 1 or "independent_estimate" in methods
+            else methods[0]
+        ),
         "assumes_cross_match_independence": len(groups) > 1,
     }
 
@@ -124,9 +129,18 @@ def build_ev_acca(
     min_prob: float = 0.45,
     max_per_league: int = 2,
     max_total_odds: float = 15.0,
+    target_odds: float | None = None,
+    objective: str = "max_ev",
 ) -> dict:
-    """Select the highest-EV, correlation-safe accumulator (at most 1 leg per match,
-    at most `max_per_league` per league, and capped at `max_total_odds` to control variance)."""
+    """Build an accumulator under one of 5 explicit objectives:
+    - 'max_ev': highest EV per leg
+    - 'max_prob': highest joint probability (ignoring min_ev if target_odds is set, or subject to min_ev='max_prob_min_ev')
+    - 'max_prob_min_ev': highest probability subject to ev >= min_ev
+    - 'risk_adjusted': highest Sharpe-like EV / sqrt(variance) ratio
+    - 'min_correlation': spreads across distinct leagues and match dates
+    Returns {'legs': [], 'summary': None, 'reason': ...} if constraints cannot be met.
+    """
+    eff_min_ev = -1.0 if objective == "max_prob" else min_ev
     usable = []
     for c in candidates:
         p = _leg_prob(c)
@@ -134,37 +148,56 @@ def build_ev_acca(
         if p is None or odds <= 1.0 or p < min_prob:
             continue
         ev = p * odds - 1.0
-        if ev < min_ev:
+        if ev < eff_min_ev:
             continue
-        usable.append({**c, "_p": p, "_ev": ev})
+        var = max(1e-6, p * ((odds - 1.0) ** 2) + (1.0 - p))
+        sharpe = ev / math.sqrt(var)
+        usable.append({**c, "_p": p, "_ev": ev, "_sharpe": sharpe})
 
-    # Rank by EV descending, then probability descending
-    usable.sort(key=lambda c: (-c["_ev"], -c["_p"]))
+    if objective in ("max_prob", "max_prob_min_ev"):
+        usable.sort(key=lambda c: (-c["_p"], -c["_ev"]))
+    elif objective == "risk_adjusted":
+        usable.sort(key=lambda c: (-c["_sharpe"], -c["_p"]))
+    else:
+        usable.sort(key=lambda c: (-c["_ev"], -c["_p"]))
 
     chosen = []
     used_events = set()
+    used_dates = set()
     league_counts = defaultdict(int)
     cur_odds = 1.0
     for c in usable:
         eid = c.get("event_id") or f'{c.get("home_team", "")}_v_{c.get("away_team", "")}_{c.get("match_date", "")}'
         lg = c.get("league_code") or c.get("tournament") or "unknown"
+        mdate = c.get("match_date") or ""
         if eid in used_events:
             continue
-        if max_per_league and league_counts[lg] >= max_per_league:
+        cap_lg = 1 if objective == "min_correlation" else max_per_league
+        if cap_lg and league_counts[lg] >= cap_lg:
+            continue
+        if objective == "min_correlation" and mdate and mdate in used_dates:
             continue
         if max_total_odds and chosen and cur_odds * float(c["odds"]) > max_total_odds:
             continue
         used_events.add(eid)
+        if mdate:
+            used_dates.add(mdate)
         league_counts[lg] += 1
         cur_odds *= float(c["odds"])
         chosen.append({k: v for k, v in c.items() if not k.startswith("_")})
+        if target_odds and cur_odds >= target_odds and len(chosen) >= min_legs:
+            break
         if len(chosen) >= max_legs:
             break
 
     if len(chosen) < min_legs:
-        return {"legs": [], "summary": None, "reason": "insufficient positive-EV legs"}
+        return {"legs": [], "summary": None, "reason": "insufficient qualifying legs"}
+    if target_odds and cur_odds < target_odds:
+        return {"legs": [], "summary": None, "reason": f"cannot reach target odds {target_odds:.2f} under constraints"}
 
     summary = evaluate_acca(chosen)
     if summary and ("contradiction" in summary["methods"] or "missing_prob" in summary["methods"]):
         return {"legs": [], "summary": None, "reason": "invalid leg combination"}
+    if summary:
+        summary["objective"] = objective
     return {"legs": chosen, "summary": summary}

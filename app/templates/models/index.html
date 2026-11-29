@@ -38,6 +38,24 @@
       <button class="secondary">Import CSV</button>
     </div>
   </form>
+
+  <form method="post" action="{{ url_for('models.sync_stats') }}" class="card filters" style="flex:1;min-width:240px">
+    <b>Sync Recent Stats &amp; Scores</b>
+    <div class="row">
+      <label>ESPN League
+        <select name="league_code">
+          {% for code, name in leagues_map.items() %}
+          <option value="{{ code }}" {{ 'selected' if code == bt_league }}>{{ code }} · {{ name }}</option>
+          {% endfor %}
+          <option value="UCL">UCL · Champions League</option>
+          <option value="UEL">UEL · Europa League</option>
+          <option value="MLS">MLS · MLS</option>
+        </select>
+      </label>
+      <button class="secondary">Sync ESPN + Settled</button>
+    </div>
+    <p class="muted small">Pulls last 14 days of ESPN boxscore stats (shots, SoT, corners) + settled SportyBet scores.</p>
+  </form>
 </div>
 
 <h2>Loaded Historical Data</h2>
@@ -83,13 +101,19 @@
   {% if report.brier_skill_score is not none %}
   {{ m.figure("Brier Skill Score", '%+.2f%%'|format(report.brier_skill_score * 100), cls='good' if report.brier_skill_score > 0 else 'bad') }}
   {% endif %}
+  {% if report.ece is not none %}
+  {{ m.figure("Calib. Error (ECE)", '%.4f'|format(report.ece)) }}
+  {% endif %}
   {{ m.figure("Simulated Bets", report.n_bets) }}
   {% if report.flat_roi_pct is not none %}
-  {{ m.figure("Flat ROI", '%+.1f%%'|format(report.flat_roi_pct), cls='good' if report.flat_roi_pct > 0 else 'bad') }}
+  {{ m.figure("Flat ROI", '%+.1f%%'|format(report.flat_roi_pct), small=('95% CI [' ~ '%+.1f%%'|format(report.roi_ci_95[0]) ~ ', ' ~ '%+.1f%%'|format(report.roi_ci_95[1]) ~ ']') if report.roi_ci_95 else None, cls='good' if report.flat_roi_pct > 0 else 'bad') }}
   {% endif %}
   {{ m.figure("Max Drawdown", '%.1f%%'|format(report.max_drawdown_pct)) }}
   {% if report.avg_clv_pct is not none %}
   {{ m.figure("Avg CLV", '%+.2f%%'|format(report.avg_clv_pct), cls='good' if report.avg_clv_pct > 0 else 'bad') }}
+  {% endif %}
+  {% if report.ou25_n_eval %}
+  {{ m.figure("O/U 2.5 Brier", '%.4f'|format(report.ou25_model_brier), small=('vs Mkt ' ~ '%.4f'|format(report.ou25_market_brier)) if report.ou25_market_brier else None) }}
   {% endif %}
 </div>
 <p class="muted">
@@ -112,6 +136,33 @@
   {% endfor %}
 </table></div>
 {% endif %}
+{% if report.by_season or report.by_odds_range %}
+<div class="cards" style="margin-top:12px">
+  {% if report.by_season %}
+  <div class="card" style="flex:1;min-width:220px">
+    <b>ROI by Season</b>
+    <div class="scroll"><table>
+      <tr><th>Season</th><th class="num">Bets</th><th class="num">Flat ROI</th></tr>
+      {% for bs in report.by_season %}
+      <tr><td>{{ bs.season }}</td><td class="num">{{ bs.n_bets }}</td><td class="num {{ 'good' if bs.roi_pct > 0 else 'bad' }}">{{ '%+.1f%%'|format(bs.roi_pct) }}</td></tr>
+      {% endfor %}
+    </table></div>
+  </div>
+  {% endif %}
+  {% if report.by_odds_range %}
+  <div class="card" style="flex:1;min-width:220px">
+    <b>ROI by Odds Range</b>
+    <div class="scroll"><table>
+      <tr><th>Odds</th><th class="num">Bets</th><th class="num">Flat ROI</th></tr>
+      {% for bo in report.by_odds_range %}
+      <tr><td>{{ bo.range }}</td><td class="num">{{ bo.n_bets }}</td><td class="num {{ 'good' if bo.roi_pct > 0 else 'bad' }}">{{ '%+.1f%%'|format(bo.roi_pct) }}</td></tr>
+      {% endfor %}
+    </table></div>
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+
 {% elif report %}
 <p class="muted">{{ report.reason }}</p>
 {% endif %}
@@ -135,6 +186,7 @@
     <td class="num">{{ '%.2f%%'|format(r.kelly_frac * 100) }}</td>
     <td>
       {% if r.is_value %}<span class="pill good">Value ({{ r.confidence }})</span>
+      {% elif r.is_stale %}<span class="pill warn">Stale Odds (&gt;24h)</span>
       {% elif r.extreme_disagreement %}<span class="pill bad">Blocked (&gt;18pp gap)</span>
       {% else %}<span class="pill muted">{{ r.confidence }} sample</span>{% endif %}
     </td>
