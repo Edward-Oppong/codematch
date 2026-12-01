@@ -19,9 +19,10 @@ CREATE INDEX IF NOT EXISTS sel_ev ON selections(event_id);
 CREATE TABLE IF NOT EXISTS blobs(key TEXT PRIMARY KEY, kind TEXT, saved_at INTEGER, n INTEGER, name TEXT, body TEXT);
 CREATE TABLE IF NOT EXISTS events(
     event_id TEXT PRIMARY KEY, tournament_id TEXT, tournament TEXT, category TEXT, home TEXT, away TEXT,
-    start_ms INTEGER, n_markets INTEGER, saved_at INTEGER, body TEXT);
+    start_ms INTEGER, n_markets INTEGER, saved_at INTEGER, body TEXT, sport_id TEXT DEFAULT 'sr:sport:1');
 CREATE INDEX IF NOT EXISTS events_start ON events(start_ms);
 CREATE INDEX IF NOT EXISTS events_tour ON events(tournament_id);
+CREATE INDEX IF NOT EXISTS events_sport ON events(sport_id, start_ms);
 CREATE TABLE IF NOT EXISTS history(event_id TEXT, family TEXT, label TEXT, odds REAL, prob REAL, ts INTEGER);
 CREATE INDEX IF NOT EXISTS history_ev ON history(event_id, label);
 CREATE INDEX IF NOT EXISTS history_ts ON history(event_id, ts);
@@ -108,6 +109,21 @@ CREATE TABLE IF NOT EXISTS team_aliases(
     canonical_name TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS team_aliases_sport(
+    alias TEXT NOT NULL,
+    sport_id TEXT NOT NULL,
+    canonical_name TEXT NOT NULL,
+    PRIMARY KEY(alias, sport_id)
+);
+
+CREATE TABLE IF NOT EXISTS result_periods(
+    event_id TEXT PRIMARY KEY,
+    period_json TEXT,
+    reg_h INTEGER,
+    reg_a INTEGER,
+    went_ot INTEGER DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS model_predictions(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     model_name TEXT NOT NULL,
@@ -157,6 +173,48 @@ CREATE TABLE IF NOT EXISTS league_standings(
     fetched_at INTEGER,
     PRIMARY KEY(tournament_id, team_name)
 );
+
+CREATE TABLE IF NOT EXISTS historical_bb_matches(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    source TEXT DEFAULT 'csv',
+    league_code TEXT NOT NULL,
+    season TEXT NOT NULL,
+    match_date TEXT NOT NULL,
+    home_team TEXT NOT NULL,
+    away_team TEXT NOT NULL,
+    home_pts INTEGER NOT NULL,
+    away_pts INTEGER NOT NULL,
+    home_q1 INTEGER,
+    away_q1 INTEGER,
+    home_q2 INTEGER,
+    away_q2 INTEGER,
+    home_q3 INTEGER,
+    away_q3 INTEGER,
+    home_q4 INTEGER,
+    away_q4 INTEGER,
+    went_ot INTEGER DEFAULT 0,
+    home_fga INTEGER,
+    home_fta INTEGER,
+    home_orb INTEGER,
+    home_tov INTEGER,
+    away_fga INTEGER,
+    away_fta INTEGER,
+    away_orb INTEGER,
+    away_tov INTEGER,
+    odds_h REAL,
+    odds_a REAL,
+    spread_line REAL,
+    odds_spread_h REAL,
+    odds_spread_a REAL,
+    total_line REAL,
+    odds_over REAL,
+    odds_under REAL,
+    close_h REAL,
+    close_a REAL,
+    UNIQUE(league_code, match_date, home_team, away_team)
+);
+CREATE INDEX IF NOT EXISTS hist_bb_league_date ON historical_bb_matches(league_code, match_date);
+CREATE INDEX IF NOT EXISTS hist_bb_teams ON historical_bb_matches(home_team, away_team);
 """
 
 SCHEMA = SCHEMA + HIST_SCHEMA
@@ -208,10 +266,10 @@ def _upgrade(con):
         """CREATE TABLE IF NOT EXISTS team_form_cache(
             team_id INTEGER PRIMARY KEY, team_name TEXT NOT NULL,
             fetched_at INTEGER NOT NULL, form_3 REAL, form_5 REAL, form_7 REAL,
-            recent_json TEXT)""",
+            recent_json TEXT, sport_id TEXT DEFAULT 'sr:sport:1')""",
         """CREATE TABLE IF NOT EXISTS h2h_cache(
             pair_key TEXT PRIMARY KEY, team1_id TEXT, team2_id TEXT,
-            fetched_at INTEGER NOT NULL, matches_json TEXT)""",
+            fetched_at INTEGER NOT NULL, matches_json TEXT, sport_id TEXT DEFAULT 'sr:sport:1')""",
         """CREATE TABLE IF NOT EXISTS league_standings(
             tournament_id TEXT NOT NULL, team_name TEXT NOT NULL,
             pos INTEGER, played INTEGER, won INTEGER, drawn INTEGER, lost INTEGER,
@@ -222,12 +280,22 @@ def _upgrade(con):
             gf_away INTEGER, ga_away INTEGER,
             points_home INTEGER, points_away INTEGER,
             fetched_at INTEGER,
+            sport_id TEXT DEFAULT 'sr:sport:1',
             PRIMARY KEY(tournament_id, team_name))""",
     ):
         try:
             con.execute(ddl)
         except Exception:
             pass
+    for tbl in ("team_form_cache", "h2h_cache", "league_standings"):
+        cols = {r["name"] for r in con.execute(f"PRAGMA table_info({tbl})")}
+        if cols and "sport_id" not in cols:
+            con.execute(f"ALTER TABLE {tbl} ADD COLUMN sport_id TEXT DEFAULT 'sr:sport:1'")
+    have_ev = {r["name"] for r in con.execute("PRAGMA table_info(events)")}
+    if "sport_id" not in have_ev:
+        con.execute("ALTER TABLE events ADD COLUMN sport_id TEXT DEFAULT 'sr:sport:1'")
+        con.execute("UPDATE events SET sport_id='sr:sport:2' WHERE body LIKE '%\"sr:sport:2\"%'")
+    con.execute("CREATE INDEX IF NOT EXISTS events_sport ON events(sport_id, start_ms)")
     have_ls = {r["name"] for r in con.execute("PRAGMA table_info(league_standings)")}
     for col in ("pos_home", "pos_away", "played_home", "played_away",
                 "gf_home", "ga_home", "gf_away", "ga_away", "points_home", "points_away"):

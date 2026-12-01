@@ -1,0 +1,135 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}Mixed Football + Basketball Slip · CodeMatch{% endblock %}
+{% block body %}
+<h1>🔀 Mixed Football + Basketball Booking Code</h1>
+<p class="lede">Pull Football and Basketball fixtures together with their independent model odds and build one combined SportyBet booking code.</p>
+<p class="msg warn">Discipline note: Multi-leg accumulators compound bookmaker margin. Use this page for controlled low-stake tickets; for long-term profit, prioritize Singles / verified <code>+EV</code> bets on <a href="{{ url_for('models.index') }}">FB Models</a> and <a href="{{ url_for('basketball.models') }}">BB Models</a>.</p>
+
+{{ m.slip_tabs('combo') }}
+
+{% if not fb_imported and not bb_imported %}
+<div class="card" style="border-left: 4px solid var(--accent); background: var(--accent-soft); padding: 14px 18px; margin: 18px 0;">
+  <h3 style="margin:0 0 6px">No Football or Basketball leagues imported yet</h3>
+  <p style="margin:0 0 10px">Import leagues from <a href="{{ url_for('leagues.index') }}">Football Leagues</a> and/or <a href="{{ url_for('basketball.index') }}">Basketball Leagues</a> first, then return here to combine both sports into a single booking code.</p>
+</div>
+{% else %}
+
+<form method="get" class="card filters">
+  {% if fb_imported %}
+  <div class="row" style="align-items:center; justify-content:space-between;">
+    <span><b>⚽ Football Leagues:</b> <small class="muted">({{ fb_imported|length }} imported · {{ n_fb_games }} fixtures)</small></span>
+    <span class="small"><a href="{{ url_for('leagues.index') }}#get-leagues">+ Fetch Football</a></span>
+  </div>
+  <div class="league-filter-box" role="group" aria-label="Football Leagues">
+    {% for l in fb_imported %}<label class="chip"><input type="checkbox" name="fb_tid" value="{{ l.tournament_id }}"
+      {{ 'checked' if l.tournament_id in fb_chosen }} onchange="this.form.requestSubmit()">{{ l.tournament }} <small>{{ l.n }}</small></label>{% endfor %}
+  </div>
+  {% endif %}
+
+  {% if bb_imported %}
+  <div class="row" style="align-items:center; justify-content:space-between; margin-top:8px;">
+    <span><b>🏀 Basketball Leagues:</b> <small class="muted">({{ bb_imported|length }} imported · {{ n_bb_games }} fixtures)</small></span>
+    <span class="small"><a href="{{ url_for('basketball.index') }}#get-leagues">+ Fetch Basketball</a></span>
+  </div>
+  <div class="league-filter-box" role="group" aria-label="Basketball Leagues">
+    {% for l in bb_imported %}<label class="chip"><input type="checkbox" name="bb_tid" value="{{ l.tournament_id }}"
+      {{ 'checked' if l.tournament_id in bb_chosen }} onchange="this.form.requestSubmit()">{{ l.tournament }} <small>{{ l.n }}</small></label>{% endfor %}
+  </div>
+  {% endif %}
+
+  <div class="row">
+    <label>From <input type="date" name="start" value="{{ start.isoformat() }}"></label>
+    <label>To <input type="date" name="end" value="{{ end.isoformat() }}"></label>
+    <label><input type="checkbox" name="upcoming" value="1" {{ 'checked' if upcoming }}> Only upcoming</label>
+    <label>Mix Mode <select name="mix">
+      <option value="balanced" {{ 'selected' if mix == 'balanced' }}>Balanced (require both Football &amp; Basketball)</option>
+      <option value="best" {{ 'selected' if mix == 'best' }}>Best Overall Odds/Chance</option>
+    </select></label>
+    <label>Picks Bias <select name="dir">
+      <option value="no_unders" {{ 'selected' if dir == 'no_unders' }}>No Unders</option>
+      <option value="over" {{ 'selected' if dir == 'over' }}>Overs / Sides Only</option>
+      <option value="all" {{ 'selected' if dir == 'all' }}>All Markets</option>
+    </select></label>
+  </div>
+
+  <div class="row">
+    <span><b>⚽ FB Markets:</b></span>
+    {% for fam in fb_all_fams %}<label><input type="checkbox" name="fb_fam" value="{{ fam }}" {{ 'checked' if fam in fb_fams }}> {{ fam|capitalize }}</label>{% endfor %}
+  </div>
+  <div class="row">
+    <span><b>🏀 BB Markets:</b></span>
+    {% for fam in bb_all_fams %}<label><input type="checkbox" name="bb_fam" value="{{ fam }}" {{ 'checked' if fam in bb_fams }}> {{ fam|capitalize }}</label>{% endfor %}
+  </div>
+
+  <div class="row" style="background:var(--paper); padding:10px 14px; border-radius:var(--r-sm); border:1px solid var(--rule);">
+    <label>Target Odds <input name="target_odds" type="number" step="0.1" min="1.05" max="1000" value="{{ '%.2f'|format(target_odds) }}" style="width:5.5em; font-weight:700;"></label>
+    <label>Min Legs <input name="min_legs" type="number" min="2" max="20" value="{{ min_legs }}" style="width:4em;"></label>
+    <label>Max Legs <input name="max_legs" type="number" min="2" max="30" value="{{ max_legs }}" style="width:4em;"></label>
+    <label>Min Chance <input name="min_chance" type="number" min="10" max="95" value="{{ '%.0f'|format(min_chance) }}" style="width:4em;">%</label>
+    <label>Min Return <input name="min_ret" type="number" min="50" max="120" value="{{ '%.0f'|format(min_ret) }}" style="width:4em;">%</label>
+    <button style="margin-left:auto;">Build Mixed Slip</button>
+  </div>
+</form>
+
+{% if result.legs %}
+<h2>🎯 Recommended Cross-Sport Slip (~{{ '%.2f'|format(target_odds) }} Odds)</h2>
+<div class="figures target">
+  {{ m.figure("Combined Odds", '%.2f'|format(result.totals.odds)) }}
+  {{ m.figure("Win Probability", result.totals.prob|pct(1), result.totals.n ~ " legs across sports") }}
+  {{ m.figure("Back per 1", '%.3f'|format(result.totals.ret), cls='good' if result.totals.ret >= 0.90 else 'warn') }}
+</div>
+
+<form method="post" class="picker" onsubmit="return false">
+  <div class="scroll"><table class="stack">
+    <tr><th>{{ m.tick_all() }}<th>Sport<th>Kick-off<th>Game<th>Pick<th class="num">Odds<th class="num">Chance<th class="num">Back per 1</tr>
+    {% for l in result.legs %}
+    <tr>
+      <td><input type="checkbox" name="sel" aria-label="Use pick" checked value='{{ l.sel|tojson }}' {{ m.pick_data(l.odds, l.prob, l.event_id) }}></td>
+      <td><span class="pill">{{ '🏀 BB' if l.sport_id == 'sr:sport:2' else '⚽ FB' }}</span></td>
+      <td>{{ l.start_ms|kickoff }}</td>
+      <td><a href="{{ url_for('games.game', event_id=l.event_id) }}"><b>{{ l.match }}</b></a><br><span class="muted small">{{ l.tournament }}</span></td>
+      <td><b>{{ l.label }}</b> {{ m.zone_badge(l.zone, zone_labels) }}</td>
+      <td class="num"><b>{{ '%.2f'|format(l.odds) }}</b></td>
+      <td class="num">{{ l.prob|pct(1) }}{% if l.rank_prob is not none and (l.rank_prob - l.prob)|abs >= 0.02 %}<br><small class="muted">Model {{ l.rank_prob|pct(1) }}</small>{% endif %}</td>
+      <td class="num">{{ m.ret(l.ret) }}</td>
+    </tr>
+    {% endfor %}
+    <tr class="total">
+      <td colspan="5">Combined {{ result.totals.n }}-leg cross-sport booking code</td>
+      <td class="num"><b>{{ '%.2f'|format(result.totals.odds) }}</b></td>
+      <td class="num">{{ result.totals.prob|pct(1) }}</td>
+      <td class="num">{{ m.ret(result.totals.ret) }}</td>
+    </tr>
+  </table></div>
+  {{ m.make_bar("Make 1 combined Football + Basketball booking code", split=True) }}
+</form>
+{% else %}
+<p class="msg">No cross-sport slip matched your filters. Lower Min Chance or Target Odds, or import more upcoming games.</p>
+{% endif %}
+
+{% if board_rows %}
+<h2>All Qualifying Football &amp; Basketball Fixtures ({{ board_rows|length }})</h2>
+<p class="muted">Tick any combination of ⚽ Football and 🏀 Basketball picks below to customize a single SportyBet booking code.</p>
+<form method="post" class="picker" onsubmit="return false">
+  <div class="scroll"><table class="stack">
+    <tr><th>{{ m.tick_all() }}<th>Sport<th>Kick-off<th>Game<th>Best Pick<th class="num">Odds<th class="num">Chance<th class="num">Back per 1</tr>
+    {% for r in board_rows %}
+    <tr>
+      <td><input type="checkbox" name="sel" aria-label="Use pick" {{ 'checked' if r.event_id in opt_ids }} value='{{ r.sel|tojson }}' {{ m.pick_data(r.odds, r.prob, r.event_id) }}></td>
+      <td><span class="pill">{{ '🏀 BB' if r.sport_id == 'sr:sport:2' else '⚽ FB' }}</span></td>
+      <td>{{ r.start_ms|kickoff }}</td>
+      <td><a href="{{ url_for('games.game', event_id=r.event_id) }}"><b>{{ r.match }}</b></a><br><span class="muted small">{{ r.tournament }}</span></td>
+      <td>{{ r.label }} {{ m.zone_badge(r.zone, zone_labels) }}</td>
+      <td class="num"><b>{{ '%.2f'|format(r.odds) }}</b></td>
+      <td class="num">{{ r.prob|pct(1) }}{% if r.rank_prob is not none and (r.rank_prob - r.prob)|abs >= 0.02 %}<br><small class="muted">Model {{ r.rank_prob|pct(1) }}</small>{% endif %}</td>
+      <td class="num">{{ m.ret(r.ret) }}</td>
+    </tr>
+    {% endfor %}
+  </table></div>
+  {{ m.make_bar("Make 1 booking code from ticked FB + BB picks", split=True) }}
+</form>
+{% endif %}
+
+{% endif %}
+{% endblock %}

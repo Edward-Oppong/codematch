@@ -51,6 +51,24 @@ def estimate_home_adv(con, league_code: str | None = None, before_date: str | No
     return round(min(max(blended, 30.0), 110.0), 2)
 
 
+def regress_ratings(ratings: dict[str, float], factor: float = 0.25) -> None:
+    """Offseason mean reversion toward BASE_ELO across season boundaries."""
+    keep = 1.0 - max(0.0, min(1.0, factor))
+    for k in list(ratings):
+        ratings[k] = keep * ratings[k] + (1.0 - keep) * BASE_ELO
+
+
+def blend_home_adv(pts_h: float, n_games: int) -> float:
+    """Chronological home advantage computed strictly from prior games."""
+    if n_games < 15:
+        return HOME_ADV
+    p_h = min(max(pts_h / n_games, 0.35), 0.72)
+    est = -400.0 * math.log10((1.0 / p_h) - 1.0)
+    w = n_games / (n_games + 40.0)
+    blended = w * est + (1.0 - w) * HOME_ADV
+    return round(min(max(blended, 30.0), 110.0), 2)
+
+
 def compute_ratings(
     con,
     league_code: str | None = None,
@@ -69,12 +87,17 @@ def compute_ratings(
         params.append(before_date)
     where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
     rows = con.execute(
-        f"SELECT home_team, away_team, fthg, ftag FROM historical_matches {where} ORDER BY match_date ASC, id ASC",
+        f"SELECT season, home_team, away_team, fthg, ftag FROM historical_matches {where} ORDER BY match_date ASC, id ASC",
         params,
     ).fetchall()
 
     ratings: dict[str, float] = {}
+    prev_season = None
     for r in rows:
+        seas = r["season"]
+        if prev_season is not None and seas != prev_season:
+            regress_ratings(ratings, 0.25)
+        prev_season = seas
         h, a = r["home_team"], r["away_team"]
         rh = ratings.get(h, BASE_ELO)
         ra = ratings.get(a, BASE_ELO)

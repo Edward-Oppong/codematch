@@ -26,6 +26,17 @@ CATS = [
 ]
 CAT_LABEL = dict(CATS)
 TEAM_CATS = {"team_goals", "team_corners", "team_bookings"}
+
+CATS_BASKETBALL = [
+    ("bb_winner", "Winner & Moneyline"),
+    ("bb_handicap", "Handicap & Spread"),
+    ("bb_total", "Match Totals"),
+    ("bb_team_total", "Team Totals"),
+    ("bb_halves", "Halves"),
+    ("bb_quarters", "Quarters"),
+    ("other", "Other markets"),
+]
+CAT_LABEL_BASKETBALL = dict(CATS_BASKETBALL)
 _SIDE = re.compile(r"\b(Home|Away)\b")
 _OU = re.compile(r"^(Over|Under) (\d+(?:\.\d+)?)$")
 DC_NAMES = {"Home or Draw": "1X (home or draw)", "Draw or Away": "X2 (draw or away)", "Home or Away": "12 (home or away)"}
@@ -60,6 +71,34 @@ def classify(label, home="", away=""):
     if side and g_prefix in team and _OU.match(pick):
         cat, word = team[g_prefix]
         return cat, f"{cat}|{pick}", side, f"{word} {pick[0].lower()}{pick[1:]}"
+    return "other", f"other|{g_prefix}: {g_pick}", side, f"{g_prefix}: {g_pick}"
+
+
+def classify_basketball(label, home="", away=""):
+    """(category, key, side, name) for one basketball pick label such as 'Winner (incl. OT): Home'."""
+    prefix, _, pick = _named(label, home, away).partition(": ")
+    plow = prefix.lower()
+    sides = set(_SIDE.findall(f"{prefix} {pick}"))
+    side = sides.pop().lower() if len(sides) == 1 else None
+    if side:
+        g_prefix, g_pick = _SIDE.sub("Team", prefix), _SIDE.sub("Team", pick)
+    else:
+        g_prefix, g_pick = prefix, pick
+
+    if any(plow.startswith(q) for q in ("1q ", "2q ", "3q ", "4q ")):
+        return "bb_quarters", f"bb_quarters|{g_prefix}: {g_pick}", side, f"{g_prefix}: {g_pick}"
+    if plow.startswith("1h ") or plow.startswith("2h "):
+        return "bb_halves", f"bb_halves|{g_prefix}: {g_pick}", side, f"{g_prefix}: {g_pick}"
+    if "handicap" in plow:
+        return "bb_handicap", f"bb_handicap|{g_prefix}: {g_pick}", side, f"{g_prefix}: {g_pick}"
+    if plow in ("winner (incl. ot)", "winner", "1x2", "draw no bet", "double chance"):
+        return "bb_winner", f"bb_winner|{g_prefix}: {g_pick}", side, f"{g_prefix}: {g_pick}"
+    if side and g_prefix in ("Team Total (incl. OT)", "Team Total") and _OU.match(pick):
+        ot_tag = " (OT)" if "OT" in g_prefix else ""
+        return "bb_team_total", f"bb_team_total|{pick}{ot_tag}", side, f"Team {pick[0].lower()}{pick[1:]}{ot_tag}"
+    if plow in ("total (incl. ot)", "total") and _OU.match(pick):
+        ot_tag = " (OT)" if "OT" in prefix else ""
+        return "bb_total", f"bb_total|{pick}{ot_tag}", None, f"{pick} pts{ot_tag}"
     return "other", f"other|{g_prefix}: {g_pick}", side, f"{g_prefix}: {g_pick}"
 
 

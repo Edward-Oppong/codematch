@@ -13,3 +13,7 @@ services:
         value: 3.12.0
       - key: CODEMATCH_HOST
         value: "0.0.0.0"
+      - key: CODEMATCH_SECRET
+        generateValue: true
+      - key: CODEMATCH_BRIDGE_KEY
+        generateValue: true

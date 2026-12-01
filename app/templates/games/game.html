@@ -2,10 +2,21 @@
 {% import "_macros.html" as m with context %}
 {% block title %}{{ info.home }} v {{ info.away }} · CodeMatch{% endblock %}
 {% block body %}
-<a class="back" href="{{ url_for('games.index') }}">&larr; Games</a>
+<a class="back" href="{{ url_for('basketball.games') if is_bb else url_for('games.index') }}">&larr; {{ 'Basketball Games' if is_bb else 'Games' }}</a>
 <h1>{{ info.home }} v {{ info.away }}</h1>
-<p class="lede">{% if info.tournament_id %}<a href="{{ url_for('leagues.league', tid=info.tournament_id) }}">{{ info.category or '' }} {{ info.tournament }}</a>,
+<p class="lede">{% if info.tournament_id %}<a href="{{ url_for('basketball.league' if is_bb else 'leagues.league', tid=info.tournament_id) }}">{{ info.category or '' }} {{ info.tournament }}</a>,
 {% endif %}{{ info.start_ms|kickoff }}. <a href="{{ sb_url }}" target="_blank" rel="noopener">Open on SportyBet</a></p>
+{% if bb_fit %}
+<section class="card" aria-label="Basketball Implied Model" style="margin:12px 0;">
+  <h2 style="margin-top:4px">🏀 Implied Gaussian Match Model</h2>
+  <div class="figures">
+    {% if bb_fit.mu_total is not none %}{{ m.figure("Implied Fair Total", '%.1f'|format(bb_fit.mu_total) ~ ' pts', 'σ = ' ~ '%.1f'|format(bb_fit.sigma_total)) }}{% endif %}
+    {% if bb_fit.fair_spread_home is not none %}{{ m.figure("Fair Home Spread", '%+.1f'|format(bb_fit.fair_spread_home), 'σ = ' ~ '%.1f'|format(bb_fit.sigma_diff)) }}{% endif %}
+    {% if bb_fit.p_home is not none %}{{ m.figure(info.home ~ " Win %", bb_fit.p_home|pct(1)) }}{% endif %}
+    {% if bb_fit.mu_home is not none %}{{ m.figure("Implied Team Totals", '%.1f'|format(bb_fit.mu_home) ~ ' – ' ~ '%.1f'|format(bb_fit.mu_away)) }}{% endif %}
+  </div>
+</section>
+{% endif %}
 {% if result %}
 <div class="card" style="border-left: 4px solid var(--accent); background: var(--accent-soft); padding: 12px 18px; margin: 12px 0;">
   <b style="font-size:16px;">🏁 Final Score: {{ result[0] + result[2] }} - {{ result[1] + result[3] }}</b>
@@ -54,7 +65,7 @@
 {{ m.snippet(stats_snippet, "Fetch team form, H2H & standings from SportyBet's Statistics tab") }}
 
 <nav class="tabs" aria-label="Markets">
-  {% for f in fams if present[f] or f == 'goals' %}
+  {% for f in fams if present[f] or f == (default_fam or 'goals') %}
     {% if f == fam %}<b>{{ fam_label(f) }}</b>{% else %}<a href="?fam={{ f|urlencode }}">{{ fam_label(f) }}</a>{% endif %}
   {% endfor %}
   {% if others %}{% if fam == 'other' %}<b>Other markets <small>{{ others|length }}</small></b>{% else %}<a href="?fam=other">Other markets <small>{{ others|length }}</small></a>{% endif %}{% endif %}
@@ -142,8 +153,8 @@ what each 1 staked pays back on average, counting refunds; below 1 is SportyBet'
 <td data-label="Since first import" class="num muted">{% set f0 = first.get(k) %}{% if f0 and f0 != v.odds %}{{ f0 }} to {{ v.odds }}{% else %}-{% endif %}</td>
 {% if result %}
 <td data-label="Outcome">
-  {% set leg = {'market_id': v.mid, 'specifier': v.spec, 'pick': v.odesc or k.split(': ', 1)[-1], 'match': info.home ~ ' v ' ~ info.away} %}
-  {% set st = leg_status(leg, result) if leg_status else 'pending' %}
+  {% set leg = {'market_id': v.mid, 'specifier': v.spec, 'pick': v.odesc or k.split(': ', 1)[-1], 'match': info.home ~ ' v ' ~ info.away, 'sport_id': info.sport_id, 'market': k.split(': ', 1)[0]} %}
+  {% set st = leg_status(leg, result, None, periods) if leg_status else 'pending' %}
   {% if st == 'won' %}<span class="pill good" style="font-weight:700;">✓ Won</span>
   {% elif st == 'lost' %}<span class="pill bad">✗ Lost</span>
   {% elif st == 'void' %}<span class="pill">Void</span>

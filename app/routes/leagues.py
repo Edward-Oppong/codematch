@@ -53,7 +53,7 @@ def index():
     if request.args.get("mode") == "screen":
         return screen()
     con = get_db()
-    imported = store.imported_leagues(con)
+    imported = store.imported_leagues(con, sport_id="sr:sport:1")
     start, end, start_ms, end_ms = day_range(request.args)
     chosen = request.args.getlist("tid") or [l["tournament_id"] for l in imported]
     fams = [f for f in request.args.getlist("fam") if f in markets.FAMILIES] or ["goals"]
@@ -71,7 +71,7 @@ def index():
     goal = num(request.args, "todds", None)
     goal = min(max(goal, 1.01), 10000.0) if goal else None
     rows, scanned, no_pick, games = [], 0, 0, []
-    listed = [g for g in store.list_events(con, start_ms, end_ms, chosen)
+    listed = [g for g in store.list_events(con, start_ms, end_ms, chosen, sport_id="sr:sport:1")
               if not (f["upcoming"] and (g["start_ms"] or 0) < now)]
     blocked |= store.ensure_picks(con, [g["event_id"] for g in listed])
     listed = [g for g in listed if g["event_id"] not in blocked]
@@ -95,7 +95,7 @@ def index():
         if not bp_:
             no_pick += 1
             continue
-        sr_ctx = features.sportradar_match_context(con, g["home"], g["away"])
+        sr_ctx = features.sportradar_match_context(con, g["home"], g["away"], sport_id="sr:sport:1")
         rows.append({**{k: g[k] for k in ("event_id", "home", "away", "tournament", "start_ms", "saved_at",
                                          "n_markets")}, **bp_, "sr": sr_ctx})
     # with a target, the code is built most likely first (that fits the most picks); otherwise rank as asked
@@ -144,7 +144,7 @@ def screen():
     from ..analysis import bettypes
     con = get_db()
     a = request.args
-    imported = store.imported_leagues(con)
+    imported = store.imported_leagues(con, sport_id="sr:sport:1")
     start, end, start_ms, end_ms = day_range(a)
     chosen = a.getlist("tid") or [l["tournament_id"] for l in imported]
     sent = a.get("sent") == "1"                      # the form was submitted (unticked boxes then mean off)
@@ -162,7 +162,7 @@ def screen():
     except ValueError:
         max_legs = 6
     now = now_ms()
-    games = [g for g in store.list_events(con, start_ms, end_ms, chosen) if not (upcoming and (g["start_ms"] or 0) < now)]
+    games = [g for g in store.list_events(con, start_ms, end_ms, chosen, sport_id="sr:sport:1") if not (upcoming and (g["start_ms"] or 0) < now)]
     blocked = store.banned_ids(con) | store.ensure_picks(con, [g["event_id"] for g in games])
     ids = [g["event_id"] for g in games if g["event_id"] not in blocked]
 
@@ -288,12 +288,12 @@ def singles():
     """Value Singles Scanner: Finds single-match picks where SportyBet takes the smallest cut (highest expected return),
     with Kelly stake sizing and safe alternatives, turning the focus from negative-EV accumulators to sharp singles."""
     con = get_db()
-    imported = store.imported_leagues(con)
+    imported = store.imported_leagues(con, sport_id="sr:sport:1")
     start, end, start_ms, end_ms = day_range(request.args, default_days=7)
     chosen = request.args.getlist("tid") or [l["tournament_id"] for l in imported]
     upcoming = request.args.get("upcoming", "1" if "start" not in request.args else "") == "1"
     now = now_ms()
-    games = [g for g in store.list_events(con, start_ms, end_ms, chosen)
+    games = [g for g in store.list_events(con, start_ms, end_ms, chosen, sport_id="sr:sport:1")
              if not (upcoming and (g["start_ms"] or 0) < now)]
     blocked = store.banned_ids(con) | store.ensure_picks(con, [g["event_id"] for g in games])
     ids = [g["event_id"] for g in games if g["event_id"] not in blocked]
@@ -357,7 +357,7 @@ def singles():
         r["consensus_n"] = _match_consensus(consensus, r)
         eid = r["event_id"]
         if eid not in sr_cache:
-            sr_cache[eid] = features.sportradar_match_context(con, r["home"], r["away"])
+            sr_cache[eid] = features.sportradar_match_context(con, r["home"], r["away"], sport_id="sr:sport:1")
         sr_ctx = sr_cache[eid]
         r["sr"] = sr_ctx
         r["sr_signal"] = _sr_singles_signal(sr_ctx, r["label"])
@@ -395,12 +395,12 @@ def parlay():
     4. Round-Robin & System Permutations (Loss-Resistant Bets)
     """
     con = get_db()
-    imported = store.imported_leagues(con)
+    imported = store.imported_leagues(con, sport_id="sr:sport:1")
     start, end, start_ms, end_ms = day_range(request.args, default_days=7)
     chosen = request.args.getlist("tid") or [l["tournament_id"] for l in imported]
     upcoming = request.args.get("upcoming", "1" if "start" not in request.args else "") == "1"
     now = now_ms()
-    games_raw = [g for g in store.list_events(con, start_ms, end_ms, chosen)
+    games_raw = [g for g in store.list_events(con, start_ms, end_ms, chosen, sport_id="sr:sport:1")
                  if not (upcoming and (g["start_ms"] or 0) < now)]
     blocked = store.banned_ids(con) | store.ensure_picks(con, [g["event_id"] for g in games_raw])
     games_raw = [g for g in games_raw if g["event_id"] not in blocked]

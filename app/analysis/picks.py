@@ -37,15 +37,23 @@ def headline(event, priced=None):
             "o25": g("Total: Over 2.5"), "u25": g("Total: Under 2.5"), "btts": g("BTTS: Yes")}
 
 
-def best_pick(event, families, minp=0.0, maxp=1.0, mino=1.0, maxo=1000.0, by="prob", priced=None, cal_adj=None, use_model=True):
+def best_pick(event, families, minp=0.0, maxp=1.0, mino=1.0, maxo=1000.0, by="prob", priced=None, cal_adj=None, use_model=True, sport_id=None):
     """The single pick in this game inside the probability and odds window.
     by='prob' takes the most likely; by='return' the one with the smallest bookmaker margin.
     priced: the game's markets already priced with markets.priced_all, to save doing it twice.
-    use_model: when True (default), uses Poisson model probabilities (from 1X2 + O/U 2.5 anchors)
+    use_model: when True (default), uses Poisson (football) or Gaussian (basketball) model probabilities
     to strip bookmaker margin padding on Totals/Unders/Handicaps/etc. when by='prob'.
     cal_adj: optional {calibration_family: float} from calibrate.calibration_adjustments(); when supplied
     each candidate's ranking probability is adjusted so underperforming market families are deprioritised."""
-    priced = priced if priced is not None else markets.priced_all(event, families)
+    is_bb = sport_id == "sr:sport:2" or (event and ((event.get("sport") or {}).get("id") == "sr:sport:2"))
+    if priced is None:
+        if is_bb:
+            from . import basketball
+            priced = basketball.priced_all(event, families)
+        else:
+            priced = markets.priced_all(event, families)
+    elif not is_bb and priced:
+        is_bb = any(v.get("sport") == "basketball" for v in priced.values())
     cands = [(k, v) for k, v in priced.items()
              if not v.get("cond") and minp <= v["prob"] <= maxp and mino <= v["odds"] < maxo]
     if not cands:
@@ -53,8 +61,12 @@ def best_pick(event, families, minp=0.0, maxp=1.0, mino=1.0, maxo=1000.0, by="pr
     if by == "prob":
         rank_probs = {}
         if use_model:
-            from .poisson import rank_prob_all
-            rank_probs = rank_prob_all(priced)
+            if is_bb:
+                from .basketball_model import rank_prob_all as bb_rank_prob_all
+                rank_probs = bb_rank_prob_all(priced)
+            else:
+                from .poisson import rank_prob_all
+                rank_probs = rank_prob_all(priced)
         if cal_adj:
             from .calibrate import label_family
             for k, v in cands:

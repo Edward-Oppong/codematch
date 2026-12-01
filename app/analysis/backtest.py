@@ -6,7 +6,7 @@ calibration, simulated ROI, max drawdown, and CLV against the bookmaker baseline
 """
 import math
 
-from . import dc_model, elo, value
+from . import dc_model, elo, v5_cal, value
 
 _BT_CACHE: dict[tuple, dict] = {}
 
@@ -34,14 +34,16 @@ def run_backtest(
 ) -> dict:
     """Run a strict chronological walk-forward backtest on `league_code`."""
     meta = con.execute(
-        "SELECT COUNT(*) AS n, COALESCE(MAX(id), 0) AS max_id FROM historical_matches WHERE league_code = ?",
+        """SELECT COUNT(*) AS n, COALESCE(MAX(id), 0) AS max_id,
+                  COALESCE(SUM(fthg + ftag + COALESCE(odds_h, 0.0) + COALESCE(odds_d, 0.0)), 0.0) AS sig
+           FROM historical_matches WHERE league_code = ?""",
         (league_code,),
     ).fetchone()
-    n_total, max_id = meta["n"], meta["max_id"]
+    n_total, max_id, sig = meta["n"], meta["max_id"], round(float(meta["sig"]), 3)
     if n_total <= warmup:
         return {"n_eval": 0, "reason": f"Need more than {warmup} matches (have {n_total})."}
 
-    cache_key = (league_code, warmup, round(min_ev, 5), round(dc_weight, 5), n_total, max_id)
+    cache_key = (league_code, warmup, round(min_ev, 5), round(dc_weight, 5), n_total, max_id, sig)
     if cache_key in _BT_CACHE:
         return _BT_CACHE[cache_key]
 
@@ -77,11 +79,17 @@ def run_backtest(
     flat_profit = 0.0
     clvs = []
 
-    h_adv = elo.estimate_home_adv(con, league_code)
-
-    # Incremental O(N) Elo replay: warm up on rows[:warmup], then update step-by-step
+    # Incremental chronological Elo & home-advantage replay (zero future lookahead)
     el_r: dict[str, float] = {}
+    h_pts = 0.0
+    h_games = 0
+    prev_season = None
     for wr in rows[:warmup]:
+        seas = wr["season"]
+        if prev_season is not None and seas != prev_season:
+            elo.regress_ratings(el_r, 0.25)
+        prev_season = seas
+        h_adv = elo.blend_home_adv(h_pts, h_games)
         h_w, a_w = wr["home_team"], wr["away_team"]
         rh, ra = el_r.get(h_w, elo.BASE_ELO), el_r.get(a_w, elo.BASE_ELO)
         exp_h = elo._expected_score((rh + h_adv) - ra)
@@ -90,21 +98,37 @@ def run_backtest(
         delta = elo._k_factor(gd_w) * (act_h - exp_h)
         el_r[h_w] = rh + delta
         el_r[a_w] = ra - delta
+        h_pts += act_h
+        h_games += 1
 
     cached_date = None
     dc_m = None
+    cal_hist: list[tuple[tuple[float, float, float], int]] = []
+    blend_hist: list[tuple[tuple[float, float, float] | None, tuple[float, float, float] | None, int]] = []
+    cur_w = dc_weight
+    cur_temp = 1.0
 
-    for r in rows[warmup:]:
+    for idx_m, r in enumerate(rows[warmup:]):
+        seas = r["season"]
+        if prev_season is not None and seas != prev_season:
+            elo.regress_ratings(el_r, 0.25)
+        prev_season = seas
         mdate = r["match_date"]
         if mdate != cached_date:
             dc_m = dc_model.fit_league_model(con, league_code, mdate)
             cached_date = mdate
 
+        if idx_m % 10 == 0 and len(cal_hist) >= 15:
+            cur_w = v5_cal.optimal_blend_weight(blend_hist, default=dc_weight)
+            cur_temp = v5_cal.fit_temperature(cal_hist)
+
+        h_adv = elo.blend_home_adv(h_pts, h_games)
         dc_p = dc_model.predict_1x2(dc_m, r["home_team"], r["away_team"], con=con) if dc_m else None
         el_p = elo.predict_1x2(el_r, r["home_team"], r["away_team"], con=con, home_adv=h_adv)
-        ens = value.ensemble_1x2(dc_p, el_p, dc_weight=dc_weight)
+        ens_raw = value.ensemble_1x2(dc_p, el_p, dc_weight=cur_w)
+        ens = v5_cal.apply_temp_scale(ens_raw, cur_temp) if ens_raw else None
 
-        # Update Elo incrementally after predicting this match (strictly post-prediction!)
+        # Update Elo and chronological home-advantage counter strictly post-prediction!
         h_m, a_m = r["home_team"], r["away_team"]
         rh_m, ra_m = el_r.get(h_m, elo.BASE_ELO), el_r.get(a_m, elo.BASE_ELO)
         exp_hm = elo._expected_score((rh_m + h_adv) - ra_m)
@@ -113,11 +137,16 @@ def run_backtest(
         delta_m = elo._k_factor(gd) * (act_hm - exp_hm)
         el_r[h_m] = rh_m + delta_m
         el_r[a_m] = ra_m - delta_m
+        h_pts += act_hm
+        h_games += 1
 
         if ens is None:
             continue
 
         actual_idx = 0 if gd > 0 else (1 if gd == 0 else 2)
+        if ens_raw:
+            cal_hist.append((ens_raw, actual_idx))
+        blend_hist.append((dc_p, el_p, actual_idx))
 
         model_brier.append(_brier_1x2(ens, actual_idx))
         model_ll.append(_logloss_1x2(ens, actual_idx))
@@ -277,6 +306,8 @@ def run_backtest(
         "avg_clv_pct": round(100.0 * sum(clvs) / len(clvs), 2) if clvs else None,
         "by_season": by_season,
         "by_odds_range": by_odds_range,
+        "v5_temp": round(cur_temp, 2),
+        "v5_primary_weight": round(cur_w, 2),
         "ou25_n_eval": len(ou_model_brier),
         "ou25_model_brier": ou_mb,
         "ou25_market_brier": ou_mkb,

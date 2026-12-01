@@ -9,14 +9,16 @@
 Only the bookmark button can use steps 2: every call must carry this app's secret key and come from a
 sportybet.com page. Responses go through the same importer as uploaded files.
 """
+import hashlib
 import hmac
 import json
+import os
 import re
 import secrets
 import threading
 import time
 
-from flask import Blueprint, abort, jsonify, request, url_for
+from flask import Blueprint, abort, current_app, jsonify, request, url_for
 
 from .. import store
 from ..db import get_db
@@ -24,15 +26,42 @@ from ..sources.sportybet import importer
 
 bp = Blueprint("bridge", __name__, url_prefix="/bridge")
 SPORTYBET = re.compile(r"^https://([a-z0-9-]+\.)*sportybet\.com$")
+_KEY_LOCK = threading.Lock()
+
+
+def is_key_pinned() -> bool:
+    return bool((os.environ.get("CODEMATCH_BRIDGE_KEY") or "").strip())
 
 
 def key(con):
-    """This app's secret key for the bookmark button, made on first use."""
+    """This app's secret key for the bookmark button.
+
+    Uses CODEMATCH_BRIDGE_KEY if set in environment (recommended on Render/ephemeral hosts so
+    restarts never invalidate the bookmark), then the DB-stored key, then a deterministic key
+    derived from CODEMATCH_SECRET when customized, and finally a single atomic random key.
+    """
+    env_key = (os.environ.get("CODEMATCH_BRIDGE_KEY") or "").strip()
+    if env_key:
+        return env_key
     k = store.settings(con).get("bridge_key")
-    if not k:
-        k = secrets.token_urlsafe(18)
-        store.save_settings(con, bridge_key=k)
-    return k
+    if k:
+        return k
+    with _KEY_LOCK:
+        con.execute("BEGIN IMMEDIATE")
+        try:
+            k = store.settings(con).get("bridge_key")
+            if not k:
+                env_secret = (os.environ.get("CODEMATCH_SECRET") or "").strip()
+                if env_secret and env_secret != "dev-only-change-me":
+                    digest = hmac.new(env_secret.encode("utf-8"), b"codematch-bridge-key", hashlib.sha256).hexdigest()
+                    k = digest[:24]
+                else:
+                    k = secrets.token_urlsafe(18)
+                store.save_settings(con, bridge_key=k)
+            return k
+        except Exception:
+            con.rollback()
+            raise
 
 
 @bp.after_request
@@ -230,13 +259,53 @@ _SR_STALE_SECS = 86400   # re-fetch team form if older than 24 h
 
 
 def _sr_add_for_event(con, text, j):
-    """When a SportyBet game event arrives, return Sportradar GISMO stats URLs for teams whose
-    form data is missing or stale (> 24 h). Marked sr_gismo=True so the bookmarklet can inject
-    the session token automatically. Never returns URLs for teams already queued this trip."""
+    """When a SportyBet game event or stats_match_stats response arrives, return Sportradar GISMO stats URLs
+    for teams/H2H/standings whose data is missing or stale (> 24 h). Marked sr_gismo=True so the bookmarklet
+    can inject the session token automatically. Never returns URLs already queued this trip."""
     try:
         obj = json.loads(text, strict=False)
     except ValueError:
         return []
+
+    already = {r["url"] for r in j.get("requests", [])}
+    now = int(time.time())
+    add = []
+
+    # Case 1: stats_match_stats arrived -> we now have exact team_ids & season_id!
+    from ..sources.sportradar import parser as sr_parser
+    if sr_parser.classify(obj) == "match_stats":
+        parsed = sr_parser.parse_match_stats(obj)
+        if not parsed:
+            return []
+        for side in (parsed["home"], parsed["away"]):
+            tid = side["team_id"]
+            row = con.execute("SELECT fetched_at FROM team_form_cache WHERE team_id=? LIMIT 1", (tid,)).fetchone()
+            if not row or now - (row[0] or 0) >= _SR_STALE_SECS:
+                url = f"{GISMO_BASE}/stats_team_lastx/{tid}"
+                if url not in already:
+                    already.add(url)
+                    add.append({"label": f"form: {side['mediumname']}", "url": url, "sr_gismo": True})
+        h_id, a_id = parsed["home"]["team_id"], parsed["away"]["team_id"]
+        h2h_row = con.execute(
+            "SELECT fetched_at FROM h2h_cache WHERE pair_key IN (?, ?) LIMIT 1",
+            (f"{h_id}_{a_id}", f"{a_id}_{h_id}"),
+        ).fetchone()
+        if not h2h_row or now - (h2h_row[0] or 0) >= _SR_STALE_SECS:
+            url = f"{GISMO_BASE}/stats_versus_recent/{h_id}/{a_id}"
+            if url not in already:
+                already.add(url)
+                add.append({"label": f"h2h: {parsed['home']['name']} vs {parsed['away']['name']}", "url": url, "sr_gismo": True})
+        sid = parsed.get("season_id")
+        if sid:
+            st_row = con.execute("SELECT fetched_at FROM league_standings WHERE tournament_id=? LIMIT 1", (str(sid),)).fetchone()
+            if not st_row or now - (st_row[0] or 0) >= _SR_STALE_SECS:
+                url = f"{GISMO_BASE}/season_livetable/{sid}"
+                if url not in already:
+                    already.add(url)
+                    add.append({"label": f"standings: season {sid}", "url": url, "sr_gismo": True})
+        return add
+
+    # Case 2: SportyBet event arrived -> queue known team_form_cache URLs, or stats_match_stats if unseen
     data = obj.get("data") if isinstance(obj, dict) else None
     if not isinstance(data, dict) or "eventId" not in data or "markets" not in data:
         return []          # only act on full single-game responses, not league lists
@@ -246,18 +315,15 @@ def _sr_add_for_event(con, text, j):
     if not home or not away:
         return []
 
-    # Avoid re-queuing teams already scheduled this trip
-    already = {r["url"] for r in j.get("requests", [])}
-
-    now = int(time.time())
-    add = []
+    need_match_stats = False
     for team_name in (home, away):
         row = con.execute(
             "SELECT team_id, fetched_at FROM team_form_cache WHERE team_name=? COLLATE NOCASE LIMIT 1",
             (team_name,),
         ).fetchone()
         if not row:
-            continue       # never seen this team in Sportradar data — can't build the URL
+            need_match_stats = True
+            continue
         team_id = row[0]
         fetched_at = row[1] or 0
         if now - fetched_at < _SR_STALE_SECS:
@@ -266,6 +332,14 @@ def _sr_add_for_event(con, text, j):
         if url in already:
             continue
         add.append({"label": f"form: {team_name}", "url": url, "sr_gismo": True})
+
+    eid = str(data.get("eventId") or "")
+    if need_match_stats and eid.startswith("sr:match:"):
+        mid_num = eid.split(":")[-1]
+        if mid_num.isdigit():
+            url = f"{GISMO_BASE}/stats_match_stats/{mid_num}"
+            if url not in already:
+                add.append({"label": f"match stats: {home} v {away}", "url": url, "sr_gismo": True})
     return add
 
 
@@ -366,7 +440,7 @@ def status():
         from flask import render_template
         out["check_html"] = render_template("_odds_check.html", c=odds_check(get_db(), j))
     if j["status"] == "done" and j.get("league_import") and not j.get("check"):
-        out["redirect_to"] = url_for("leagues.singles")
+        out["redirect_to"] = j.get("redirect_to") or url_for("leagues.singles")
     return jsonify(**out)
 
 

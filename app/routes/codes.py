@@ -310,10 +310,11 @@ def review_code(code):
     from ..analysis import settle
     from . import now_ms
     res, manual, now = store.results(con), store.manual_results(con), now_ms()
+    periods_map = store.result_periods(con)
     ctx = []
     for l, c in zip(legs, contexts):
         mark = manual.get((code, l["sel_key"]))
-        status = settle.leg_status(l, res.get(l["event_id"]), mark)
+        status = settle.leg_status(l, res.get(l["event_id"]), mark, periods=periods_map.get(l["event_id"]))
         played = (l.get("start_ms") or 0) + settle.AFTER_KICKOFF_MS < now
         ctx.append({"leg": l, "ctx": c, "zone": zone(l["odds"]), "status": status, "marked": bool(mark),
                     "played": played})
@@ -487,6 +488,169 @@ def fixtures():
                            n_agree=sum(1 for f in rows if f["agree"]), max_legs=MAX_LEGS,
                            missing=len(missing), snippet=snippets.events_snippet(missing[:40]) if missing else None,
                            min_legs=min_legs, n_from_code=len(from_code), oldest=oldest, days=days, quick_days=_quick_days())
+
+
+def _combo_sport_pool(con, games_raw, families, dir_filter, sport_id, minp=0.15, min_ret=0.85,
+                      mino=1.05, maxo=10.0):
+    """Build normalized candidate pools + best-per-game rows for one sport ('sr:sport:1' or 'sr:sport:2')."""
+    from ..analysis import basketball_model, flow, picks, poisson
+    from ..analysis import target as reach
+
+    ids = [g["event_id"] for g in games_raw]
+    if not ids or not families:
+        return [], []
+    priced_by_game = store.load_picks(con, ids, families, minp=minp, maxp=1.0, mino=mino, maxo=maxo)
+    if sport_id == "sr:sport:2":
+        all_by_game = store.load_picks(con, ids, ("lines", "totals"), minp=0.0, maxp=1.0, mino=1.0, maxo=1000.0)
+    else:
+        all_by_game = priced_by_game
+    steam = store.steam_map(con, ids)
+
+    game_pool = []
+    best_rows = []
+    for g in games_raw:
+        eid = g["event_id"]
+        priced = priced_by_game.get(eid, {})
+        if not priced:
+            continue
+        if sport_id == "sr:sport:2":
+            model_src = [{"label": k, "prob": v.get("prob"), "odds": v.get("odds")} for k, v in all_by_game.get(eid, {}).items()]
+            fit = basketball_model.fit_event(model_src)
+            rank_map = basketball_model.rank_prob_all(priced, fit=fit)
+        else:
+            rank_map = poisson.rank_prob_all(priced)
+
+        cands = reach.from_priced(eid, f'{g["home"]} v {g["away"]}', priced, minp=minp, maxp=1.0, mino=mino, maxo=maxo)
+        cands = [c for c in cands if (c.get("ret") or 0.0) >= min_ret]
+        if dir_filter == "no_unders":
+            cands = [c for c in cands if "Under" not in c["label"]]
+        elif dir_filter == "over":
+            cands = [c for c in cands if "Over" in c["label"] or "Under" not in c["label"]]
+        if not cands:
+            continue
+
+        for c in cands:
+            c.update(
+                sport_id=sport_id,
+                start_ms=g.get("start_ms"),
+                tournament=g.get("tournament"),
+                steam_pct=steam.get((eid, c["label"])),
+                rank_prob=rank_map.get(c["label"]),
+            )
+        normed = [flow.normalize_candidate(c) for c in cands]
+        game_pool.append(normed)
+        best = max(normed, key=lambda c: ((c.get("rank_prob") or c.get("prob") or 0.0), c.get("ret") or 0.0))
+        best_rows.append(best)
+    return game_pool, best_rows
+
+
+@bp.get("/codes/combo")
+def combo():
+    """Cross-Sport Mixed Slip Builder: combine Football + Basketball fixtures & odds into one booking code."""
+    from . import day_range, now_ms, num
+    from ..analysis import basketball, markets, parlay_builder, target as reach
+
+    con = get_db()
+    start, end, start_ms, end_ms = day_range(request.args, default_days=7)
+    upcoming = request.args.get("upcoming", "1" if "start" not in request.args else "") == "1"
+    now = now_ms()
+
+    fb_imported = store.imported_leagues(con, sport_id="sr:sport:1")
+    bb_imported = store.imported_leagues(con, sport_id="sr:sport:2")
+    fb_chosen = request.args.getlist("fb_tid") or [l["tournament_id"] for l in fb_imported]
+    bb_chosen = request.args.getlist("bb_tid") or [l["tournament_id"] for l in bb_imported]
+
+    fb_fams = [f for f in request.args.getlist("fb_fam") if f in markets.MAIN_FAMILIES] or ["goals", "lines"]
+    bb_fams = [f for f in request.args.getlist("bb_fam") if f in basketball.FAMILIES] or ["lines", "totals"]
+    dir_filter = request.args.get("dir", "no_unders").strip()
+    mix_mode = request.args.get("mix", "balanced").strip()
+    if mix_mode not in ("balanced", "best"):
+        mix_mode = "balanced"
+
+    target_odds = min(max(num(request.args, "target_odds", 3.50), 1.05), 1000.0)
+    min_legs = max(2, min(int(num(request.args, "min_legs", 2)), 20))
+    max_legs = max(min_legs, min(int(num(request.args, "max_legs", 8)), 30))
+    min_chance = min(max(num(request.args, "min_chance", 55.0), 10.0), 95.0) / 100.0
+    min_ret = min(max(num(request.args, "min_ret", 88.0), 50.0), 120.0) / 100.0
+
+    def _active_games(chosen, sport_id):
+        if not chosen:
+            return []
+        rows = [
+            g for g in store.list_events(con, start_ms, end_ms, chosen, sport_id=sport_id)
+            if not (upcoming and (g["start_ms"] or 0) < now)
+        ]
+        blocked = store.banned_ids(con) | store.ensure_picks(con, [g["event_id"] for g in rows])
+        return [g for g in rows if g["event_id"] not in blocked]
+
+    fb_games = _active_games(fb_chosen, "sr:sport:1")
+    bb_games = _active_games(bb_chosen, "sr:sport:2")
+
+    fb_pool, fb_rows = _combo_sport_pool(con, fb_games, fb_fams, dir_filter, "sr:sport:1", minp=min_chance, min_ret=min_ret)
+    bb_pool, bb_rows = _combo_sport_pool(con, bb_games, bb_fams, dir_filter, "sr:sport:2", minp=min_chance, min_ret=min_ret)
+
+    combined_pool = fb_pool + bb_pool
+    result = parlay_builder.build_target_odds(
+        combined_pool, target_odds=target_odds, min_legs=min_legs, max_legs=max_legs, min_chance=min_chance,
+    )
+
+    # Guarantee at least one leg from each sport when mix_mode == 'balanced' and both pools exist
+    legs = list(result.get("legs") or [])
+    if mix_mode == "balanced" and fb_pool and bb_pool:
+        has_fb = any(l.get("sport_id") == "sr:sport:1" for l in legs)
+        has_bb = any(l.get("sport_id") == "sr:sport:2" for l in legs)
+        if not (has_fb and has_bb):
+            missing_pool = bb_pool if not has_bb else fb_pool
+            other_pool = fb_pool if not has_bb else bb_pool
+            anchor = max((c for g in missing_pool for c in g), key=lambda c: ((c.get("rank_prob") or c["prob"]), c.get("ret") or 0.0))
+            rem_goal = max(1.05, target_odds / max(anchor["odds"], 1.01))
+            rem_res = parlay_builder.build_target_odds(
+                [g for g in other_pool if g[0]["event_id"] != anchor["event_id"]],
+                target_odds=rem_goal,
+                min_legs=max(1, min_legs - 1),
+                max_legs=max(1, max_legs - 1),
+                min_chance=min_chance,
+            )
+            rem_legs = rem_res.get("legs") or []
+            if rem_legs:
+                mixed_legs = sorted([anchor] + rem_legs, key=lambda l: -l["prob"])
+                result = {
+                    **result,
+                    "legs": mixed_legs,
+                    "totals": reach.totals(mixed_legs),
+                    "reached": reach.totals(mixed_legs)["odds"] >= target_odds * reach.TOL,
+                }
+
+    opt_ids = {l["event_id"] for l in (result.get("legs") or [])}
+    board_rows = sorted(fb_rows + bb_rows, key=lambda r: (r.get("start_ms") or 0, -(r.get("prob") or 0.0)))
+
+    return render_template(
+        "codes/combo.html",
+        fb_imported=fb_imported,
+        bb_imported=bb_imported,
+        fb_chosen=set(fb_chosen),
+        bb_chosen=set(bb_chosen),
+        fb_all_fams=markets.MAIN_FAMILIES,
+        bb_all_fams=basketball.FAMILIES,
+        fb_fams=set(fb_fams),
+        bb_fams=set(bb_fams),
+        start=start,
+        end=end,
+        upcoming=upcoming,
+        dir=dir_filter,
+        mix=mix_mode,
+        target_odds=target_odds,
+        min_legs=min_legs,
+        max_legs=max_legs,
+        min_chance=min_chance * 100.0,
+        min_ret=min_ret * 100.0,
+        result=result,
+        opt_ids=opt_ids,
+        board_rows=board_rows,
+        n_fb_games=len(fb_games),
+        n_bb_games=len(bb_games),
+        zone_labels=ZONE_LABEL,
+    )
 
 
 MAX_CODES = 10               # codes made in one go, at most (each trip fetches every game again first)

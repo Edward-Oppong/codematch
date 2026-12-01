@@ -726,13 +726,25 @@ def leg_info(mid, spec, outcome_desc, names=None):
 def covers(a, b):
     """True when a does at least as well as b in every possible result (lose < refund < win). An early-payout pick
     counts only its sure wins when it is a, and every result it may win on when it is b."""
+    if a.get("sport") == "basketball" or b.get("sport") == "basketball":
+        if a.get("sport") != b.get("sport"):
+            return False
+        from . import basketball
+        return basketball.covers(a, b)
     aw, bw = a["win"], b["win"] | b.get("maybe", 0)
     return (bw & ~aw) == 0 and ((bw | b["push"]) & ~(aw | a["push"])) == 0
 
 
 def relation(a, b):
     """How two picks on the SAME game relate. 'x_covers_y' = x does at least as well whenever y wins."""
-    if a is None or b is None or a["family"] != b["family"]:
+    if a is None or b is None:
+        return "unrelated"
+    if a.get("sport") == "basketball" or b.get("sport") == "basketball":
+        if a.get("sport") != b.get("sport"):
+            return "unrelated"
+        from . import basketball
+        return basketball.relation(a, b)
+    if a["family"] != b["family"]:
         return "unrelated"
     if a["win"] == b["win"] and a["push"] == b["push"] and a.get("maybe", 0) == b.get("maybe", 0):
         return "same"

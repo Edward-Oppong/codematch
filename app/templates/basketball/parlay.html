@@ -1,0 +1,154 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}Basketball Parlay Builder · CodeMatch{% endblock %}
+{% block body %}
+{{ m.basketball_flow_tracker(2) }}
+
+<h1>Basketball Custom Parlay Builder</h1>
+<p class="lede">Algorithmic basketball accumulator engineering: build slips by target odds or round-robin systems using our implied Gaussian match model.</p>
+
+{{ m.basketball_tabs('parlay', start, end) }}
+
+{% set zl = {} %}{% for k, label, lo, hi in zones %}{% set _ = zl.update({k: label}) %}{% endfor %}
+
+{% if not imported %}
+<div class="card" style="border-left: 4px solid var(--accent); background: var(--accent-soft); padding: 14px 18px; margin: 18px 0;">
+  <h3 style="margin:0 0 6px">No basketball leagues imported yet</h3>
+  <p style="margin:0 0 10px">To build basketball parlays, first import basketball leagues from SportyBet.</p>
+  <a href="{{ url_for('basketball.index') }}#get-leagues" style="display:inline-block; background:var(--accent); color:var(--accent-ink); padding:7px 16px; border-radius:var(--r-sm); text-decoration:none; font-weight:600;">Go to Get Basketball Leagues &rarr;</a>
+</div>
+{% else %}
+
+<div class="strategy-bar" role="tablist">
+  <a href="{{ url_for('basketball.parlay', strat='target', start=start.isoformat(), end=end.isoformat()) }}" class="strategy-card {{ 'active' if strat == 'target' else '' }}">
+    <div class="title">🎯 1. Target Odds Optimizer</div>
+    <div class="desc">Finds the highest-chance basketball combination to hit your target multiplier.</div>
+  </a>
+  <a href="{{ url_for('basketball.parlay', strat='round_robin', start=start.isoformat(), end=end.isoformat()) }}" class="strategy-card {{ 'active' if strat == 'round_robin' else '' }}">
+    <div class="title">🔄 2. Round-Robin &amp; Systems</div>
+    <div class="desc">Permutation covers (Doubles, Trebles) ensuring profit even if 1 or 2 legs miss.</div>
+  </a>
+</div>
+
+<form method="get" class="card filters" style="margin-bottom: 20px;">
+  <input type="hidden" name="strat" value="{{ strat }}">
+  <div class="row" style="align-items:center; justify-content:space-between;">
+    <span><b>Filter by League:</b> <small class="muted">({{ imported|length }} imported)</small></span>
+    <span class="small" style="display:flex; gap:8px;">
+      {% if not all_chosen %}<a href="{{ show_all_url }}">Show all</a>{% else %}<span class="muted">all shown</span>{% endif %} · 
+      <a href="{{ url_for('basketball.index') }}#get-leagues" style="color:var(--accent); font-weight:600;">+ Get More Leagues</a>
+    </span>
+  </div>
+  <div class="league-filter-box" role="group" aria-label="Leagues">
+    {% for l in imported %}<label class="chip"><input type="checkbox" name="tid" value="{{ l.tournament_id }}"
+      {{ 'checked' if l.tournament_id in chosen and not all_chosen }} onchange="this.form.requestSubmit()">{{ l.tournament }} <small>{{ l.n }}</small></label>{% endfor %}
+  </div>
+  <div class="row">
+    <label>From <input type="date" name="start" value="{{ start.isoformat() }}"></label>
+    <label>To <input type="date" name="end" value="{{ end.isoformat() }}"></label>
+    <label><input type="checkbox" name="upcoming" value="1" {{ 'checked' if upcoming }}> Only games not yet started</label>
+    <label>Picks Bias <select name="dir" onchange="this.form.requestSubmit()">
+      <option value="all" {{ 'selected' if dir == 'all' }}>Allow All Markets</option>
+      <option value="no_unders" {{ 'selected' if dir == 'no_unders' }}>No Unders (Overs, Winner &amp; Spreads)</option>
+      <option value="over" {{ 'selected' if dir == 'over' }}>Over Lines Only</option>
+    </select></label>
+  </div>
+
+  {% if strat == 'target' %}
+  <div class="row" style="background:var(--paper); padding:10px 14px; border-radius:var(--r-sm); border:1px solid var(--rule);">
+    <label>Target Odds <input name="target_odds" type="number" step="0.1" min="1.05" max="1000" value="{{ '%.2f'|format(target_odds) }}" style="width:5.5em; font-weight:700;"></label>
+    <label>Min Legs <input name="min_legs" type="number" min="1" max="20" value="{{ min_legs }}" style="width:4em;"></label>
+    <label>Max Legs <input name="max_legs" type="number" min="2" max="30" value="{{ max_legs }}" style="width:4em;"></label>
+    <label>Min Chance per Leg <input name="min_chance" type="number" min="5" max="95" value="{{ '%.0f'|format(min_chance) }}" style="width:4em;">%</label>
+    <button style="margin-left:auto;">Generate Optimal Slip</button>
+  </div>
+  {% elif strat == 'round_robin' %}
+  <div class="row" style="background:var(--paper); padding:10px 14px; border-radius:var(--r-sm); border:1px solid var(--rule);">
+    <label>Match Pool Size <input name="pool_size" type="number" min="3" max="8" value="{{ pool_size }}" style="width:4em; font-weight:700;"> matches</label>
+    <label>Fold Size <select name="fold_size">
+      <option value="2" {{ 'selected' if fold_size == 2 }}>Doubles (2-Folds)</option>
+      <option value="3" {{ 'selected' if fold_size == 3 }}>Trebles (3-Folds)</option>
+      <option value="4" {{ 'selected' if fold_size == 4 }}>4-Folds</option>
+    </select></label>
+    <label>Stake per Slip <input name="unit_stake" type="number" step="1" min="1" value="{{ '%.0f'|format(unit_stake) }}" style="width:5em;"></label>
+    <button style="margin-left:auto;">Generate Permutations</button>
+  </div>
+  {% endif %}
+</form>
+
+{% if strat == 'target' %}
+  <h2>🎯 Highest-Chance Basketball Accumulator for {{ '%.2f'|format(target_odds) }} Odds</h2>
+  {% if result.legs %}
+    <div class="figures target">
+      {{ m.figure("Combined Total Odds", '%.2f'|format(result.totals.odds)) }}
+      {{ m.figure("Win Probability (est.)", result.totals.prob|pct(1), "with " ~ result.totals.n ~ " legs · assumes independence") }}
+      {{ m.figure("Expected Return per 1", '%.3f'|format(result.totals.ret), cls='good' if result.totals.ret >= 0.90 else 'warn') }}
+      {% if result.stacked %}{{ m.figure("If you stacked favorites instead", result.stacked.prob|pct(1), "requires " ~ result.stacked.n ~ " legs") }}{% endif %}
+    </div>
+    <form method="post" class="picker" onsubmit="return false">
+      <div class="scroll"><table class="stack">
+        <tr><th>{{ m.tick_all() }}<th>Tip-off<th>Game<th>Pick<th class="num">Odds<th class="num">Chance<th class="num">Back per 1</tr>
+        {% for l in result.legs %}
+        <tr>
+          <td><input type="checkbox" name="sel" aria-label="Use pick" checked value='{{ l.sel|tojson }}' {{ m.pick_data(l.odds, l.prob, l.event_id) }}></td>
+          <td>{{ l.start_ms|kickoff }}</td>
+          <td><b>{{ l.match }}</b><br><span class="muted small">{{ l.tournament }}</span></td>
+          <td><b>{{ l.label }}</b> {{ m.zone_badge(l.zone, zl) }}</td>
+          <td class="num"><b>{{ '%.2f'|format(l.odds) }}</b></td>
+          <td class="num">{{ l.prob|pct(1) }}{% if l.rank_prob is defined and l.rank_prob is not none and (l.rank_prob - l.prob)|abs >= 0.02 %}<br><small class="muted" title="Gaussian model probability">Model {{ l.rank_prob|pct(1) }}</small>{% endif %}</td>
+          <td class="num">{{ m.ret(l.ret) }}</td>
+        </tr>
+        {% endfor %}
+      </table></div>
+      {{ m.make_bar("Make a SportyBet booking code from this basketball accumulator", split=True) }}
+    </form>
+  {% else %}
+    <p class="msg">No combination of picks reaches {{ '%.2f'|format(target_odds) }} odds under these filters. Try lowering the target odds, reducing the minimum chance, or importing more basketball leagues.</p>
+  {% endif %}
+{% elif strat == 'round_robin' %}
+  <h2>🔄 Round-Robin Permutation System ({{ result.n_combinations }} Total Slips)</h2>
+  {% if result.combinations %}
+    <div class="figures target">
+      {{ m.figure("Total Slips Generated", result.n_combinations ~ " tickets") }}
+      {{ m.figure("Total Staked (" ~ result.unit_stake ~ "/slip)", result.total_staked) }}
+      {{ m.figure("Break-Even Target", "Win " ~ result.break_even_wins ~ " of " ~ result.pool_size ~ " games", cls='good') }}
+      {{ m.figure("Maximum Possible Payout", result.max_payout, cls='good') }}
+    </div>
+    <div class="card" style="margin: 16px 0;">
+      <h3>📊 Profit / Loss Scenarios</h3>
+      <div class="scroll"><table class="stack">
+        <tr><th>Matches Won<th>Winning Slips<th class="num">Estimated Return<th class="num">Net Profit / Loss<th>Status</tr>
+        {% for sc in result.scenarios %}
+        <tr>
+          <td><b>{{ sc.wins }} of {{ result.pool_size }} matches</b></td>
+          <td>{{ sc.winning_slips }} of {{ result.n_combinations }} slips</td>
+          <td class="num"><b>{{ sc.estimated_return }}</b></td>
+          <td class="num"><b class="{{ 'good' if sc.is_profit else 'bad' }}">{{ '+' if sc.net_profit > 0 else '' }}{{ sc.net_profit }}</b></td>
+          <td><span class="pill {{ 'good' if sc.is_profitable else 'warn' }}">{{ 'PROFIT' if sc.is_profitable else 'PARTIAL RETURN' }}</span></td>
+        </tr>
+        {% endfor %}
+      </table></div>
+    </div>
+    <h3>🎟️ Generated Slips Breakdown</h3>
+    <div class="scroll"><table class="stack">
+      <tr><th>Slip #<th>Matches in Ticket<th class="num">Odds<th class="num">Win Chance<th class="num">Potential Return</tr>
+      {% for c in result.combinations %}
+      <tr>
+        <td><b>Slip {{ loop.index }}</b></td>
+        <td>{% for l in c.legs %}<div><b>{{ l.match }}</b>: <span class="muted">{{ l.label }} ({{ l.odds }})</span></div>{% endfor %}</td>
+        <td class="num"><b>{{ '%.2f'|format(c.odds) }}</b></td>
+        <td class="num">{{ c.prob|pct(1) }}</td>
+        <td class="num"><b class="good">{{ c.payout }}</b></td>
+      </tr>
+      {% endfor %}
+    </table></div>
+    <form method="post" class="picker" onsubmit="return false">
+      <div style="display:none;">{% for l in result.pool %}<input type="checkbox" name="sel" checked value='{{ l.sel|tojson }}' {{ m.pick_data(l.odds, l.prob, l.event_id) }}>{% endfor %}</div>
+      {{ m.make_bar("Make SportyBet booking codes for this Round-Robin pool (" ~ result.pool|length ~ " matches)", split=True) }}
+    </form>
+  {% else %}
+    <p class="msg">Not enough basketball matches available for a Round-Robin pool.</p>
+  {% endif %}
+{% endif %}
+{% endif %}
+{% endblock %}

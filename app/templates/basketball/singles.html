@@ -1,0 +1,168 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}Basketball Value Singles · CodeMatch{% endblock %}
+{% block body %}
+{{ m.basketball_flow_tracker(2) }}
+
+<h1>Basketball Value Singles Scanner</h1>
+<p class="lede">Find single-match basketball selections where SportyBet keeps the smallest cut of your stake, benchmarked against our implied Gaussian spread &amp; total model.</p>
+
+{{ m.basketball_tabs('singles', start, end) }}
+
+{% if cal_warnings %}
+<div class="card" style="border-left:4px solid var(--warn,#f59e0b); background:var(--surface); padding:12px 16px; margin:10px 0 16px; display:flex; gap:12px; align-items:flex-start;">
+  <span style="font-size:1.3em;">⚠️</span>
+  <div>
+    <b>Auto-Audit: Track-record warning</b>
+    <p class="muted" style="margin:4px 0 0;">Based on your settled bet history, these market families have underperformed — their picks are deprioritised: <strong>{{ cal_warnings | join(', ') }}</strong>.</p>
+  </div>
+</div>
+{% endif %}
+
+{% set zl = {} %}{% for k, label, lo, hi in zones %}{% set _ = zl.update({k: label}) %}{% endfor %}
+
+{% if imported %}
+<form method="get" class="card filters" id="singles-filters">
+  <div class="row chips" role="group" aria-label="Markets" style="margin-bottom:8px">
+    <span>Focus Market:</span>
+    {% for val, label in [
+        ('', 'All Markets'),
+        ('winner', '🏆 Winner & ML'),
+        ('handicap', '🛡️ Handicap / Spread'),
+        ('totals', '📊 Totals (O/U)'),
+        ('team_totals', '👥 Team Totals'),
+        ('halves', '⏱️ Halves'),
+        ('quarters', '🏀 Quarters')
+    ] %}
+    <label class="chip">
+      <input type="radio" name="fam" value="{{ val }}" {{ 'checked' if fam == val }} onchange="this.form.requestSubmit()">
+      {{ label }}
+    </label>
+    {% endfor %}
+  </div>
+  <div class="row" style="align-items:center; justify-content:space-between;">
+    <span><b>Filter by League:</b> <small class="muted">({{ imported|length }} imported)</small></span>
+    <span class="small" style="display:flex; gap:8px;">
+      {% if not all_chosen %}<a href="{{ show_all_url }}">Show all</a>{% else %}<span class="muted">all shown</span>{% endif %} · 
+      <a href="{{ url_for('basketball.index') }}#get-leagues" style="color:var(--accent); font-weight:600;">+ Get More Leagues</a>
+    </span>
+  </div>
+  <div class="league-filter-box" role="group" aria-label="Leagues">
+    {% for l in imported %}<label class="chip"><input type="checkbox" name="tid" value="{{ l.tournament_id }}"
+      {{ 'checked' if l.tournament_id in chosen and not all_chosen }} onchange="this.form.requestSubmit()">{{ l.tournament }} <small>{{ l.n }}</small></label>{% endfor %}
+  </div>
+  <div class="row">
+    <label>From <input type="date" name="start" value="{{ start.isoformat() }}"></label>
+    <label>To <input type="date" name="end" value="{{ end.isoformat() }}"></label>
+    <label><input type="checkbox" name="upcoming" value="1" {{ 'checked' if upcoming }}> Only games not yet started</label>
+    <label><input type="checkbox" name="one" value="1" {{ 'checked' if one }}> At most 1 pick per game</label>
+  </div>
+  <div class="row">
+    <label>Rank by <select name="by" onchange="this.form.requestSubmit()">
+      <option value="sharp" {{ 'selected' if by == 'sharp' }}>🔥 Sharp Signal (Steam + Value + Gaussian + Cal)</option>
+      <option value="prob" {{ 'selected' if by == 'prob' }}>🎯 Highest Chance (most likely)</option>
+      <option value="return" {{ 'selected' if by == 'return' }}>💰 Smallest House Margin (highest return)</option>
+      <option value="odds" {{ 'selected' if by == 'odds' }}>📈 Highest Odds</option>
+      <option value="kickoff" {{ 'selected' if by == 'kickoff' }}>⏱️ Soonest Tip-off</option>
+    </select></label>
+    <label>Picks Filter <select name="dir" onchange="this.form.requestSubmit()">
+      <option value="all" {{ 'selected' if dir == 'all' }}>All Picks</option>
+      <option value="no_unders" {{ 'selected' if dir == 'no_unders' }}>No Unders (Overs, Winner &amp; Spreads)</option>
+      <option value="over" {{ 'selected' if dir == 'over' }}>Over Lines Only</option>
+      <option value="under" {{ 'selected' if dir == 'under' }}>Under Lines Only</option>
+    </select></label>
+    <label>Min Chance <input name="minp" value="{{ '%g'|format(minp) }}" size="3" inputmode="decimal">%</label>
+    <label>Odds from <input name="mino" value="{{ '%.2f'|format(mino) }}" size="4" inputmode="decimal"> to <input name="maxo" value="{{ '%.2f'|format(maxo) }}" size="4" inputmode="decimal"></label>
+    <label>Min Return <input name="minret" value="{{ '%g'|format(min_ret) }}" size="3" inputmode="decimal">%</label>
+    <button>Apply Filters</button>
+  </div>
+</form>
+{% else %}
+<div class="card" style="border-left: 4px solid var(--accent); background: var(--accent-soft); padding: 14px 18px; margin: 18px 0;">
+  <h3 style="margin:0 0 6px">No basketball leagues imported yet</h3>
+  <p style="margin:0 0 10px">To scan basketball value singles, first pick the basketball leagues you follow from SportyBet.</p>
+  <a href="{{ url_for('basketball.index') }}#get-leagues" style="display:inline-block; background:var(--accent); color:var(--accent-ink); padding:7px 16px; border-radius:var(--r-sm); text-decoration:none; font-weight:600;">Go to Get Basketball Leagues &rarr;</a>
+</div>
+{% endif %}
+
+{% if not rows %}
+<p class="msg">No single basketball picks match these criteria in the chosen games. Try lowering the minimum chance or minimum return.</p>
+{% else %}
+<p class="muted">Showing {{ rows|length }} lowest-margin basketball selections across {{ n_games }} games.</p>
+
+<form method="post" class="picker" onsubmit="return false">
+<div class="scroll">
+  <table class="stack">
+    <tr>
+      <th>{{ m.tick_all() }}</th>
+      <th>Game &amp; Tip-off</th>
+      <th>Market &amp; Selection</th>
+      <th class="num">Odds</th>
+      <th class="num">Chance</th>
+      <th class="num">House Margin</th>
+      <th class="num">Back per 1</th>
+      <th class="num">Kelly Stake</th>
+    </tr>
+    {% for r in rows %}
+    <tr>
+      <td><input type="checkbox" name="sel" aria-label="Select pick" value='{{ r.sel|tojson }}' {{ m.pick_data(r.odds, r.prob, r.event_id) }}></td>
+      <td>
+        <a href="{{ url_for('games.game', event_id=r.event_id) }}"><b>{{ r.home }} v {{ r.away }}</b></a><br>
+        <span class="muted">{{ r.tournament }}, {{ r.start_ms|kickoff }}</span>
+        {% if r.sr and (r.sr.home.found or r.sr.away.found or r.sr.home.standing or r.sr.away.standing) %}
+        <br><span class="muted small">
+          {% if r.sr.home.found or r.sr.home.standing %}H: {{ r.sr.home.recent_wdl[-5:] or '-' }}{% if r.sr.home.league_pos %} (#{{ r.sr.home.league_pos }}{% if r.sr.home.standing and r.sr.home.standing.pos_home %}, H#{{ r.sr.home.standing.pos_home }}{% endif %}){% endif %}{% endif %}
+          {% if (r.sr.home.found or r.sr.home.standing) and (r.sr.away.found or r.sr.away.standing) %} · {% endif %}
+          {% if r.sr.away.found or r.sr.away.standing %}A: {{ r.sr.away.recent_wdl[-5:] or '-' }}{% if r.sr.away.league_pos %} (#{{ r.sr.away.league_pos }}{% if r.sr.away.standing and r.sr.away.standing.pos_away %}, A#{{ r.sr.away.standing.pos_away }}{% endif %}){% endif %}{% endif %}
+        </span>
+        {% endif %}
+      </td>
+      <td data-label="Pick">
+        <b>{{ r.label }}</b> {{ m.zone_badge(r.zone, zl) }}
+        <div class="small" style="display:flex; flex-wrap:wrap; gap:4px; margin-top:3px;">
+          {% if r.sharp_steam %}
+            <span class="badge" style="background:#b45309; color:#fff; padding:1px 6px; border-radius:4px;">🔥 Steam {{ '%.1f'|format(r.steam_pct) }}%</span>
+          {% elif r.steam_pct is not none and r.steam_pct <= -2.0 %}
+            <span class="badge" style="background:var(--paper); border:1px solid var(--rule); padding:1px 6px; border-radius:4px;">📉 {{ '%.1f'|format(r.steam_pct) }}%</span>
+          {% endif %}
+          {% if r.bb_total is not none %}
+            <span class="badge" style="background:var(--paper); border:1px solid var(--rule); padding:1px 6px; border-radius:4px;" title="Implied fair total points from Gaussian model">🏀 {{ '%.1f'|format(r.bb_total) }} pts</span>
+          {% endif %}
+          {% if r.bb_spread is not none %}
+            <span class="badge" style="background:var(--paper); border:1px solid var(--rule); padding:1px 6px; border-radius:4px;" title="Implied fair home spread">⚖️ H {{ '%+.1f'|format(r.bb_spread) }}</span>
+          {% endif %}
+          {% if r.model_edge is not none and r.model_edge >= 0.02 %}
+            <span class="badge" style="background:#15803d; color:#fff; padding:1px 6px; border-radius:4px;" title="Gaussian model gives higher chance than posted">✓ Model +{{ '%.1f'|format(r.model_edge * 100) }}%</span>
+          {% elif r.model_edge is not none and r.model_edge <= -0.04 %}
+            <span class="badge" style="background:#b91c1c; color:#fff; padding:1px 6px; border-radius:4px;" title="Gaussian model warns this line may be overvalued">⚠ Trap {{ '%.1f'|format(r.model_edge * 100) }}%</span>
+          {% endif %}
+          {% if r.cal_edge is not none %}
+            <span class="badge" style="background:{{ '#15803d' if r.cal_edge >= 0 else '#b91c1c' }}; color:#fff; padding:1px 6px; border-radius:4px;">📊 Cal {{ '%+.1f'|format(r.cal_edge * 100) }}%</span>
+          {% endif %}
+          {% if r.consensus_n >= 2 %}
+            <span class="badge" style="background:#1d4ed8; color:#fff; padding:1px 6px; border-radius:4px;">👥 In {{ r.consensus_n }} codes</span>
+          {% endif %}
+        </div>
+      </td>
+      <td data-label="Odds" class="num"><b>{{ '%.2f'|format(r.odds) }}</b></td>
+      <td data-label="Chance" class="num">{{ r.prob|pct(1) }}</td>
+      <td data-label="House Margin" class="num"><span class="{{ 'good' if r.margin < 5.0 else 'warn' }}">{{ '%.1f%%'|format(r.margin) }}</span></td>
+      <td data-label="Back per 1" class="num"><b>{{ m.ret(r.ret) }}</b></td>
+      <td data-label="Kelly Stake" class="num">
+        {% if r.kelly_q > 0 %}
+          <span class="good">{{ '%.1f%%'|format(r.kelly_q) }}</span>
+          {% if bankroll and r.kelly_cash %}<br><small class="muted">{{ '%.2f'|format(r.kelly_cash) }}</small>{% endif %}
+        {% else %}
+          <span class="muted">1.0%</span>
+          {% if bankroll %}<br><small class="muted">{{ '%.2f'|format(bankroll * 0.01) }}</small>{% endif %}
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+</div>
+
+{{ m.make_bar("Make a SportyBet booking code from ticked basketball single(s)", split=True) }}
+</form>
+{% endif %}
+{% endblock %}

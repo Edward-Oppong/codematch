@@ -56,7 +56,9 @@ def test_steam_consensus_and_singles_sharp_sort(app, client):
     with app.app_context():
         con = get_db()
         con.execute(
-            "INSERT INTO events VALUES(?,?,?,?,?,?,?,?,?,?)",
+            """INSERT INTO events(event_id, tournament_id, tournament, category, home, away,
+                                  start_ms, n_markets, saved_at, body)
+               VALUES(?,?,?,?,?,?,?,?,?,?)""",
             ("ev1", "sr:tournament:17", "Premier League", "England", "Arsenal", "Chelsea",
              now_ms, 120, int(time.time()), "{}"),
         )

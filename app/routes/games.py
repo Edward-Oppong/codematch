@@ -3,7 +3,7 @@ from flask import Blueprint, redirect, render_template, request, url_for
 
 from . import back_to, day_range, now_ms, num
 from .. import store
-from ..analysis import markets, picks
+from ..analysis import basketball, basketball_model, markets, picks
 from ..analysis.alternatives import alternatives
 from ..db import get_db
 from ..sources.sportybet import parse, snippets
@@ -16,9 +16,9 @@ def index():
     con = get_db()
     start, end, start_ms, end_ms = day_range(request.args, default_days=7)
     q = (request.args.get("q") or "").strip()
-    leagues = store.imported_leagues(con)
+    leagues = store.imported_leagues(con, sport_id="sr:sport:1")
     tids = [t for t in request.args.getlist("tid") if t]
-    games = store.list_events(con, start_ms, end_ms, tournament_ids=tids or None, q=q or None)
+    games = store.list_events(con, start_ms, end_ms, tournament_ids=tids or None, q=q or None, sport_id="sr:sport:1")
     partial = [(g["event_id"], f'{g["home"]} v {g["away"]}') for g in games if g["n_markets"] < 100]
     
     # Finished games waiting for final scores
@@ -43,7 +43,7 @@ def steam():
     """Odds Steam & Line Movement: Track sharp money momentum and price shortening across all saved games."""
     con = get_db()
     start, end, start_ms, end_ms = day_range(request.args, default_days=7)
-    leagues = store.imported_leagues(con)
+    leagues = store.imported_leagues(con, sport_id="sr:sport:1")
     tids = [t for t in request.args.getlist("tid") if t]
     q_team = (request.args.get("q") or "").strip()
     direction = request.args.get("dir", "steam")
@@ -53,7 +53,7 @@ def steam():
 
     now = now_ms()
     upcoming = request.args.get("upcoming", "1" if "start" not in request.args else "") == "1"
-    games = store.list_events(con, start_ms, end_ms, tournament_ids=tids or None, q=q_team or None)
+    games = store.list_events(con, start_ms, end_ms, tournament_ids=tids or None, q=q_team or None, sport_id="sr:sport:1")
     if upcoming:
         games = [g for g in games if (g["start_ms"] or 0) >= now]
     ids = [g["event_id"] for g in games]
@@ -87,12 +87,16 @@ def game(event_id):
                                snippet=snippets.events_snippet([(event_id, event_id)])), 404
     ev, saved, n_markets = row
     info = parse.event_info(ev)
-    present = markets.families_present(ev)
-    fam = request.args.get("fam", "goals")
-    if fam not in markets.FAMILIES and fam != "other":
-        fam = "goals"
-    others = markets.other_markets(ev)
-    priced = markets.build_priced(ev, fam) if fam != "other" else {}
+    is_bb = info.get("sport_id") == "sr:sport:2"
+    mkt_mod = basketball if is_bb else markets
+    fam_list = list(mkt_mod.FAMILIES)
+    default_fam = "lines" if is_bb else "goals"
+    present = mkt_mod.families_present(ev)
+    fam = request.args.get("fam", default_fam)
+    if fam not in fam_list and fam != "other":
+        fam = default_fam
+    others = mkt_mod.other_markets(ev)
+    priced = mkt_mod.build_priced(ev, fam) if fam != "other" else {}
     minp, maxo = num(request.args, "minp", None), num(request.args, "maxo", None)
     z = request.args.get("zone", "")
     rows = [(k, v) for k, v in priced.items()
@@ -113,10 +117,16 @@ def game(event_id):
                     key=lambda m: -abs(m[2] / m[1] - 1))[:8]
     from ..analysis import features, settle
     result = store.results(con).get(event_id)
-    sr_ctx = features.sportradar_match_context(con, info["home"], info["away"])
+    periods = store.result_periods(con).get(event_id)
+    sr_ctx = features.sportradar_match_context(con, info["home"], info["away"], sport_id="sr:sport:2" if is_bb else "sr:sport:1")
+    bb_fit = None
+    if is_bb:
+        all_bb = basketball.priced_all(ev)
+        bb_fit = basketball_model.fit_event([{"label": k, "prob": v.get("prob"), "odds": v.get("odds")} for k, v in all_bb.items()])
     return render_template(
         "games/game.html", info=info, ev=ev, saved=saved, n_markets=n_markets, present=present, fam=fam,
-        fams=list(markets.FAMILIES), rows=rows[:300], n_rows=len(rows), pick=pick, base=base, safer=safer or [],
+        fams=fam_list, default_fam=default_fam, is_bb=is_bb, bb_fit=bb_fit,
+        rows=rows[:300], n_rows=len(rows), pick=pick, base=base, safer=safer or [],
         riskier=riskier or [], minp="" if minp is None else f"{minp:g}", maxo="" if maxo is None else f"{maxo:g}",
         zone=z, zones=picks.ZONES, zone_counts=zone_counts, zone_of=picks.zone, zone_label=picks.ZONE_LABEL,
         first=first, sb_url=parse.match_url(ev, info), history=history, spark=sparkline(history), movers=movers,
@@ -125,6 +135,7 @@ def game(event_id):
         fam_label=lambda f: f.capitalize(),
         started=(info["start_ms"] or 0) < now_ms(),
         result=result,
+        periods=periods,
         sr_ctx=sr_ctx,
         leg_status=settle.leg_status,
         stats_snippet=snippets.sportradar_auto_snippet(),

@@ -7,6 +7,9 @@ def alternatives(priced, label=None, base=None):
     one per distinct outcome pattern: the best-priced safer pick and the shortest-priced riskier pick.
     base: a pick that isn't in priced itself (an early-payout pick), given by its masks."""
     base = base if base is not None else priced[label]
+    if base.get("sport") == "basketball":
+        from . import basketball
+        return basketball.alternatives(priced, label=label, base=base)
     key = lambda v: (v["win"], v["push"], v.get("maybe", 0))
     safer, riskier = {}, {}
     for k, v in priced.items():

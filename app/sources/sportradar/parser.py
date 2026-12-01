@@ -33,6 +33,8 @@ def classify(obj: dict) -> str | None:
     # GISMO wraps in {"queryUrl": ..., "doc": [...]}
     q = obj.get("queryUrl", "")
     if isinstance(q, str):
+        if q.startswith("stats_match_stats"):
+            return "match_stats"
         if q.startswith("stats_team_lastx"):
             return "team_lastx"
         if q.startswith("stats_versus_recent"):
@@ -43,6 +45,8 @@ def classify(obj: dict) -> str | None:
     docs = obj.get("doc", [])
     if docs and isinstance(docs, list):
         event = (docs[0] or {}).get("event", "")
+        if "stats_match_stats" in event:
+            return "match_stats"
         if "stats_team_lastx" in event:
             return "team_lastx"
         if "stats_versus_recent" in event:
@@ -50,6 +54,43 @@ def classify(obj: dict) -> str | None:
         if "stats_season_standings" in event or "season_livetable" in event or "standing" in event:
             return "standings"
     return None
+
+
+def parse_match_stats(obj: dict) -> dict | None:
+    """Parse Sportradar GISMO stats_match_stats/{match_id} metadata (team IDs, names, season ID)."""
+    docs = obj.get("doc", [])
+    if not docs:
+        return None
+    match = (docs[0].get("data") or {}).get("match") or {}
+    match_id = match.get("_id")
+    if not match_id:
+        return None
+    teams = match.get("teams") or {}
+    h = teams.get("home") or {}
+    a = teams.get("away") or {}
+    if not h.get("_id") or not a.get("_id"):
+        return None
+    return {
+        "match_id": int(match_id),
+        "sport_id": match.get("_sid"),
+        "season_id": match.get("_seasonid"),
+        "tournament_id": match.get("_utid") or match.get("_tid"),
+        "home": {
+            "team_id": int(h["_id"]),
+            "uid": h.get("uid"),
+            "name": h.get("name") or h.get("mediumname") or str(h["_id"]),
+            "mediumname": h.get("mediumname") or h.get("name") or str(h["_id"]),
+            "abbr": h.get("abbr"),
+        },
+        "away": {
+            "team_id": int(a["_id"]),
+            "uid": a.get("uid"),
+            "name": a.get("name") or a.get("mediumname") or str(a["_id"]),
+            "mediumname": a.get("mediumname") or a.get("name") or str(a["_id"]),
+            "abbr": a.get("abbr"),
+        },
+        "fetched_at": int(time.time()),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -113,6 +154,8 @@ def parse_team_lastx(obj: dict) -> dict | None:
     team_name = team_obj.get("name") or team_obj.get("mediumname") or str(team_id)
     if not team_id:
         return None
+    raw_sid = team_obj.get("_sid") or ((inner.get("matches") or [{}])[0] or {}).get("_sid")
+    sport_id = f"sr:sport:{int(raw_sid)}" if raw_sid else "sr:sport:1"
 
     tournaments = inner.get("tournaments", {})
     # friendly flags
@@ -176,6 +219,7 @@ def parse_team_lastx(obj: dict) -> dict | None:
     return {
         "team_id": team_id,
         "team_name": team_name,
+        "sport_id": sport_id,
         "fetched_at": int(time.time()),
         "form_3": _fi("3"),
         "form_5": _fi("5"),
@@ -229,9 +273,12 @@ def parse_h2h(obj: dict) -> dict | None:
         except (KeyError, TypeError, ValueError):
             continue
 
+    raw_sid = (matches_raw[0] or {}).get("_sid") if matches_raw else None
+    sport_id = f"sr:sport:{int(raw_sid)}" if raw_sid else "sr:sport:1"
     return {
         "team1_id": team1_id,
         "team2_id": team2_id,
+        "sport_id": sport_id,
         "fetched_at": int(time.time()),
         "matches": list(reversed(matches)),
     }

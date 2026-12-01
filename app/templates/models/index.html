@@ -2,7 +2,7 @@
 {% import "_macros.html" as m with context %}
 {% block title %}Models &amp; Backtest · CodeMatch{% endblock %}
 {% block body %}
-<h1>Independent Models &amp; Backtest (3.0)</h1>
+<h1>Independent Football Models &amp; Backtest (v5.0)</h1>
 <p class="lede">Import multi-season historical results, validate Elo + Dixon–Coles chronologically against bookmaker odds, and scan upcoming matches (1X2, O/U 2.5, BTTS) for independent positive EV. Looking for lowest-margin SportyBet picks across all leagues? Use <a href="{{ url_for('leagues.singles') }}">Value Singles</a>.</p>
 {{ m.messages(msgs) }}
 
@@ -115,6 +115,9 @@
   {% if report.ou25_n_eval %}
   {{ m.figure("O/U 2.5 Brier", '%.4f'|format(report.ou25_model_brier), small=('vs Mkt ' ~ '%.4f'|format(report.ou25_market_brier)) if report.ou25_market_brier else None) }}
   {% endif %}
+  {% if report.v5_temp is defined %}
+  {{ m.figure("v5 Calibration", "T=" ~ '%.2f'|format(report.v5_temp), small="DC wt " ~ '%.0f%%'|format(report.v5_primary_weight * 100)) }}
+  {% endif %}
 </div>
 <p class="muted">
   Verdict:
@@ -169,6 +172,14 @@
 {% endif %}
 
 <h2>Independent EV Value Scanner (Upcoming Matches)</h2>
+<form method="get" class="card filters" style="margin-bottom:10px">
+  <input type="hidden" name="league" value="{{ bt_league }}">
+  <input type="hidden" name="warmup" value="{{ warmup }}">
+  <input type="hidden" name="min_ev" value="{{ min_ev }}">
+  <div class="row">
+    <label><input type="checkbox" name="proven_only" value="1" {{ 'checked' if proven_only }} onchange="this.form.submit()"> Only Backtest-Proven +EV Bets (beats market Brier/Log-Loss, no anti-steam drift, odds 1.25–4.00)</label>
+  </div>
+</form>
 {% if ev_rows %}
 <div class="scroll"><table class="stack">
   <tr>
@@ -195,9 +206,12 @@
     <td class="num {{ 'good' if r.ev > 0 else 'bad' }}"><b>{{ '%+.1f%%'|format(r.ev * 100) }}</b></td>
     <td class="num">{{ '%.2f%%'|format(r.kelly_frac * 100) }}</td>
     <td>
-      {% if r.is_value %}<span class="pill good">Value ({{ r.confidence }})</span>
+      {% if r.is_value %}<span class="pill good">Proven +EV ({{ r.confidence }})</span>
       {% elif r.is_stale %}<span class="pill warn">Stale Odds (&gt;24h)</span>
+      {% elif r.anti_steam %}<span class="pill bad">Anti-Steam ({{ '%+.1f%%'|format(r.steam_pct) }})</span>
       {% elif r.extreme_disagreement %}<span class="pill bad">Blocked (&gt;18pp gap)</span>
+      {% elif r.tail_odds %}<span class="pill warn">Tail Odds</span>
+      {% elif r.unproven_league %}<span class="pill warn">Unproven League</span>
       {% else %}<span class="pill muted">{{ r.confidence }} sample</span>{% endif %}
     </td>
   </tr>

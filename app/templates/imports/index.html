@@ -10,6 +10,7 @@ happens in your own browser, with your own SportyBet session; the app never cont
 <h2 id="button">The CodeMatch button</h2>
 <p>Drag this to your browser's bookmarks bar, once:</p>
 <p><a class="bookmark" href="{{ bookmarklet }}" onclick="event.preventDefault(); alert('Drag this to your bookmarks bar instead of clicking it here. Then use it on sportybet.com.')">CodeMatch</a>
+{% if bridge_pinned %}<span class="good"> Env-pinned key active (persists across restarts &amp; refreshes).</span>{% endif %}
 {% if button_outdated %}<span class="warn"> <b>Update needed:</b> the bookmark in your browser is an older version. Delete it and drag this one to your bookmarks bar.</span>
 {% elif button_used %}<span class="good"> Working: it has fetched data before.</span>{% endif %}</p>
 <ol class="steps">
@@ -42,7 +43,8 @@ after moving the app to another port, drag it again from here.</p>
 <form method="post" action="{{ url_for('imports.new_key') }}" onsubmit="return confirm('Make a new key? Your current CodeMatch bookmark will stop working and you will need to drag the new one.')">
   <button class="link">Shared the bookmark by mistake? Make a new key</button></form>
 
-{{ m.snippet(directory_snippet, "Fetch the league list (needed once, to browse every league)") }}
+{{ m.snippet(directory_snippet, "Fetch the Football league list (needed once, to browse every football league)") }}
+{{ m.snippet(bb_directory_snippet, "Fetch the Basketball league list & outrights (needed once, for Basketball analysis)") }}
 
 <h2>Upload a file instead</h2>
 <p class="muted">For files downloaded with the console code, or a HAR export from the browser's Network tab. You can choose
@@ -56,11 +58,18 @@ several at once. Only responses are read: request headers and cookies are skippe
   </details>
 </form>
 
-<h2>Clear data</h2>
+<h2>Backup &amp; Clear data</h2>
 <p class="muted">Saved now: {{ counts.codes }} codes, {{ counts.games }} games ({{ counts.old_games }} kicked off more than a
 day ago). Importing something again replaces the old copy, so clearing is only needed to tidy up or start fresh. Your
-bet record on the Results page is always kept. To delete particular codes, tick them on
+bet record on the Results page is always kept. On Render free-tier (ephemeral storage), download a backup snapshot before restarts. To delete particular codes, tick them on
 <a href="{{ url_for('codes.index') }}">Codes</a>.</p>
+<div class="row" style="align-items:center; gap:12px; margin-bottom:10px;">
+  <a class="button secondary" href="{{ url_for('imports.backup') }}" style="display:inline-block;padding:7px 14px;border:1px solid var(--rule);border-radius:var(--r-sm);text-decoration:none;font-weight:600;">💾 Download SQLite DB Backup</a>
+  <form method="post" action="{{ url_for('imports.restore') }}" enctype="multipart/form-data" style="display:inline-flex; gap:6px; align-items:center;">
+    <input type="file" name="db_file" accept=".db,application/octet-stream" aria-label="Restore SQLite backup">
+    <button class="secondary" onclick="return confirm('Overwrite current app database with this snapshot?')">♻️ Restore DB Snapshot</button>
+  </form>
+</div>
 <form method="post" action="{{ url_for('imports.clear') }}" class="actions">
   <button class="secondary" name="what" value="old_games" onclick="return confirm('Delete games that kicked off more than a day ago?')">Delete old games ({{ counts.old_games }})</button>
   <button class="secondary" name="what" value="games" onclick="return confirm('Delete all {{ counts.games }} games? Codes are kept.')">Delete all games</button>

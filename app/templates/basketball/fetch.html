@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}Fetch basketball leagues · CodeMatch{% endblock %}
+{% block body %}
+<a class="back" href="{{ url_for('basketball.index') }}">&larr; Basketball Leagues</a>
+<h1>Fetch {{ leagues|length }} basketball league{{ 's' if leagues|length != 1 }}</h1>
+{% if snippet %}
+<p>{% for tid, name in leagues %}<span class="pill">{{ name }}</span> {% endfor %}</p>
+{{ m.snippet(snippet, "Fetch these basketball leagues", open=True, show_console=True,
+   note="It asks for one league every 1.5 seconds, so " ~ leagues|length ~ " leagues take about " ~ ((leagues|length - 1) * 1.5)|round|int ~ " seconds.") }}
+<p class="muted">This brings each game's Winner (incl. OT), Handicap/Spread, Totals, Team Totals, 1st Half, and 1st Quarter markets. For player props and all quarter markets, use "Fetch every market" on the league's page afterwards.</p>
+{% else %}<p>No basketball leagues ticked. <a href="{{ url_for('basketball.index') }}">Go back</a> and tick some.</p>{% endif %}
+{% endblock %}

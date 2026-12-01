@@ -8,6 +8,7 @@ import time
 
 from flask import Flask
 from markupsafe import Markup
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 from .config import Config
 from .db import close_db
@@ -72,6 +73,7 @@ def create_app(config=None):
     import logging
     logging.getLogger("werkzeug").addFilter(_HideKey())
     app = Flask(__name__)
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1)
     app.config.from_object(Config)
     if config:
         app.config.update(config)
@@ -114,7 +116,7 @@ def create_app(config=None):
         st = store.settings(get_db())
         return {"button_used": bool(st.get("bridge_used")), "button_outdated": bool(st.get("button_outdated"))}
 
-    from .routes import bridge, codes, games, imports, leagues, models, results, rollover
-    for bp in (codes.bp, leagues.bp, games.bp, results.bp, imports.bp, bridge.bp, rollover.bp, models.bp):
+    from .routes import basketball, bridge, codes, games, imports, leagues, models, results, rollover
+    for bp in (codes.bp, leagues.bp, basketball.bp, games.bp, results.bp, imports.bp, bridge.bp, rollover.bp, models.bp):
         app.register_blueprint(bp)
     return app

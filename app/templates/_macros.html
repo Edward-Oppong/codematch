@@ -118,6 +118,7 @@
   <a href="{{ url_for('codes.index') }}" class="{{ 'on' if active == 'codes' else '' }}">📋 All Codes &amp; Hub</a>
   <a href="{{ url_for('codes.batch_surgeon') }}" class="{{ 'on' if active == 'surgeon' else '' }}">⚡ Batch Code Surgeon</a>
   <a href="{{ url_for('codes.fixtures') }}" class="{{ 'on' if active == 'fixtures' else '' }}">🔗 Shared Fixtures</a>
+  <a href="{{ url_for('codes.combo') }}" class="{{ 'on' if active == 'combo' else '' }}">🔀 Mixed FB + BB Slip</a>
 </nav>
 {% endmacro %}
 
@@ -126,5 +127,43 @@
   <a href="{{ url_for('results.index') }}" class="{{ 'on' if active == 'bankroll' else '' }}">💰 Bankroll &amp; Kelly</a>
   <a href="{{ url_for('rollover.index') }}" class="{{ 'on' if active == 'rollover' else '' }}">🔄 Rollover Ladder</a>
   <a href="{{ url_for('results.settlement') }}" class="{{ 'on' if active == 'settlement' else '' }}" style="margin-left:auto; opacity:0.8;">🏁 Optional Settlement</a>
+</nav>
+{% endmacro %}
+
+{% macro basketball_flow_tracker(active_step=1) %}
+<nav class="flow-tracker" aria-label="Basketball Betting Pipeline">
+  <a href="{{ url_for('basketball.index') }}" class="flow-step{{ ' active' if active_step == 1 else (' done' if active_step > 1 else '') }}" title="Step 1: Pick and import Basketball leagues from SportyBet">
+    <span class="num">{{ '✓' if active_step > 1 else '1' }}</span>
+    <span class="step-label">1. Pick Basketball Leagues</span>
+  </a>
+  <span class="flow-arrow">&rarr;</span>
+  <a href="{{ url_for('basketball.singles') }}" class="flow-step{{ ' active' if active_step == 2 else (' done' if active_step > 2 else '') }}" title="Step 2: Hunt Basketball value singles or build optimal parlays">
+    <span class="num">{{ '✓' if active_step > 2 else '2' }}</span>
+    <span class="step-label">2. Hunt &amp; Build Slips</span>
+  </a>
+  <span class="flow-arrow">&rarr;</span>
+  <a href="{{ url_for('codes.index') }}" class="flow-step{{ ' active' if active_step == 3 else (' done' if active_step > 3 else '') }}" title="Step 3: Audit booking codes and check consensus">
+    <span class="num">{{ '✓' if active_step > 3 else '3' }}</span>
+    <span class="step-label">3. Audit &amp; Code Surgeon</span>
+  </a>
+  <span class="flow-arrow">&rarr;</span>
+  <a href="{{ url_for('results.index') }}" class="flow-step{{ ' active' if active_step == 4 else (' done' if active_step > 4 else '') }}" title="Step 4: Track Kelly stake sizing and calibration">
+    <span class="num">4</span>
+    <span class="step-label">4. Track Bankroll</span>
+  </a>
+</nav>
+{% endmacro %}
+
+{% macro basketball_tabs(active='singles', start=None, end=None) %}
+{% set qs = {} %}
+{% if start and end %}{% set _ = qs.update({'start': start.isoformat(), 'end': end.isoformat()}) %}{% endif %}
+<nav class="tabs" aria-label="Basketball Hunt Views">
+  <a href="{{ url_for('basketball.singles', **qs) }}" class="{{ 'on' if active == 'singles' else '' }}">🏀 BB Value Singles</a>
+  <a href="{{ url_for('basketball.parlay', **qs) }}" class="{{ 'on' if active == 'parlay' else '' }}">⚡ BB Parlay Builder</a>
+  <a href="{{ url_for('basketball.index', mode='screen', **qs) }}" class="{{ 'on' if active == 'screen' else '' }}">Choose the bet, find the teams</a>
+  <a href="{{ url_for('basketball.games', **qs) }}" class="{{ 'on' if active == 'games' else '' }}">📋 BB Games</a>
+  <a href="{{ url_for('basketball.steam', **qs) }}" class="{{ 'on' if active == 'steam' else '' }}">🔥 BB Steam</a>
+  <a href="{{ url_for('basketball.models') }}" class="{{ 'on' if active == 'models' else '' }}">🧪 BB Models &amp; Backtest</a>
+  <a href="{{ url_for('basketball.index', **qs) }}#get-leagues" class="{{ 'on' if active == 'leagues' else '' }}" style="margin-left:auto; font-weight:700;">📥 Get Leagues</a>
 </nav>
 {% endmacro %}

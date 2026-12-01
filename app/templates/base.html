@@ -22,7 +22,7 @@
   <aside class="cm-sidebar" id="cm-sidebar" aria-label="Main Navigation">
     <div class="sidebar-header">
       <a class="brand" href="{{ url_for('codes.index') }}">Code<span>Match</span></a>
-      <span class="sidebar-badge">v3.0</span>
+      <span class="sidebar-badge">v5.0</span>
       <button type="button" class="sidebar-close" id="cm-sidebar-close" aria-label="Close menu">&times;</button>
     </div>
 
@@ -30,17 +30,43 @@
       {% set ep = request.endpoint or '' %}
       {% set pth = request.path or '' %}
 
-      <!-- DISCOVER SECTION -->
+      <!-- DISCOVER SECTION (FOOTBALL) -->
       <div class="nav-group">
-        <div class="nav-heading">Discover</div>
+        <div class="nav-heading">Football (Soccer)</div>
         <a href="{{ url_for('leagues.singles') }}" class="nav-item{{ ' active' if ep == 'leagues.singles' else '' }}">
-          <span class="nav-icon">🎯</span> Value Singles
+          <span class="nav-icon">🎯</span> FB Value Singles
         </a>
         <a href="{{ url_for('leagues.index') }}" class="nav-item{{ ' active' if ep in ('leagues.index', 'leagues.league', 'leagues.screen') else '' }}">
-          <span class="nav-icon">📊</span> Leagues Scanner
+          <span class="nav-icon">📊</span> FB Leagues Scanner
         </a>
         <a href="{{ url_for('leagues.parlay') }}" class="nav-item{{ ' active' if ep == 'leagues.parlay' else '' }}">
-          <span class="nav-icon">⚡</span> Parlay Builder
+          <span class="nav-icon">⚡</span> FB Parlay Builder
+        </a>
+        <a href="{{ url_for('games.index') }}" class="nav-item{{ ' active' if ep in ('games.index', 'games.steam') or (ep == 'games.game' and not is_bb) else '' }}">
+          <span class="nav-icon">⚽</span> FB Games &amp; Steam
+        </a>
+        <a href="{{ url_for('models.index') }}" class="nav-item{{ ' active' if ep.startswith('models.') else '' }}">
+          <span class="nav-icon">🧪</span> FB Models &amp; Backtest
+        </a>
+      </div>
+
+      <!-- BASKETBALL SECTION -->
+      <div class="nav-group">
+        <div class="nav-heading">Basketball</div>
+        <a href="{{ url_for('basketball.singles') }}" class="nav-item{{ ' active' if ep == 'basketball.singles' else '' }}">
+          <span class="nav-icon">🏀</span> BB Value Singles
+        </a>
+        <a href="{{ url_for('basketball.index') }}" class="nav-item{{ ' active' if ep in ('basketball.index', 'basketball.league', 'basketball.fetch') else '' }}">
+          <span class="nav-icon">📊</span> BB Leagues &amp; Screener
+        </a>
+        <a href="{{ url_for('basketball.parlay') }}" class="nav-item{{ ' active' if ep == 'basketball.parlay' else '' }}">
+          <span class="nav-icon">⚡</span> BB Parlay Builder
+        </a>
+        <a href="{{ url_for('basketball.games') }}" class="nav-item{{ ' active' if ep in ('basketball.games', 'basketball.steam') or (ep == 'games.game' and is_bb) else '' }}">
+          <span class="nav-icon">📈</span> BB Games &amp; Steam
+        </a>
+        <a href="{{ url_for('basketball.models') }}" class="nav-item{{ ' active' if ep.startswith('basketball.models') else '' }}">
+          <span class="nav-icon">🧪</span> BB Models &amp; Backtest
         </a>
       </div>
 
@@ -50,16 +76,11 @@
         <a href="{{ url_for('codes.index') }}" class="nav-item{{ ' active' if ep in ('codes.index', 'codes.hub', 'codes.fixtures') else '' }}">
           <span class="nav-icon">📋</span> Codes &amp; Hub
         </a>
+        <a href="{{ url_for('codes.combo') }}" class="nav-item{{ ' active' if ep == 'codes.combo' else '' }}">
+          <span class="nav-icon">🔀</span> Mixed FB + BB Slip
+        </a>
         <a href="{{ url_for('codes.batch_surgeon') }}" class="nav-item{{ ' active' if ep == 'codes.batch_surgeon' else '' }}">
           <span class="nav-icon">🩺</span> Batch Surgeon
-        </a>
-      </div>
-
-      <!-- MARKETS SECTION -->
-      <div class="nav-group">
-        <div class="nav-heading">Markets</div>
-        <a href="{{ url_for('games.index') }}" class="nav-item{{ ' active' if ep in ('games.index', 'games.steam', 'games.game') else '' }}">
-          <span class="nav-icon">⚽</span> Games &amp; Steam
         </a>
       </div>
 

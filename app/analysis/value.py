@@ -38,16 +38,15 @@ def evaluate_selection(
     odds_age_hours: float | None = None,
     max_age_hours: float = 24.0,
     market_supported: bool = True,
+    steam_pct: float | None = None,
+    max_drift_pct: float = 4.0,
+    league_proven: bool = True,
+    odds_window: tuple[float, float] = (1.15, 6.0),
+    injury_flag: bool = False,
 ) -> dict | None:
     """Evaluate a single selection for Expected Value (EV = p*O - 1), probability edge,
-    uncertainty-adjusted EV, odds freshness, confidence tier, and Quarter-Kelly stake fraction.
-
-    Protects against real-world failure modes:
-    - Low sample size (`sample_n < 5`): flags low confidence and sets `is_value = False`.
-    - Stale odds (`odds_age_hours > max_age_hours`): flags `is_stale = True` and sets `is_value = False`.
-    - Extreme disagreement (`edge > max_edge_guard`): flags `extreme_disagreement = True`
-      and sets `is_value = False` because huge gaps vs sharp odds usually indicate
-      missing lineup/injury information rather than free value.
+    uncertainty-adjusted EV, odds freshness, anti-steam veto, injury hold, backtest-proven
+    league gate, and Quarter-Kelly stake fraction.
     """
     if model_prob is None or odds is None or odds <= 1.0 or not (0.0 < model_prob < 1.0):
         return None
@@ -62,14 +61,22 @@ def evaluate_selection(
     edge = eff_prob - mkt_p
     extreme_disagreement = edge > max_edge_guard
     is_stale = bool(odds_age_hours is not None and odds_age_hours > max_age_hours)
+    anti_steam = bool(steam_pct is not None and steam_pct >= max_drift_pct)
+    unproven_league = not bool(league_proven)
+    tail_odds = bool(float(odds) < odds_window[0] or float(odds) > odds_window[1])
+    inj_hold = bool(injury_flag)
 
     # Uncertainty-discounted EV: penalizes small sample sizes so high-sample edges rank higher
     certainty_w = math.sqrt(max(0, sample_n) / (max(0, sample_n) + 10.0))
-    adj_ev = ev * certainty_w * (0.0 if is_stale else 1.0)
+    adj_ev = ev * certainty_w * (0.0 if (is_stale or anti_steam or inj_hold) else 1.0)
 
     b = odds - 1.0
     raw_kelly = (b * eff_prob - (1.0 - eff_prob)) / b
-    if extreme_disagreement or is_stale or not market_supported or sample_n < 5 or raw_kelly <= 0:
+    blocked = (
+        extreme_disagreement or is_stale or anti_steam or unproven_league
+        or tail_odds or inj_hold or not market_supported or sample_n < 5
+    )
+    if blocked or raw_kelly <= 0:
         stake_frac = 0.0
     else:
         stake_frac = max(0.0, min(max_kelly, kelly_fraction * raw_kelly))
@@ -94,14 +101,17 @@ def evaluate_selection(
         "confidence": confidence,
         "extreme_disagreement": extreme_disagreement,
         "is_stale": is_stale,
+        "anti_steam": anti_steam,
+        "steam_pct": round(float(steam_pct), 2) if steam_pct is not None else None,
+        "league_proven": bool(league_proven),
+        "unproven_league": unproven_league,
+        "tail_odds": tail_odds,
+        "injury_hold": inj_hold,
         "market_supported": market_supported,
         "is_value": (
             ev > 0.0
             and edge > 0.0
-            and sample_n >= 5
-            and not extreme_disagreement
-            and not is_stale
-            and market_supported
+            and not blocked
         ),
     }
 
@@ -122,8 +132,14 @@ def evaluate_match_1x2(
     away_form5: float | None = None,
     home_standing: dict | None = None,
     away_standing: dict | None = None,
+    steam_by_side: dict[str, float | None] | None = None,
+    league_proven: bool = True,
+    odds_window: tuple[float, float] = (1.15, 6.0),
+    dc_weight: float = 0.65,
+    temp: float = 1.0,
 ) -> dict | None:
     """Independently predict 1X2 for a match before `match_date` and evaluate all 3 outcomes for value."""
+    from . import v5_cal
     dc_m = dc_model_obj if dc_model_obj is not None else dc_model.fit_league_model(con, league_code, match_date)
     el_r = elo_ratings if elo_ratings is not None else elo.compute_ratings(con, league_code, match_date)
 
@@ -144,17 +160,20 @@ def evaluate_match_1x2(
     else:
         dc_p = None
     el_p = elo.predict_1x2(el_r, home_team, away_team, con=con) if el_r else None
-    ens = ensemble_1x2(dc_p, el_p)
+    ens = ensemble_1x2(dc_p, el_p, dc_weight=dc_weight)
     if ens is None:
         return None
+    if abs(temp - 1.0) > 1e-6:
+        ens = v5_cal.apply_temp_scale(ens, temp)
 
     invs = [1.0 / odds_h, 1.0 / odds_d, 1.0 / odds_a]
     s_inv = sum(invs)
     mkt_probs = [x / s_inv for x in invs]
+    sb = steam_by_side or {}
 
     return {
-        "home_team": features.normalize_team(home_team, con),
-        "away_team": features.normalize_team(away_team, con),
+        "home_team": features.normalize_team(home_team, con, sport_id="sr:sport:1"),
+        "away_team": features.normalize_team(away_team, con, sport_id="sr:sport:1"),
         "match_date": match_date,
         "sample_n": sample_n,
         "home_rest": h_form.get("rest_days"),
@@ -162,7 +181,10 @@ def evaluate_match_1x2(
         "dc_probs": dc_p,
         "elo_probs": el_p,
         "ensemble_probs": ens,
-        "Home": evaluate_selection(ens[0], odds_h, mkt_probs[0], sample_n, odds_age_hours=odds_age_hours),
-        "Draw": evaluate_selection(ens[1], odds_d, mkt_probs[1], sample_n, odds_age_hours=odds_age_hours),
-        "Away": evaluate_selection(ens[2], odds_a, mkt_probs[2], sample_n, odds_age_hours=odds_age_hours),
+        "Home": evaluate_selection(ens[0], odds_h, mkt_probs[0], sample_n, odds_age_hours=odds_age_hours,
+                                   steam_pct=sb.get("Home"), league_proven=league_proven, odds_window=odds_window),
+        "Draw": evaluate_selection(ens[1], odds_d, mkt_probs[1], sample_n, odds_age_hours=odds_age_hours,
+                                   steam_pct=sb.get("Draw"), league_proven=league_proven, odds_window=odds_window),
+        "Away": evaluate_selection(ens[2], odds_a, mkt_probs[2], sample_n, odds_age_hours=odds_age_hours,
+                                   steam_pct=sb.get("Away"), league_proven=league_proven, odds_window=odds_window),
     }

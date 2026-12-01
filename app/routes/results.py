@@ -27,9 +27,10 @@ def record_hub(con, hub=None, legs_by_code=None, settled=None):
     if hub is None:
         hub = {c["code"]: c for c in store.codes(con) if c.get("source") == "hub"}
         res, manual = store.results(con), store.manual_results(con)
+        periods_map = store.result_periods(con)
         all_legs = store.load_all_legs(con)
         legs_by_code = {c: all_legs.get(c, []) for c in hub}
-        settled = {c: settle.settle_code(legs_by_code[c], res, manual, c) for c in hub}
+        settled = {c: settle.settle_code(legs_by_code[c], res, manual, c, periods_map=periods_map) for c in hub}
     try:
         existing = {r["code"] for r in con.execute("SELECT code FROM hub_outcomes")}
         dirty = False
@@ -54,14 +55,66 @@ def record_hub(con, hub=None, legs_by_code=None, settled=None):
         pass
 
 
+def _imported_comparisons(con, seen_events, periods_map, settle, limit=30):
+    """Build predictions vs reality rows for settled imported Football and Basketball events."""
+    out = []
+    rows = con.execute("""
+        SELECT e.event_id, e.sport_id, e.home, e.away, e.start_ms, r.h1, r.a1, r.h2, r.a2
+        FROM events e
+        JOIN results r ON r.event_id = e.event_id
+        ORDER BY e.start_ms DESC LIMIT ?
+    """, (limit,)).fetchall()
+    for fe in rows:
+        eid = fe["event_id"]
+        if eid in seen_events:
+            continue
+        is_bb = (fe["sport_id"] == "sr:sport:2")
+        mids = ("219", "223", "225") if is_bb else ("1", "18", "29", "10")
+        res_tuple = (fe["h1"], fe["a1"], fe["h2"], fe["a2"])
+        score_str = f"{fe['h1'] + fe['h2']} - {fe['a1'] + fe['a2']} (HT {fe['h1']} - {fe['a1']})"
+        match_name = f"{fe['home']} v {fe['away']}"
+        top_picks = con.execute(f"""
+            SELECT label, odds, prob, mid, spec, odesc FROM picks
+            WHERE event_id = ? AND prob IS NOT NULL AND mid IN ({','.join('?' * len(mids))})
+            ORDER BY prob DESC LIMIT 3
+        """, (eid, *mids)).fetchall()
+        per = periods_map.get(eid)
+        for p in top_picks:
+            mkt = p["label"].split(": ")[0] if ": " in p["label"] else "Market"
+            leg = {
+                "event_id": eid,
+                "sport_id": fe["sport_id"] or "sr:sport:1",
+                "market_id": p["mid"],
+                "specifier": p["spec"] or "",
+                "market": mkt,
+                "pick": p["odesc"] or p["label"].split(": ", 1)[-1],
+                "match": match_name,
+            }
+            st = settle.leg_status(leg, res_tuple, periods=per)
+            if st in ("won", "lost", "void"):
+                out.append({
+                    "match": match_name,
+                    "market": mkt,
+                    "pick": p["label"].split(": ", 1)[-1],
+                    "odds": p["odds"],
+                    "prob": p["prob"],
+                    "status": st,
+                    "score": score_str,
+                    "start_ms": fe["start_ms"] or 0,
+                    "source": "Imported Game",
+                })
+    return out
+
+
 @bp.get("/")
 def index(msgs=()):
     con = get_db()
     res, manual = store.results(con), store.manual_results(con)
+    periods_map = store.result_periods(con)
     codes = [c["code"] for c in store.codes(con)]
     all_legs_map = store.load_all_legs(con)
     legs_by_code = {c: all_legs_map.get(c, []) for c in codes}
-    settled = {c: settle.settle_code(legs, res, manual, c) for c, legs in legs_by_code.items()}
+    settled = {c: settle.settle_code(legs, res, manual, c, periods_map=periods_map) for c, legs in legs_by_code.items()}
     bets_ = store.bets(con)
     # once a played code is fully settled, keep its payout with the bet, so the record survives deleting the code
     for b in bets_:
@@ -118,45 +171,8 @@ def index(msgs=()):
             if eid:
                 seen_events.add(eid)
 
-    # Also extract predictions for finished matches from imported games in results
-    finished_events = con.execute("""
-        SELECT e.event_id, e.home, e.away, e.start_ms, r.h1, r.a1, r.h2, r.a2
-        FROM events e
-        JOIN results r ON r.event_id = e.event_id
-        ORDER BY e.start_ms DESC LIMIT 30
-    """).fetchall()
-    for fe in finished_events:
-        eid = fe["event_id"]
-        if eid in seen_events:
-            continue
-        res_tuple = (fe["h1"], fe["a1"], fe["h2"], fe["a2"])
-        score_str = f"{fe['h1'] + fe['h2']} - {fe['a1'] + fe['a2']} (HT {fe['h1']} - {fe['a1']})"
-        match_name = f"{fe['home']} v {fe['away']}"
-        top_picks = con.execute("""
-            SELECT label, odds, prob, mid, spec, odesc FROM picks
-            WHERE event_id = ? AND prob IS NOT NULL AND mid IN ('1', '18', '29', '10')
-            ORDER BY prob DESC LIMIT 3
-        """, (eid,)).fetchall()
-        for p in top_picks:
-            leg = {
-                "market_id": p["mid"],
-                "specifier": p["spec"] or "",
-                "pick": p["odesc"] or p["label"].split(": ", 1)[-1],
-                "match": match_name
-            }
-            st = settle.leg_status(leg, res_tuple)
-            if st in ("won", "lost", "void"):
-                settled_comparisons.append({
-                    "match": match_name,
-                    "market": p["label"].split(": ")[0] if ": " in p["label"] else "Market",
-                    "pick": p["label"].split(": ", 1)[-1],
-                    "odds": p["odds"],
-                    "prob": p["prob"],
-                    "status": st,
-                    "score": score_str,
-                    "start_ms": fe["start_ms"] or 0,
-                    "source": "Imported Game"
-                })
+    # Also extract predictions for finished matches from imported games in results (Football + Basketball)
+    settled_comparisons.extend(_imported_comparisons(con, seen_events, periods_map, settle, limit=30))
 
     settled_comparisons.sort(key=lambda x: x["start_ms"], reverse=True)
     decided = [c for c in settled_comparisons if c["status"] in ("won", "lost")]
@@ -215,10 +231,11 @@ def settlement(msgs=()):
     """Dedicated Match Score Settlement and Predictions vs Actual Reality audit page."""
     con = get_db()
     res, manual = store.results(con), store.manual_results(con)
+    periods_map = store.result_periods(con)
     codes = [c["code"] for c in store.codes(con)]
     all_legs_map = store.load_all_legs(con)
     legs_by_code = {c: all_legs_map.get(c, []) for c in codes}
-    settled = {c: settle.settle_code(legs, res, manual, c) for c, legs in legs_by_code.items()}
+    settled = {c: settle.settle_code(legs, res, manual, c, periods_map=periods_map) for c, legs in legs_by_code.items()}
     bets_ = store.bets(con)
     played = {b["code"] for b in bets_}
     now = now_ms()
@@ -259,44 +276,7 @@ def settlement(msgs=()):
             if eid:
                 seen_events.add(eid)
 
-    finished_events = con.execute("""
-        SELECT e.event_id, e.home, e.away, e.start_ms, r.h1, r.a1, r.h2, r.a2
-        FROM events e
-        JOIN results r ON r.event_id = e.event_id
-        ORDER BY e.start_ms DESC LIMIT 50
-    """).fetchall()
-    for fe in finished_events:
-        eid = fe["event_id"]
-        if eid in seen_events:
-            continue
-        res_tuple = (fe["h1"], fe["a1"], fe["h2"], fe["a2"])
-        score_str = f"{fe['h1'] + fe['h2']} - {fe['a1'] + fe['a2']} (HT {fe['h1']} - {fe['a1']})"
-        match_name = f"{fe['home']} v {fe['away']}"
-        top_picks = con.execute("""
-            SELECT label, odds, prob, mid, spec, odesc FROM picks
-            WHERE event_id = ? AND prob IS NOT NULL AND mid IN ('1', '18', '29', '10')
-            ORDER BY prob DESC LIMIT 3
-        """, (eid,)).fetchall()
-        for p in top_picks:
-            leg = {
-                "market_id": p["mid"],
-                "specifier": p["spec"] or "",
-                "pick": p["odesc"] or p["label"].split(": ", 1)[-1],
-                "match": match_name
-            }
-            st = settle.leg_status(leg, res_tuple)
-            if st in ("won", "lost", "void"):
-                settled_comparisons.append({
-                    "match": match_name,
-                    "market": p["label"].split(": ")[0] if ": " in p["label"] else "Market",
-                    "pick": p["label"].split(": ", 1)[-1],
-                    "odds": p["odds"],
-                    "prob": p["prob"],
-                    "status": st,
-                    "score": score_str,
-                    "start_ms": fe["start_ms"] or 0,
-                    "source": "Imported Game"
-                })
+    settled_comparisons.extend(_imported_comparisons(con, seen_events, periods_map, settle, limit=50))
 
     settled_comparisons.sort(key=lambda x: x["start_ms"], reverse=True)
     decided = [c for c in settled_comparisons if c["status"] in ("won", "lost")]

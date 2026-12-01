@@ -12,8 +12,8 @@ import json
 from collections import Counter
 
 from ... import store
-from ...analysis import markets
-from .parse import ParseError, classify, final_score, parse_code, parse_hub
+from ...analysis import basketball, markets
+from .parse import ParseError, classify, directory_sport_id, final_score, parse_code, parse_hub, parse_outrights
 from ...sources.sportradar import parser as sr_parser
 
 
@@ -57,11 +57,11 @@ def _store_team_form(con, parsed: dict):
     """Upsert parsed team_lastx result into team_form_cache."""
     con.execute(
         """INSERT OR REPLACE INTO team_form_cache
-           (team_id, team_name, fetched_at, form_3, form_5, form_7, recent_json)
-           VALUES (?, ?, ?, ?, ?, ?, ?)""",
+           (team_id, team_name, fetched_at, form_3, form_5, form_7, recent_json, sport_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
         (parsed["team_id"], parsed["team_name"], parsed["fetched_at"],
          parsed.get("form_3"), parsed.get("form_5"), parsed.get("form_7"),
-         json.dumps(parsed.get("matches", []))),
+         json.dumps(parsed.get("matches", [])), parsed.get("sport_id") or "sr:sport:1"),
     )
     con.commit()
 
@@ -71,32 +71,52 @@ def _store_h2h(con, parsed: dict):
     pair = f"{parsed['team1_id']}_{parsed['team2_id']}"
     con.execute(
         """INSERT OR REPLACE INTO h2h_cache
-           (pair_key, team1_id, team2_id, fetched_at, matches_json)
-           VALUES (?, ?, ?, ?, ?)""",
+           (pair_key, team1_id, team2_id, fetched_at, matches_json, sport_id)
+           VALUES (?, ?, ?, ?, ?, ?)""",
         (pair, str(parsed["team1_id"]), str(parsed["team2_id"]),
-         parsed["fetched_at"], json.dumps(parsed.get("matches", []))),
+         parsed["fetched_at"], json.dumps(parsed.get("matches", [])), parsed.get("sport_id") or "sr:sport:1"),
     )
     con.commit()
 
 
+def _infer_standings_sport_id(con, tid: str) -> str:
+    """Infer whether a season_id/tournament_id standings table belongs to football or basketball."""
+    if not tid:
+        return "sr:sport:1"
+    for r in con.execute("SELECT body FROM blobs WHERE key LIKE 'sr_match:%'"):
+        try:
+            b = json.loads(r["body"])
+            if str(b.get("season_id")) == str(tid) or str(b.get("tournament_id")) == str(tid):
+                sid = b.get("sport_id")
+                if sid:
+                    return f"sr:sport:{int(sid)}"
+        except Exception:
+            continue
+    row = con.execute("SELECT sport_id FROM events WHERE tournament_id=? LIMIT 1", (f"sr:tournament:{tid}",)).fetchone()
+    return (row["sport_id"] if row and row["sport_id"] else "sr:sport:1")
+
+
 def _store_standings(con, rows: list):
     """Upsert league standings rows."""
+    sid_cache = {}
     for r in rows:
+        tid = str(r["tournament_id"] or "")
+        sid = r.get("sport_id") or sid_cache.setdefault(tid, _infer_standings_sport_id(con, tid))
         con.execute(
             """INSERT OR REPLACE INTO league_standings
                (tournament_id, team_name, pos, played, won, drawn, lost,
                 gf, ga, gd, points,
                 pos_home, pos_away, played_home, played_away,
                 gf_home, ga_home, gf_away, ga_away, points_home, points_away,
-                fetched_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                fetched_at, sport_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (r["tournament_id"], r["team_name"], r.get("pos"), r.get("played"),
              r.get("won"), r.get("drawn"), r.get("lost"),
              r.get("gf"), r.get("ga"), r.get("gd"), r.get("points"),
              r.get("pos_home"), r.get("pos_away"), r.get("played_home"), r.get("played_away"),
              r.get("gf_home"), r.get("ga_home"), r.get("gf_away"), r.get("ga_away"),
              r.get("points_home"), r.get("points_away"),
-             r.get("fetched_at")),
+             r.get("fetched_at"), sid),
         )
     con.commit()
 
@@ -104,6 +124,26 @@ def _store_standings(con, rows: list):
 def _handle_sportradar(con, obj: dict, sr_kind: str):
     """Handle a Sportradar GISMO response. Returns (kind_str, [(ok, message)])."""
     try:
+        if sr_kind == "match_stats":
+            parsed = sr_parser.parse_match_stats(obj)
+            if not parsed:
+                return "sportradar_match_stats", [(False, "Could not parse Sportradar stats_match_stats response")]
+            store.put_blob(con, f"sr_match:{parsed['match_id']}", "meta", parsed,
+                           name=f"{parsed['home']['mediumname']} v {parsed['away']['mediumname']}")
+            sid_str = f"sr:sport:{int(parsed.get('sport_id') or 1)}"
+            for side in (parsed["home"], parsed["away"]):
+                if side["mediumname"] and side["name"] and side["mediumname"].lower() != side["name"].lower():
+                    con.execute(
+                        "INSERT OR IGNORE INTO team_aliases_sport(alias, sport_id, canonical_name) VALUES(?, ?, ?)",
+                        (side["mediumname"], sid_str, side["name"]),
+                    )
+                    if sid_str == "sr:sport:1":
+                        con.execute(
+                            "INSERT OR IGNORE INTO team_aliases(alias, canonical_name) VALUES(?, ?)",
+                            (side["mediumname"], side["name"]),
+                        )
+            con.commit()
+            return "sportradar_match_stats", [(True, f"Sportradar match stats: {parsed['home']['mediumname']} vs {parsed['away']['mediumname']}")]
         if sr_kind == "team_lastx":
             parsed = sr_parser.parse_team_lastx(obj)
             if not parsed:
@@ -164,7 +204,8 @@ def _handle(con, obj):
             ev = obj["data"]
             score = final_score(ev)
             if score:
-                store.save_result(con, ev["eventId"], *score)
+                from .parse import detailed_score
+                store.save_result(con, ev["eventId"], *score, periods=detailed_score(ev))
                 msgs.append((True, f'{ev.get("homeTeamName")} v {ev.get("awayTeamName")}: final score '
                                    f'{score[0] + score[2]}:{score[1] + score[3]} saved (half time {score[0]}:{score[1]})'))
             if ev.get("markets") or not score:
@@ -174,33 +215,51 @@ def _handle(con, obj):
                 if not isinstance(lg, dict) or "events" not in lg:
                     continue
                 evs = lg.get("events") or []
-                league = {"id": lg["id"], "name": lg.get("name", lg["id"]), "category": lg.get("categoryName")}
+                sid = lg.get("sportId") or ((evs[0].get("sport") or {}).get("id") if evs else None) or "sr:sport:1"
+                league = {"id": lg["id"], "name": lg.get("name", lg["id"]), "category": lg.get("categoryName"),
+                          "sport_id": sid}
                 store.put_blob(con, f"league:{lg['id']}", "league", {**league, "eventIds": [e["eventId"] for e in evs]},
                                n=len(evs), name=league["name"])
-                fams = [markets.families_present(e) for e in evs]
                 for e in evs:
                     store.save_event(con, e, league=league, commit=False)
                 con.commit()
-                nb, nc = sum(f["bookings"] for f in fams), sum(f["corners"] for f in fams)
-                extra = (f" ({nb} with bookings, {nc} with corners)" if nb or nc else
-                         " with their main odds only (no bookings or corners in this response)")
-                msgs.append((True, f"League {league['name']}: saved {len(evs)} games{extra}"))
+                if sid == "sr:sport:2":
+                    msgs.append((True, f"Basketball league {league['name']}: saved {len(evs)} games"))
+                else:
+                    fams = [markets.families_present(e) for e in evs]
+                    nb, nc = sum(f["bookings"] for f in fams), sum(f["corners"] for f in fams)
+                    extra = (f" ({nb} with bookings, {nc} with corners)" if nb or nc else
+                             " with their main odds only (no bookings or corners in this response)")
+                    msgs.append((True, f"League {league['name']}: saved {len(evs)} games{extra}"))
         elif kind == "directory":
             ids = lambda d: {t["id"] for c in d["data"]["sportList"][0]["categories"] for t in c.get("tournaments", [])}
-            old, _ = store.directory(con)
+            sid = directory_sport_id(obj)
+            dir_key = "directory" if sid == "sr:sport:1" else f"directory:{sid}"
+            new_key = "directory_new" if sid == "sr:sport:1" else f"directory_new:{sid}"
+            label_pfx = "Basketball league" if sid == "sr:sport:2" else "League"
+            old, _ = store.directory(con, sport_id=sid)
             now = ids(obj)
-            store.put_blob(con, "directory", "directory", obj, name="League directory")
+            store.put_blob(con, dir_key, "directory", obj, name=f"{label_pfx} directory")
             n = len(now)
             if old:
                 try:
                     added = sorted(now - ids(old))
                 except (KeyError, IndexError, TypeError):
                     added = []
-                store.put_blob(con, "directory_new", "meta", added, n=len(added))
-                msgs.append((True, f"League list refreshed: {n} leagues" + (
+                store.put_blob(con, new_key, "meta", added, n=len(added))
+                msgs.append((True, f"{label_pfx} list refreshed: {n} leagues" + (
                     f", {len(added)} new since the last refresh" if added else ", none new since the last refresh")))
             else:
-                msgs.append((True, f"League directory saved ({n} leagues)"))
+                msgs.append((True, f"{label_pfx} directory saved ({n} leagues)"))
+        elif kind == "outrights":
+            parsed = parse_outrights(obj)
+            sid = parsed["sport_id"]
+            tours = parsed["tournaments"]
+            store.put_blob(con, f"outrights:{sid}", "outrights", parsed, n=len(tours),
+                           name=f"Season tournaments ({sid})")
+            preview = ", ".join(t["name"] for t in tours[:4]) + ("..." if len(tours) > 4 else "")
+            lbl = "Basketball outrights" if sid == "sr:sport:2" else "Outrights"
+            msgs.append((True, f"{lbl}: saved {len(tours)} tournaments" + (f" ({preview})" if preview else "")))
         elif kind == "banned":
             store.put_blob(con, "banned", "banned", obj["data"], n=len(obj["data"]), name="Blocked matches")
             msgs.append((True, f"Blocked-match list saved ({len(obj['data'])} ids); those games will be hidden"))
@@ -222,7 +281,7 @@ def _import_har(con, obj):
                 kinds[kind] += sum(1 for ok, _ in msgs if ok)
             bad += [m for ok, m in msgs if not ok]
     names = {"event": "games", "league": "leagues", "code": "booking codes", "hub": "Code Hub lists", "directory": "league directories",
-             "banned": "blocked lists"}
+             "outrights": "outright tournaments", "banned": "blocked lists"}
     got = ", ".join(f"{n} {names[k]}" for k, n in kinds.items() if n)
     out = [(True, f"HAR file: read {scanned} responses and imported {got}.")] if got else \
           [(False, f"HAR file: read {scanned} responses but none were game, league or booking-code data.")]
@@ -242,7 +301,7 @@ def import_text(con, text):
             need_naming = True
             continue
         kind, m = _handle(con, obj)
-        if kind in ("league", "directory", "hub"):
+        if kind in ("league", "directory", "hub", "outrights"):
             need_naming = True
         if not m and isinstance(obj, dict) and obj.get("bizCode") not in (None, 10000):
             m = [(False, f"SportyBet said: {obj.get('message') or 'error ' + str(obj.get('bizCode'))}")]

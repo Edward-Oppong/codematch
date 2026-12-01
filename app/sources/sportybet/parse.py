@@ -23,6 +23,8 @@ def classify(obj):
             return "league"
         if isinstance(d[0], dict) and "shareCode" in d[0] and "shareCodeDetail" in d[0]:
             return "hub"
+        if isinstance(d[0], dict) and "eventId" in d[0] and "sport" in d[0] and "markets" not in d[0]:
+            return "outrights"
         if all(isinstance(x, str) and x.startswith("sr:match:") for x in d[:20]):
             return "banned"
     return None
@@ -95,7 +97,8 @@ def parse_hub(body, league_name=None):
             continue
         sels = []
         for d in c.get("shareCodeDetail") or []:
-            if d.get("sportId", "sr:sport:1") != "sr:sport:1":
+            sid = d.get("sportId", "sr:sport:1")
+            if sid not in ("sr:sport:1", "sr:sport:2"):
                 continue
             mid, oid, spec = str(d["marketId"]), str(d["outcomeId"]), d.get("marketSpecifiers") or ""
             home, away = d.get("homeTeamName", "?"), d.get("awayTeamName", "?")
@@ -109,6 +112,7 @@ def parse_hub(body, league_name=None):
                 "market_id": mid, "specifier": spec, "outcome_id": oid,
                 "prob": float(prob) if prob not in (None, "") else None,
                 "pick_type": f"{norm_market(desc, home, away)}: {pick}",
+                "sport_id": sid,
             })
         if sels:
             out.append({"code": code, "popularity": c.get("popularity"), "sels": sels})
@@ -118,10 +122,12 @@ def parse_hub(body, league_name=None):
 def event_info(ev, league=None):
     """The fields the app indexes a game by. League responses don't always repeat the league on each game,
     so the enclosing league ({'id','name','category'}) fills the gaps."""
-    cat = (ev.get("sport") or {}).get("category") or {}
+    sport = ev.get("sport") or {}
+    cat = sport.get("category") or {}
     tour = cat.get("tournament") or {}
     league = league or {}
     return {"event_id": ev["eventId"],
+            "sport_id": sport.get("id") or league.get("sport_id") or "sr:sport:1",
             "tournament_id": tour.get("id") or league.get("id"),
             "tournament": tour.get("name") or league.get("name"),
             "category": cat.get("name") or league.get("category"),
@@ -130,16 +136,116 @@ def event_info(ev, league=None):
 
 
 def final_score(ev):
-    """(h1, a1, h2, a2) for a finished game, from its per-half scores, or None. Football markets settle on
-    the first 90 minutes, so only the first two periods count."""
+    """(h1, a1, h2, a2) for a finished game, from its per-period scores, or None.
+    Football markets settle on the first 90 minutes, so only the first two periods count.
+    Basketball settles on 1st half (Q1+Q2) and 2nd half incl. OT (from setScore or remaining periods)."""
     if ev.get("matchStatus") != "Ended":
+        return None
+    sport_id = (ev.get("sport") or {}).get("id") or "sr:sport:1"
+    halves = ev.get("gameScore") or []
+    try:
+        parsed = [tuple(int(x) for x in s.split(":")) for s in halves]
+    except (ValueError, TypeError):
+        return None
+    if sport_id == "sr:sport:2":
+        if len(parsed) >= 4:
+            h1 = parsed[0][0] + parsed[1][0]
+            a1 = parsed[0][1] + parsed[1][1]
+            set_score = ev.get("setScore") or ""
+            if ":" in set_score:
+                try:
+                    th, ta = (int(x) for x in set_score.split(":", 1))
+                    return h1, a1, th - h1, ta - a1
+                except (ValueError, TypeError):
+                    pass
+            h2 = sum(p[0] for p in parsed[2:])
+            a2 = sum(p[1] for p in parsed[2:])
+            return h1, a1, h2, a2
+        if len(parsed) >= 2:
+            return parsed[0][0], parsed[0][1], parsed[1][0], parsed[1][1]
+        return None
+    if len(parsed) < 2:
+        return None
+    return parsed[0][0], parsed[0][1], parsed[1][0], parsed[1][1]
+
+
+def detailed_score(ev):
+    """Extract period-level breakdown for Basketball (quarters Q1..Q4, OT, and regulation total), or None."""
+    if ev.get("matchStatus") != "Ended":
+        return None
+    sport_id = (ev.get("sport") or {}).get("id") or "sr:sport:1"
+    if sport_id != "sr:sport:2":
         return None
     halves = ev.get("gameScore") or []
     try:
-        (h1, a1), (h2, a2) = [tuple(int(x) for x in s.split(":")) for s in halves[:2]]
+        parsed = [[int(x) for x in s.split(":")] for s in halves]
     except (ValueError, TypeError):
         return None
-    return h1, a1, h2, a2
+    if len(parsed) < 4:
+        return None
+    quarters = parsed[:4]
+    ot = parsed[4:]
+    reg_h = sum(q[0] for q in quarters)
+    reg_a = sum(q[1] for q in quarters)
+    return {
+        "quarters": quarters,
+        "ot": ot,
+        "reg_h": reg_h,
+        "reg_a": reg_a,
+        "went_ot": 1 if (ot or reg_h == reg_a) else 0,
+    }
+
+
+def directory_sport_id(body):
+    """'sr:sport:1' (Football), 'sr:sport:2' (Basketball), etc."""
+    try:
+        return body["data"]["sportList"][0].get("id") or "sr:sport:1"
+    except (KeyError, IndexError, TypeError, AttributeError):
+        return "sr:sport:1"
+
+
+def parse_outrights(body):
+    """Parse SportyBet outrightEvents response (e.g. outrightEvents?sportId=sr:sport:2)
+    into {sport_id, categories, tournaments}."""
+    items = body.get("data") or []
+    sport_id = "sr:sport:2"
+    cats_map = {}
+    tournaments = []
+    seen_tids = set()
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        sp = it.get("sport") or {}
+        if sp.get("id"):
+            sport_id = sp["id"]
+        cat = sp.get("category") or {}
+        tour = cat.get("tournament") or {}
+        tid = tour.get("id")
+        if not tid or tid in seen_tids:
+            continue
+        seen_tids.add(tid)
+        cname = cat.get("name") or "International"
+        tname = tour.get("name") or tid
+        t_obj = {
+            "id": tid,
+            "name": tname,
+            "categoryName": cname,
+            "eventSize": 0,
+            "seasonEventId": it.get("eventId"),
+        }
+        tournaments.append(t_obj)
+        c_obj = cats_map.setdefault(cat.get("id") or cname, {
+            "id": cat.get("id") or cname,
+            "name": cname,
+            "eventSize": 0,
+            "tournaments": [],
+        })
+        c_obj["tournaments"].append(t_obj)
+    return {
+        "sport_id": sport_id,
+        "categories": list(cats_map.values()),
+        "tournaments": tournaments,
+    }
 
 
 def parse_directory(body):

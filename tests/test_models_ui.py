@@ -7,7 +7,7 @@ def test_models_page_and_csv_upload_backtest(client):
     rv = client.get("/models/")
     assert rv.status_code == 200
     html = rv.get_data(as_text=True)
-    assert "Independent Models &amp; Backtest (3.0)" in html
+    assert "Independent Football Models &amp; Backtest (v5.0)" in html
     assert "No historical matches imported yet" in html
 
     # Upload a 15-match CSV and verify backtest renders

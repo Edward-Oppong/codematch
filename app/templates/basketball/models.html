@@ -1,0 +1,194 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}Basketball Models &amp; Backtest · CodeMatch{% endblock %}
+{% block body %}
+<h1>🏀 Independent Basketball Models &amp; Backtest (v5.0)</h1>
+<p class="lede">Import historical basketball results, validate pace-adjusted Offensive/Defensive Efficiency + Margin-of-Victory Elo + B2B Fatigue chronologically against market odds, and scan upcoming SportyBet games for independent positive EV.</p>
+
+{{ m.basketball_tabs('models') }}
+{{ m.messages(msgs) }}
+
+<div class="cards">
+  <form method="post" action="{{ url_for('basketball.models_sync_stats') }}" class="card filters" style="flex:1;min-width:260px">
+    <b>Sync ESPN Basketball &amp; Settled Games</b>
+    <div class="row">
+      <label>League
+        <select name="league_code">
+          {% for code, (slug, name) in leagues_map.items() if slug %}
+          <option value="{{ code }}" {{ 'selected' if code == bt_league }}>{{ code }} · {{ name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Days back <input name="days_back" type="number" min="3" max="120" value="30" size="4"></label>
+      <button>Sync ESPN + Settled</button>
+    </div>
+    <p class="muted small">Pulls completed scores, quarter lines, boxscore pace stats (FGA/FTA/ORB/TOV), and odds from ESPN + settled SportyBet games.</p>
+  </form>
+
+  <form method="post" action="{{ url_for('basketball.models_upload') }}" enctype="multipart/form-data" class="card filters" style="flex:1;min-width:280px">
+    <b>Upload / Paste Basketball CSV</b>
+    <div class="row">
+      <label>League
+        <select name="league_code">
+          {% for code, (_, name) in leagues_map.items() %}
+          <option value="{{ code }}" {{ 'selected' if code == bt_league }}>{{ code }} · {{ name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Season <input name="season" value="2526" size="5"></label>
+      <label>CSV File <input type="file" name="file" accept=".csv,text/csv"></label>
+      <button class="secondary">Import CSV</button>
+    </div>
+    <p class="muted small">Columns: <code>date,home_team,away_team,home_pts,away_pts</code> (optional: <code>odds_h,odds_a,spread_line,total_line,home_fga,home_fta,home_orb,home_tov,...</code>).</p>
+  </form>
+</div>
+
+<h2>Loaded Historical Basketball Data</h2>
+{% if summary %}
+<div class="scroll"><table>
+  <tr><th>League</th><th>Season</th><th class="num">Games</th><th>From</th><th>To</th></tr>
+  {% for s in summary %}
+  <tr>
+    <td><b>{{ s.league_code }}</b> <span class="muted">{{ (leagues_map.get(s.league_code) or (None, ''))[1] }}</span></td>
+    <td>{{ s.season }}</td>
+    <td class="num">{{ s.n }}</td>
+    <td class="muted">{{ s.first_date }}</td>
+    <td class="muted">{{ s.last_date }}</td>
+  </tr>
+  {% endfor %}
+</table></div>
+{% else %}
+<p class="muted">No historical basketball games imported yet. Sync from ESPN (e.g. <code>NBA</code>) or upload a CSV above to enable Efficiency + MOV Elo + B2B Fatigue backtesting.</p>
+{% endif %}
+
+{% if loaded_leagues %}
+<h2>Chronological Walk-Forward Backtest</h2>
+<form method="get" class="card filters">
+  <div class="row">
+    <label>League
+      <select name="league" onchange="this.form.requestSubmit()">
+        {% for code in loaded_leagues %}
+        <option value="{{ code }}" {{ 'selected' if code == bt_league }}>{{ code }} · {{ (leagues_map.get(code) or (None, ''))[1] }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Warmup Games <input name="warmup" type="number" min="5" max="200" value="{{ warmup }}" size="4"></label>
+    <label>Min EV (%) <input name="min_ev" type="number" step="0.5" min="0" max="50" value="{{ '%g'|format(min_ev) }}" size="4"></label>
+    <button>Run Backtest</button>
+  </div>
+</form>
+
+{% if report and report.n_eval > 0 %}
+<div class="figures">
+  {{ m.figure("Evaluated Games", report.n_eval) }}
+  {{ m.figure("ML Brier", '%.4f'|format(report.model_brier), small=('vs Mkt ' ~ '%.4f'|format(report.market_brier)) if report.market_brier else None, cls='good' if report.beats_market_brier else 'warn') }}
+  {{ m.figure("ML Log-Loss", '%.4f'|format(report.model_logloss), small=('vs Mkt ' ~ '%.4f'|format(report.market_logloss)) if report.market_logloss else None, cls='good' if report.beats_market_logloss else 'warn') }}
+  {% if report.brier_skill_score is not none %}
+  {{ m.figure("Brier Skill Score", '%+.2f%%'|format(report.brier_skill_score * 100), cls='good' if report.brier_skill_score > 0 else 'bad') }}
+  {% endif %}
+  {% if report.ece is not none %}
+  {{ m.figure("Calib. Error (ECE)", '%.4f'|format(report.ece)) }}
+  {% endif %}
+  {{ m.figure("ML Bets", report.n_bets) }}
+  {% if report.flat_roi_pct is not none %}
+  {{ m.figure("ML Flat ROI", '%+.1f%%'|format(report.flat_roi_pct), small=('95% CI [' ~ '%+.1f%%'|format(report.roi_ci_95[0]) ~ ', ' ~ '%+.1f%%'|format(report.roi_ci_95[1]) ~ ']') if report.roi_ci_95 else None, cls='good' if report.flat_roi_pct > 0 else 'bad') }}
+  {% endif %}
+  {{ m.figure("Max Drawdown", '%.1f%%'|format(report.max_drawdown_pct)) }}
+  {% if report.avg_clv_pct is not none %}
+  {{ m.figure("Avg CLV", '%+.2f%%'|format(report.avg_clv_pct), cls='good' if report.avg_clv_pct > 0 else 'bad') }}
+  {% endif %}
+  {% if report.ats_n_eval %}
+  {{ m.figure("ATS Spread Acc.", '%.1f%%'|format(report.ats_accuracy_pct), small=(report.ats_n_eval ~ ' games' ~ (', ROI ' ~ '%+.1f%%'|format(report.ats_flat_roi_pct) if report.ats_flat_roi_pct is not none else ''))) }}
+  {% endif %}
+  {% if report.ou_n_eval %}
+  {{ m.figure("Totals O/U Acc.", '%.1f%%'|format(report.ou_accuracy_pct), small=(report.ou_n_eval ~ ' games' ~ (', ROI ' ~ '%+.1f%%'|format(report.ou_flat_roi_pct) if report.ou_flat_roi_pct is not none else ''))) }}
+  {% endif %}
+  {% if report.b2b_mismatch_games %}
+  {{ m.figure("Rested vs B2B Win %", '%.1f%%'|format(report.b2b_rested_win_pct), small=(report.b2b_mismatch_games ~ ' B2B mismatches')) }}
+  {% endif %}
+  {% if report.v5_temp is defined %}
+  {{ m.figure("v5 Calibration", "T=" ~ '%.2f'|format(report.v5_temp), small="ORtg wt " ~ '%.0f%%'|format(report.v5_primary_weight * 100)) }}
+  {% endif %}
+</div>
+<p class="muted">
+  Verdict:
+  {% if report.verdict == 'beats_market' %}<span class="pill good">Beats Market Baseline</span>
+  {% elif report.verdict == 'underperforms_market' %}<span class="pill bad">Underperforms Market Baseline</span>
+  {% elif report.verdict == 'no_market_odds' %}<span class="pill">Evaluated Without Market Odds</span>
+  {% else %}<span class="pill">Insufficient Sample (&lt; 30 games)</span>{% endif %}
+</p>
+
+{% if report.calibration %}
+<div class="scroll"><table>
+  <tr><th>Predicted Range</th><th class="num">Outcomes</th><th class="num">Avg Predicted</th><th class="num">Actual Rate</th></tr>
+  {% for c in report.calibration %}
+  <tr>
+    <td>{{ c.range }}</td>
+    <td class="num">{{ c.n }}</td>
+    <td class="num">{{ c.pred_avg|pct(1) }}</td>
+    <td class="num">{{ c.actual_rate|pct(1) }}</td>
+  </tr>
+  {% endfor %}
+</table></div>
+{% endif %}
+{% elif report %}
+<p class="muted">{{ report.reason }}</p>
+{% endif %}
+{% endif %}
+
+<h2>Independent Basketball EV Scanner (Upcoming SportyBet Games)</h2>
+<form method="get" class="card filters" style="margin-bottom:10px">
+  <input type="hidden" name="league" value="{{ bt_league }}">
+  <input type="hidden" name="warmup" value="{{ warmup }}">
+  <input type="hidden" name="min_ev" value="{{ min_ev }}">
+  <div class="row">
+    <label><input type="checkbox" name="proven_only" value="1" {{ 'checked' if proven_only }} onchange="this.form.submit()"> Only Backtest-Proven +EV Bets (beats market Brier/Log-Loss, no anti-steam drift, odds 1.25–4.00)</label>
+    <label><input type="checkbox" name="ignore_injuries" value="1" {{ 'checked' if ignore_injuries }} onchange="this.form.submit()"> Override injury hold</label>
+  </div>
+</form>
+{% if ev_rows %}
+<div class="scroll"><table class="stack">
+  <tr>
+    <th>Match &amp; Schedule</th><th>Pick</th><th class="num">Odds</th><th class="num">Model Prob</th>
+    <th class="num">Market Prob</th><th class="num">EV</th><th class="num">Quarter-Kelly</th><th>Status</th>
+  </tr>
+  {% for r in ev_rows %}
+  <tr>
+    <td>
+      <a href="{{ url_for('games.game', event_id=r.event_id) }}"><b>{{ r.match }}</b></a>
+      <br><span class="muted small">{{ r.tournament }} · {{ r.start_ms|kickoff }} · Fair Spread: H {{ '%+.1f'|format(r.fair_spread_home) }}{% if r.exp_total %} · Proj Total: {{ '%.1f'|format(r.exp_total) }}{% endif %}</span>
+      <br><span class="small muted">
+        H: {{ '⚠️ B2B' if r.home_ctx.is_b2b else ((r.home_ctx.rest_days ~ 'd rest') if r.home_ctx.rest_days else 'no sched') }}{% if r.home_ctx.is_3in4 %} (3-in-4){% endif %}
+        · A: {{ '⚠️ B2B' if r.away_ctx.is_b2b else ((r.away_ctx.rest_days ~ 'd rest') if r.away_ctx.rest_days else 'no sched') }}{% if r.away_ctx.is_3in4 %} (3-in-4){% endif %}
+      </span>
+      {% if r.home_injuries or r.away_injuries %}
+      <br><span class="small warn">
+        {% if r.home_injuries %}🚑 H: {{ r.home_injuries|join(', ') }}{% endif %}
+        {% if r.home_injuries and r.away_injuries %} · {% endif %}
+        {% if r.away_injuries %}🚑 A: {{ r.away_injuries|join(', ') }}{% endif %}
+      </span>
+      {% endif %}
+    </td>
+    <td><b>{{ r.pick }}</b></td>
+    <td class="num">{{ '%.2f'|format(r.odds) }}</td>
+    <td class="num"><b>{{ r.eff_prob|pct(1) }}</b></td>
+    <td class="num">{{ r.market_prob|pct(1) }}</td>
+    <td class="num {{ 'good' if r.ev > 0 else 'bad' }}"><b>{{ '%+.1f%%'|format(r.ev * 100) }}</b></td>
+    <td class="num">{{ '%.2f%%'|format(r.kelly_frac * 100) }}</td>
+    <td>
+      {% if r.is_value %}<span class="pill good">Proven +EV ({{ r.confidence }})</span>
+      {% elif r.injury_hold %}<span class="pill bad">Injury Hold</span>
+      {% elif r.is_stale %}<span class="pill warn">Stale Odds (&gt;24h)</span>
+      {% elif r.anti_steam %}<span class="pill bad">Anti-Steam ({{ '%+.1f%%'|format(r.steam_pct) }})</span>
+      {% elif r.extreme_disagreement %}<span class="pill bad">Blocked (&gt;18pp gap)</span>
+      {% elif r.tail_odds %}<span class="pill warn">Tail Odds</span>
+      {% elif r.unproven_league %}<span class="pill warn">Unproven League</span>
+      {% else %}<span class="pill">Low Sample ({{ r.sample_n }})</span>{% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+</table></div>
+{% else %}
+<p class="muted">No upcoming SportyBet basketball picks with positive independent EV found. Import historical data above and upcoming basketball games via <a href="{{ url_for('basketball.index') }}">BB Leagues</a>.</p>
+{% endif %}
+{% endblock %}

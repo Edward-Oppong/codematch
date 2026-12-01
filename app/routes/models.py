@@ -46,10 +46,13 @@ def index(msgs=()):
     if bt_league and bt_league in leagues:
         report = backtest.run_backtest(con, bt_league, warmup=warmup, min_ev=min_ev / 100.0)
 
+    proven_only = request.args.get("proven_only") == "1"
+
     # Scan upcoming SportyBet events that match teams in historical_matches
     ev_rows = []
     if leagues:
         import datetime
+        from .. import store
         from . import now_ms
         today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
         cur_ms = now_ms()
@@ -57,23 +60,26 @@ def index(msgs=()):
             """SELECT e.event_id, e.home, e.away, e.tournament, e.start_ms, e.saved_at
                FROM events e
                WHERE (e.start_ms IS NULL OR e.start_ms >= ?)
+                 AND (e.sport_id = 'sr:sport:1' OR e.sport_id IS NULL)
                ORDER BY e.start_ms ASC LIMIT 80""",
             (cur_ms,),
         ).fetchall()
-        # Cache models by league_code
+        # Cache models and walk-forward proven flags by league_code
         dc_cache = {}
         el_cache = {}
+        lg_proven_cache = {}
         team_league = {}
         for r in con.execute("SELECT DISTINCT home_team, league_code FROM historical_matches").fetchall():
             team_league.setdefault(r["home_team"], r["league_code"])
 
-        # Batch-load 1X2, O/U 2.5, and BTTS odds for all upcoming events in 1 SQL query
+        # Batch-load 1X2, O/U 2.5, BTTS odds and steam map
         target_labels = (
             "1X2: Home", "1X2: Draw", "1X2: Away",
             "Total: Over 2.5", "Total: Under 2.5",
             "BTTS: Yes", "BTTS: No",
         )
         ev_ids = [u["event_id"] for u in upcoming]
+        steam = store.steam_map(con, ev_ids) if ev_ids else {}
         odds_by_ev: dict[str, dict[str, float]] = {}
         if ev_ids:
             p_rows = con.execute(
@@ -86,8 +92,8 @@ def index(msgs=()):
                 odds_by_ev.setdefault(pr["event_id"], {})[pr["label"]] = pr["odds"]
 
         for u in upcoming:
-            h = features.normalize_team(u["home"], con)
-            a = features.normalize_team(u["away"], con)
+            h = features.normalize_team(u["home"], con, sport_id="sr:sport:1")
+            a = features.normalize_team(u["away"], con, sport_id="sr:sport:1")
             lg = team_league.get(h) or team_league.get(a)
             if not lg:
                 continue
@@ -98,26 +104,44 @@ def index(msgs=()):
             if lg not in dc_cache:
                 dc_cache[lg] = dc_model.fit_league_model(con, lg, today)
                 el_cache[lg] = elo.compute_ratings(con, lg, today)
+                bt_lg = report if (lg == bt_league and report) else backtest.run_backtest(con, lg, warmup=warmup, min_ev=min_ev / 100.0)
+                lg_proven_cache[lg] = {
+                    "proven": bool(bt_lg and bt_lg.get("n_eval", 0) >= 30 and bt_lg.get("verdict") == "beats_market"),
+                    "w": (bt_lg or {}).get("v5_primary_weight", 0.65),
+                    "temp": (bt_lg or {}).get("v5_temp", 1.0),
+                }
+            lg_meta = lg_proven_cache[lg]
+            is_proven = lg_meta["proven"]
             odds_age_hours = (((cur_ms / 1000.0) - u["saved_at"]) / 3600.0) if u["saved_at"] else None
-            sr_ctx = features.sportradar_match_context(con, u["home"], u["away"])
+            sr_ctx = features.sportradar_match_context(con, u["home"], u["away"], sport_id="sr:sport:1")
             h_form5 = sr_ctx["home"].get("form_5")
             a_form5 = sr_ctx["away"].get("form_5")
             h_stand = sr_ctx["home"].get("standing")
             a_stand = sr_ctx["away"].get("standing")
+            eid = u["event_id"]
             ev_eval = value.evaluate_match_1x2(
                 con, lg, h, a, today, oh, od, oa,
                 dc_model_obj=dc_cache[lg], elo_ratings=el_cache[lg],
                 odds_age_hours=odds_age_hours,
                 home_form5=h_form5, away_form5=a_form5,
                 home_standing=h_stand, away_standing=a_stand,
+                steam_by_side={
+                    "Home": steam.get((eid, "1X2: Home")),
+                    "Draw": steam.get((eid, "1X2: Draw")),
+                    "Away": steam.get((eid, "1X2: Away")),
+                },
+                league_proven=is_proven,
+                odds_window=(1.25, 4.00),
+                dc_weight=lg_meta["w"],
+                temp=lg_meta["temp"],
             )
             if not ev_eval:
                 continue
             for side in ("Home", "Draw", "Away"):
                 s = ev_eval[side]
-                if s and s["ev"] > 0:
+                if s and s["ev"] > 0 and (not proven_only or s["is_value"]):
                     ev_rows.append({
-                        "event_id": u["event_id"],
+                        "event_id": eid,
                         "match": f'{u["home"]} v {u["away"]}',
                         "tournament": u["tournament"],
                         "start_ms": u["start_ms"],
@@ -142,10 +166,13 @@ def index(msgs=()):
                             s = value.evaluate_selection(
                                 mp, o_val, (1.0 / o_val) / s_inv, ev_eval["sample_n"],
                                 odds_age_hours=odds_age_hours,
+                                steam_pct=steam.get((eid, lbl)),
+                                league_proven=is_proven,
+                                odds_window=(1.25, 4.00),
                             )
-                            if s and s["ev"] > 0:
+                            if s and s["ev"] > 0 and (not proven_only or s["is_value"]):
                                 ev_rows.append({
-                                    "event_id": u["event_id"],
+                                    "event_id": eid,
                                     "match": f'{u["home"]} v {u["away"]}',
                                     "tournament": u["tournament"],
                                     "start_ms": u["start_ms"],
@@ -165,6 +192,7 @@ def index(msgs=()):
         bt_league=bt_league,
         warmup=warmup,
         min_ev=min_ev,
+        proven_only=proven_only,
         report=report,
         ev_rows=ev_rows,
     )

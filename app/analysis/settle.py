@@ -12,11 +12,31 @@ from . import markets
 AFTER_KICKOFF_MS = 2.5 * 3600 * 1000      # a game is assumed finished this long after kick-off
 
 
-def leg_status(leg, result, manual=None):
+_BB_ONLY_MIDS = {"219", "220", "223", "225", "227", "228", "229", "235", "236", "290", "297", "302", "303", "304"}
+
+
+def _is_basketball_leg(leg: dict) -> bool:
+    if leg.get("sport_id") == "sr:sport:2":
+        return True
+    if str(leg.get("market_id") or "") in _BB_ONLY_MIDS:
+        return True
+    mkt = (leg.get("market") or "").lower()
+    return "incl. ot" in mkt or "incl. overtime" in mkt or "quarter" in mkt or "overtime" in mkt
+
+
+def leg_status(leg, result, manual=None, periods=None):
     """'won', 'lost', 'void', or 'pending' (no score yet) or 'manual' (needs a manual result)."""
     if manual:
         return manual
     names = tuple((leg.get("match") or " v ").split(" v ", 1))
+    if _is_basketball_leg(leg):
+        if result is None:
+            return "pending"
+        from . import basketball
+        return basketball.settle_from_score(
+            leg.get("market_id"), leg.get("specifier") or "", leg["pick"], names, result,
+            leg.get("market") or "", periods=periods,
+        )
     early = markets.early_info(leg.get("market_id"), leg["pick"], names)
     if early:
         # surely won when the team won; surely lost when it never scored enough to lead by the margin;
@@ -51,10 +71,12 @@ def code_status(statuses):
     return "won"
 
 
-def settle_code(legs, results, manual, code):
+def settle_code(legs, results, manual, code, periods_map=None):
     rows = []
     for l in legs:
-        s = leg_status(l, results.get(l["event_id"]), manual.get((code, l["sel_key"])))
+        eid = l["event_id"]
+        s = leg_status(l, results.get(eid), manual.get((code, l["sel_key"])),
+                       periods=periods_map.get(eid) if periods_map else None)
         rows.append({**l, "status": s})
     status = code_status([r["status"] for r in rows])
     mult = math.prod(r["odds"] for r in rows if r["status"] == "won") if status == "won" else 0.0

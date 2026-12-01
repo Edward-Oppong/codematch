@@ -24,15 +24,33 @@ def banned_ids(con):
     return set(r[0]) if r else set()
 
 
-def directory(con):
-    r = get_blob(con, "directory")
+def directory(con, sport_id="sr:sport:1"):
+    key = "directory" if sport_id == "sr:sport:1" else f"directory:{sport_id}"
+    r = get_blob(con, key)
     return (r[0], r[1]) if r else (None, None)
 
 
-def new_leagues(con):
+def new_leagues(con, sport_id="sr:sport:1"):
     """Tournament ids that appeared in the league list at its last refresh."""
-    r = get_blob(con, "directory_new")
+    key = "directory_new" if sport_id == "sr:sport:1" else f"directory_new:{sport_id}"
+    r = get_blob(con, key)
     return set(r[0]) if r else set()
+
+
+def outrights_directory(con, sport_id="sr:sport:2"):
+    """Season outright tournaments imported for a sport (e.g. from outrightEvents?sportId=sr:sport:2)."""
+    r = get_blob(con, f"outrights:{sport_id}")
+    if not r:
+        return [], [], None
+    data, saved_at, _ = r
+    return data.get("tournaments") or [], data.get("categories") or [], saved_at
+
+
+def _priced_by_family(ev):
+    if ((ev.get("sport") or {}).get("id") or "sr:sport:1") == "sr:sport:2":
+        from .analysis import basketball
+        return {fam: basketball.build_priced(ev, fam) for fam in basketball.FAMILIES}
+    return {fam: markets.build_priced(ev, fam) for fam in markets.FAMILIES}
 
 
 # ---------- games ----------
@@ -40,23 +58,27 @@ def save_event(con, ev, league=None, saved_at=None, history=True, commit=True):
     """Save one game. A game imported with all its markets is not replaced by a later copy with fewer
     (a league import), but the newer prices still go into the history."""
     info = event_info(ev, league)
+    sport_id = info.get("sport_id") or "sr:sport:1"
     n = len(ev.get("markets") or [])
     ts = saved_at or int(time.time())
-    priced = {fam: markets.build_priced(ev, fam) for fam in markets.FAMILIES} if n else {}
+    priced = _priced_by_family(ev) if n else {}
     if history and n:
         record_history(con, ev, ts, priced)
     old = con.execute("SELECT n_markets, tournament_id FROM events WHERE event_id=?", (info["event_id"],)).fetchone()
     name = f'{info["home"]} v {info["away"]}'
     if old and old["n_markets"] > n:
         if not old["tournament_id"] and info["tournament_id"]:
-            con.execute("UPDATE events SET tournament_id=?, tournament=?, category=? WHERE event_id=?",
-                        (info["tournament_id"], info["tournament"], info["category"], info["event_id"]))
+            con.execute("UPDATE events SET tournament_id=?, tournament=?, category=?, sport_id=? WHERE event_id=?",
+                        (info["tournament_id"], info["tournament"], info["category"], sport_id, info["event_id"]))
         msg = (f"{name}: kept the fuller copy already imported ({old['n_markets']} markets, this one had {n}); "
                "its prices were still recorded")
     else:
-        con.execute("INSERT OR REPLACE INTO events VALUES(?,?,?,?,?,?,?,?,?,?)",
-                    (info["event_id"], info["tournament_id"], info["tournament"], info["category"], info["home"],
-                     info["away"], info["start_ms"], n, ts, json.dumps(ev)))
+        con.execute(
+            """INSERT OR REPLACE INTO events(event_id, tournament_id, tournament, category, home, away,
+                                              start_ms, n_markets, saved_at, body, sport_id)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+            (info["event_id"], info["tournament_id"], info["tournament"], info["category"], info["home"],
+             info["away"], info["start_ms"], n, ts, json.dumps(ev), sport_id))
         save_picks(con, ev, priced, ts)
         msg = f"{name}: saved {n} markets"
     if commit:
@@ -70,9 +92,14 @@ def get_event(con, event_id):
     return (json.loads(r["body"]), r["saved_at"], r["n_markets"]) if r else None
 
 
-def list_events(con, start_ms=None, end_ms=None, tournament_ids=None, q=None, with_body=False):
-    cols = "*" if with_body else "event_id, tournament_id, tournament, category, home, away, start_ms, n_markets, saved_at"
+def list_events(con, start_ms=None, end_ms=None, tournament_ids=None, q=None, with_body=False, sport_id=None):
+    cols = "*" if with_body else "event_id, tournament_id, tournament, category, home, away, start_ms, n_markets, saved_at, COALESCE(sport_id, 'sr:sport:1') AS sport_id"
     sql, args = f"SELECT {cols} FROM events WHERE 1=1", []
+    if sport_id == "sr:sport:1":
+        sql += " AND (sport_id = 'sr:sport:1' OR sport_id IS NULL)"
+    elif sport_id:
+        sql += " AND sport_id = ?"
+        args.append(sport_id)
     if start_ms is not None:
         sql += " AND start_ms >= ?"
         args.append(start_ms)
@@ -105,11 +132,13 @@ def save_picks(con, ev, priced_by_family, saved_at):
     from .analysis import bettypes
     event_id = ev["eventId"]
     home, away = ev.get("homeTeamName") or "", ev.get("awayTeamName") or ""
+    is_bb = ((ev.get("sport") or {}).get("id") or "sr:sport:1") == "sr:sport:2"
+    classifier = bettypes.classify_basketball if is_bb else bettypes.classify
     checks = bettypes.market_checks(ev)
     rows = []
     for fam, priced in priced_by_family.items():
         for label, v in priced.items():
-            cat, key, side, name = bettypes.classify(label, home, away)
+            cat, key, side, name = classifier(label, home, away)
             reliable, kept = checks.get((v["mid"], v["spec"]), (False, None))
             reliable = reliable and not v.get("cond") and v.get("prob") is not None and 0 < v["prob"] < 1
             rows.append((event_id, fam, label, v["odds"], v["prob"], v["ret"], 1 if v.get("push") else 0,
@@ -140,7 +169,7 @@ def ensure_picks(con, event_ids):
         if not row:
             continue
         ev, saved_at, _ = row
-        save_picks(con, ev, {f: markets.build_priced(ev, f) for f in markets.FAMILIES}, saved_at)
+        save_picks(con, ev, _priced_by_family(ev), saved_at)
         if ev.get("banned"):
             banned.add(eid)
     if todo:
@@ -236,6 +265,16 @@ def value_singles(con, event_ids, mino=1.10, maxo=10.0, minp=0.40, min_ret=0.92,
             extra_clause = " AND (p.label LIKE '%Save%' OR p.label LIKE '%Goalkeeper%' OR p.label LIKE '%Keeper%')"
         elif fam == "goals":
             extra_clause = " AND p.family = 'goals' AND p.label NOT LIKE '%Handicap%'"
+        elif fam == "winner":
+            extra_clause = (" AND p.family = 'lines' AND (p.label LIKE 'Winner%' OR p.label LIKE '1X2%' "
+                            "OR p.label LIKE 'Double Chance%' OR p.label LIKE 'Draw No Bet%')")
+        elif fam == "totals":
+            extra_clause = (" AND p.family = 'totals' AND p.label NOT LIKE 'Home Total%' "
+                            "AND p.label NOT LIKE 'Away Total%' AND p.label NOT LIKE '%Odd/Even%'")
+        elif fam == "team_totals":
+            extra_clause = " AND p.family = 'totals' AND (p.label LIKE 'Home Total%' OR p.label LIKE 'Away Total%')"
+        elif fam == "quarters":
+            extra_clause = " AND p.family = 'quarters'"
         else:
             extra_clause = " AND p.family = ?"
             extra_args.append(fam)
@@ -400,12 +439,19 @@ def _forget_picks(con, ids):
     con.executemany("DELETE FROM priced_at WHERE event_id=?", [(i,) for i in ids])
 
 
-def imported_leagues(con):
-    return [dict(r) for r in con.execute("""
+def imported_leagues(con, sport_id=None):
+    where = "WHERE tournament_id IS NOT NULL"
+    args = []
+    if sport_id == "sr:sport:1":
+        where += " AND (sport_id = 'sr:sport:1' OR sport_id IS NULL)"
+    elif sport_id:
+        where += " AND sport_id = ?"
+        args.append(sport_id)
+    return [dict(r) for r in con.execute(f"""
         SELECT tournament_id, MAX(tournament) AS tournament, MAX(category) AS category, COUNT(*) AS n,
                MIN(start_ms) AS first, MAX(start_ms) AS last, MAX(saved_at) AS saved_at,
                SUM(n_markets >= 100) AS n_full
-        FROM events WHERE tournament_id IS NOT NULL GROUP BY tournament_id ORDER BY category, tournament""")]
+        FROM events {where} GROUP BY tournament_id ORDER BY category, tournament""", args)]
 
 
 def delete_events(con, before_ms=None):
@@ -474,13 +520,31 @@ def counts(con):
 
 
 # ---------- results, bets, settings ----------
-def save_result(con, event_id, h1, a1, h2, a2):
+def save_result(con, event_id, h1, a1, h2, a2, periods=None):
     con.execute("INSERT OR REPLACE INTO results VALUES(?,?,?,?,?,?)", (event_id, h1, a1, h2, a2, int(time.time())))
+    if periods:
+        con.execute(
+            "INSERT OR REPLACE INTO result_periods(event_id, period_json, reg_h, reg_a, went_ot) VALUES(?,?,?,?,?)",
+            (event_id, json.dumps(periods), periods.get("reg_h"), periods.get("reg_a"), int(periods.get("went_ot") or 0)),
+        )
     con.commit()
 
 
 def results(con):
     return {r["event_id"]: (r["h1"], r["a1"], r["h2"], r["a2"]) for r in con.execute("SELECT * FROM results")}
+
+
+def result_periods(con):
+    out = {}
+    try:
+        for r in con.execute("SELECT * FROM result_periods"):
+            data = json.loads(r["period_json"]) if r["period_json"] else {}
+            data["reg"] = (r["reg_h"], r["reg_a"]) if (r["reg_h"] is not None and r["reg_a"] is not None) else None
+            data["went_ot"] = bool(r["went_ot"])
+            out[r["event_id"]] = data
+    except Exception:
+        pass
+    return out
 
 
 def set_leg_result(con, code, sel_key, status):
@@ -533,13 +597,13 @@ def record_history(con, ev, ts=None, priced=None):
     """Keep each price the first time it's seen and whenever it changes, so odds movement can be followed
     without storing every unchanged price at every import. priced: {family: build_priced(ev, family)}, if done."""
     ts = ts or int(time.time())
-    priced = priced or {fam: markets.build_priced(ev, fam) for fam in markets.FAMILIES}
+    priced = priced or _priced_by_family(ev)
     last = {r["label"]: r["odds"] for r in con.execute(
         """SELECT h.label, h.odds FROM history h
            JOIN (SELECT label, MAX(ts) AS ts FROM history WHERE event_id=? GROUP BY label) m
              ON h.label=m.label AND h.ts=m.ts WHERE h.event_id=?""", (ev["eventId"], ev["eventId"]))}
     rows = [(ev["eventId"], fam, label, v["odds"], v["prob"], ts)
-            for fam in markets.FAMILIES for label, v in priced.get(fam, {}).items()
+            for fam, f_priced in priced.items() for label, v in f_priced.items()
             if last.get(label) != v["odds"]]
     con.executemany("INSERT INTO history VALUES(?,?,?,?,?,?)", rows)
     return len(rows)
@@ -619,6 +683,28 @@ KNOWN_LEAGUES = {
     "sr:tournament:34480": "UEFA Conference League",
 }
 
+KNOWN_BASKETBALL_LEAGUES = {
+    "sr:tournament:132": "USA NBA",
+    "sr:tournament:648": "USA NCAA",
+    "sr:tournament:486": "USA WNBA",
+    "sr:tournament:28370": "USA NCAA Division I Championship",
+    "sr:tournament:33946": "USA NCAA Division I Women Championship",
+    "sr:tournament:138": "International Euroleague",
+    "sr:tournament:141": "International Eurocup",
+    "sr:tournament:14051": "International FIBA Champions League",
+    "sr:tournament:1438": "International United League",
+    "sr:tournament:36321": "International BNXT League",
+    "sr:tournament:264": "Spain Liga ACB",
+    "sr:tournament:262": "Italy Serie A",
+    "sr:tournament:227": "Germany BBL",
+    "sr:tournament:359": "Germany BBL Pokal",
+    "sr:tournament:519": "Turkiye Super Lig",
+    "sr:tournament:156": "France LNB Elite",
+    "sr:tournament:304": "Greece Basketball League",
+    "sr:tournament:975": "Lithuania LKL",
+    "sr:tournament:1524": "Australia NBL",
+}
+
 
 def save_hub_outcome(con, code, popularity, prob, ret, status, multiplier, n_legs):
     """A finished Code Hub code's result, kept for the track record after the code itself is deleted."""
@@ -647,29 +733,51 @@ def purge_old_hub(con, before_ms):
 def league_names(con):
     """tournament id -> 'Country League', from imported games and the league directory, for codes that arrive with
     only a tournament id (Code Hub)."""
-    out = dict(KNOWN_LEAGUES)
-    d, _ = directory(con)
-    if d:
-        try:
-            for c in d["data"]["sportList"][0]["categories"]:
-                for t in c.get("tournaments", []):
-                    out[t["id"]] = f'{c.get("name", "")} {t.get("name", "")}'.strip()
-        except (KeyError, IndexError, TypeError):
-            pass
+    out = {**KNOWN_LEAGUES, **KNOWN_BASKETBALL_LEAGUES}
+    for sid in ("sr:sport:1", "sr:sport:2"):
+        d, _ = directory(con, sport_id=sid)
+        if d:
+            try:
+                for c in d["data"]["sportList"][0]["categories"]:
+                    for t in c.get("tournaments", []):
+                        out[t["id"]] = f'{c.get("name", "")} {t.get("name", "")}'.strip()
+            except (KeyError, IndexError, TypeError):
+                pass
+    tours, _, _ = outrights_directory(con, "sr:sport:2")
+    for t in tours:
+        out.setdefault(t["id"], f'{t.get("categoryName", "")} {t.get("name", "")}'.strip())
     for r in con.execute("SELECT DISTINCT tournament_id, tournament, category FROM events WHERE tournament_id IS NOT NULL"):
         out[r["tournament_id"]] = f'{r["category"] or ""} {r["tournament"] or ""}'.strip()
     return out
 
 
 def load_legs(con, code):
-    return [dict(r) for r in con.execute("SELECT * FROM selections WHERE code=? ORDER BY start_ms, match", (code,))]
+    rows = []
+    for r in con.execute(
+        """SELECT s.*, e.sport_id AS event_sport_id
+           FROM selections s LEFT JOIN events e ON e.event_id = s.event_id
+           WHERE s.code=? ORDER BY s.start_ms, s.match""",
+        (code,),
+    ):
+        d = dict(r)
+        if d.get("event_sport_id"):
+            d["sport_id"] = d["event_sport_id"]
+        rows.append(d)
+    return rows
 
 
 def load_all_legs(con):
     """Load selections for all codes in a single query, grouped by code."""
     out = defaultdict(list)
-    for r in con.execute("SELECT * FROM selections ORDER BY code, start_ms, match"):
-        out[r["code"]].append(dict(r))
+    for r in con.execute(
+        """SELECT s.*, e.sport_id AS event_sport_id
+           FROM selections s LEFT JOIN events e ON e.event_id = s.event_id
+           ORDER BY s.code, s.start_ms, s.match"""
+    ):
+        d = dict(r)
+        if d.get("event_sport_id"):
+            d["sport_id"] = d["event_sport_id"]
+        out[d["code"]].append(d)
     return out
 
 

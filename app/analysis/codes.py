@@ -21,11 +21,25 @@ def band(p):
     return BANDS[-1][1]
 
 
-def leg_info(leg):
+_BB_ONLY_MIDS = {"219", "223", "225", "227", "228", "229"}
+
+
+def _is_bb_leg(leg, ev=None):
+    if ev and ((ev.get("sport") or {}).get("id") == "sr:sport:2"):
+        return True
+    if leg.get("sport_id") == "sr:sport:2":
+        return True
+    return str(leg.get("market_id") or "") in _BB_ONLY_MIDS
+
+
+def leg_info(leg, ev=None):
     if not leg.get("market_id"):
         return None
     names = (leg.get("match") or "").split(" v ", 1)
     names = (names + [""])[:2]
+    if _is_bb_leg(leg, ev):
+        from . import basketball
+        return basketball.leg_info(leg["market_id"], leg.get("specifier") or "", leg["pick"], tuple(names), leg.get("market") or "")
     return markets.leg_info(leg["market_id"], leg.get("specifier") or "", leg["pick"], tuple(names))
 
 
@@ -39,7 +53,11 @@ def priced_lookup(get_event, cache):
             return None
         key = ("priced", eid, family)
         if key not in cache:
-            cache[key] = markets.build_priced(ev, family)
+            if (ev.get("sport") or {}).get("id") == "sr:sport:2":
+                from . import basketball
+                cache[key] = basketball.build_priced(ev, family)
+            else:
+                cache[key] = markets.build_priced(ev, family)
         return cache[key]
     return priced_for
 
@@ -48,21 +66,25 @@ def leg_context(get_event, leg, cache, full=True):
     """What else was on offer in this leg's game, and where the leg sits among it.
     get_event(event_id) returns the imported game dict or None. full=False skips the alternatives and rank,
     for when only the leg's own chance and return are needed."""
-    info = leg_info(leg)
-    out = {"info": info, "has_data": False, "family": info["family"] if info else None}
-    if not info:
-        out["why"] = "market not modelled"
-        return out
     key = ("ev", leg["event_id"])
     if key not in cache:
         cache[key] = get_event(leg["event_id"])
     ev = cache[key]
+    info = leg_info(leg, ev)
+    out = {"info": info, "has_data": False, "family": info["family"] if info else None}
+    if not info:
+        out["why"] = "market not modelled"
+        return out
     if ev is None:
         out["why"] = "game not imported"
         return out
     fkey = ("priced", leg["event_id"], info["family"])
     if fkey not in cache:
-        cache[fkey] = markets.build_priced(ev, info["family"])
+        if (ev.get("sport") or {}).get("id") == "sr:sport:2":
+            from . import basketball
+            cache[fkey] = basketball.build_priced(ev, info["family"])
+        else:
+            cache[fkey] = markets.build_priced(ev, info["family"])
     priced = cache[fkey]
     if info.get("early"):
         # not a priced pick of its own: compare it by the results it surely and possibly wins on
@@ -129,8 +151,8 @@ def combine_same_game(legs, priced_for=None):
         infos = [leg_info(l) for l in ls]
         probs = [l.get("prob") for l in ls]
         prob, how = None, "estimate"
-        if all(infos) and len({i["family"] for i in infos}) == 1 and not any(i["push"] for i in infos) \
-                and not any(i.get("maybe") for i in infos):
+        if all(infos) and len({(i.get("sport"), i["family"], i.get("scope"), i.get("metric")) for i in infos}) == 1 \
+                and not any(i["push"] for i in infos) and not any(i.get("maybe") for i in infos):
             both = infos[0]["win"]
             for i in infos[1:]:
                 both &= i["win"]

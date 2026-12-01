@@ -14,6 +14,8 @@ BASE = "https://www.sportybet.com/api/gh"
 EVENT_API = BASE + "/factsCenter/event"
 LEAGUE_API = BASE + "/factsCenter/pcEvents"
 DIRECTORY_API = BASE + "/factsCenter/popularAndSportList?sportId=sr%3Asport%3A1"
+BASKETBALL_DIRECTORY_API = BASE + "/factsCenter/popularAndSportList?sportId=sr%3Asport%3A2"
+BASKETBALL_OUTRIGHT_API = BASE + "/factsCenter/outrightEvents?sportId=sr:sport:2"
 CODE_API = BASE + "/orders/share/"
 HUB_API = BASE + "/orders/bookingCode/filter"     # the list behind sportybet.com/gh/m/code-hub/codes
 
@@ -23,6 +25,9 @@ LIST_MARKETS = ("1,18,10,29,11,26,36,14,"      # list-page defaults
                 "19,20,"                        # home / away goal totals
                 "139,136,900304,900305,"        # bookings: total, 1X2, home, away
                 "166,162,900300,900301")        # corners: total, 1X2, home, away
+# Basketball list markets: Winner (incl. OT), Handicap (incl. OT), Total (incl. OT), Team Totals, Odd/Even,
+# Regular-time 1X2/DNB/Total, 1H/2H lines, and Quarter 1X2/Total/DNB/Handicap.
+BASKETBALL_LIST_MARKETS = "219,223,225,227,228,229,1,11,18,60,64,66,68,83,86,88,90,235,236,302,303"
 PAUSE_MS = 150
 
 
@@ -73,13 +78,21 @@ console.log("saved", out.length, "of", reqs.length, "responses to {filename}");
     return snip
 
 
-def leagues_snippet(leagues):
+def leagues_snippet(leagues, sport_id="sr:sport:1"):
     """leagues = [(tournament_id, name)]. One request per league."""
+    mkts = BASKETBALL_LIST_MARKETS if sport_id == "sr:sport:2" else LIST_MARKETS
+    prefix = "bb_league" if sport_id == "sr:sport:2" else "league"
+    multi = f"bb_leagues_{len(leagues)}.json" if sport_id == "sr:sport:2" else f"leagues_{len(leagues)}.json"
     reqs = [{"label": name or tid, "url": LEAGUE_API,
-             "body": json.dumps([{"sportId": "sr:sport:1", "marketId": LIST_MARKETS, "tournamentId": [[tid]]}])}
+             "body": json.dumps([{"sportId": sport_id, "marketId": mkts, "tournamentId": [[tid]]}])}
             for tid, name in leagues]
-    fname = _fname("league", leagues[0][0]) if len(leagues) == 1 else f"leagues_{len(leagues)}.json"
+    fname = _fname(prefix, leagues[0][0]) if len(leagues) == 1 else multi
     return fetch_snippet(reqs, fname)
+
+
+def basketball_leagues_snippet(leagues):
+    """leagues = [(tournament_id, name)] for basketball (sr:sport:2)."""
+    return leagues_snippet(leagues, sport_id="sr:sport:2")
 
 
 def events_snippet(games):
@@ -145,6 +158,13 @@ def directory_snippet():
     return fetch_snippet([{"label": "league directory", "url": DIRECTORY_API}], "league_directory.json")
 
 
+def basketball_directory_snippet():
+    return fetch_snippet([
+        {"label": "basketball league directory", "url": BASKETBALL_DIRECTORY_API},
+        {"label": "basketball outright tournaments", "url": BASKETBALL_OUTRIGHT_API},
+    ], "basketball_directory.json")
+
+
 # ---------- Sportradar GISMO stats snippets ----------
 # SportyBet's stats widget loads from lmt.fn.sportradar.com.  The session token
 # in the URL is time-limited (usually 10 min TTL) and tied to the user's browser
@@ -205,7 +225,7 @@ const cleanFetch = frame.contentWindow.fetch.bind(window);
 const urls = [...new Set(
   performance.getEntriesByType("resource")
     .map(e => e.name)
-    .filter(u => u.includes("lmt.fn.sportradar.com") && /(stats_team_lastx|stats_versus_recent|stats_season_standings|season_livetable)/.test(u))
+    .filter(u => u.includes("lmt.fn.sportradar.com") && /(stats_team_lastx|stats_versus_recent|stats_season_standings|season_livetable|stats_match_stats)/.test(u))
 )];
 if (!urls.length) {
   console.log("No Sportradar stats URLs found yet. Click the Statistics / Standings tab on this match page first, then run again.");
@@ -249,7 +269,7 @@ if(!location.hostname.includes("sportybet.com")){say("Please click this bookmark
 const f=d.body.appendChild(d.createElement("iframe"));f.style.display="none";
 const F=f.contentWindow.fetch.bind(window),H={clientid:"web",operid:"3",platform:"web"};
 const post=(p,body)=>F(A+p+(p.includes("?")?"&":"?")+"k="+K,{method:"POST",headers:{"content-type":"text/plain"},body});
-const srRe=/lmt\.fn\.sportradar\.com.*(stats_team_lastx|stats_versus_recent|stats_season_standings|season_livetable)/;
+const srRe=/lmt\.fn\.sportradar\.com.*(stats_team_lastx|stats_versus_recent|stats_season_standings|season_livetable|stats_match_stats)/;
 const srUrls=performance.getEntriesByType("resource").map(e=>e.name).filter(u=>srRe.test(u));
 const sr=[...new Set(srUrls)].map(u=>({label:"stats: "+(u.split("/gismo/")[1]||"sr").split("?")[0],url:u}));
 const srToken=(()=>{const u=srUrls.find(u=>u.includes("?T="));return u?(new URL(u)).searchParams.get("T")||"":""})();
@@ -259,13 +279,13 @@ let j=await(await F(A+"bridge/job?v="+V+"&k="+K)).json();
 if(!j.requests||!j.requests.length){const m=decodeURIComponent(location.pathname).match(/sr:match:\d+/);
 if(!m&&!sr.length){say(j.message||"nothing to fetch. Choose something in CodeMatch first.");return}
 j={id:"",requests:m?[{label:"this game",url:location.origin+"/api/gh/factsCenter/event?productId=3&eventId="+encodeURIComponent(m[0])}]:[]}}
-let ok=0,bad=0,idx=0,done=0;const R=[...j.requests,...sr];
+let ok=0,bad=0,srSkipped=0,idx=0,done=0;const R=[...j.requests,...sr];
 const worker=async()=>{while(idx<R.length){const i=idx++,q=R[i];say((++done)+" of "+R.length+": "+q.label);
 try{
 let url=q.url;
 if(q.sr_gismo&&srToken&&!url.includes("?T="))url=url+(url.includes("?")?"&":"?")+"T="+srToken;
 const isSr=url.includes("lmt.fn.sportradar.com");
-if(q.sr_gismo&&!srToken){bad++;if(idx<R.length)await new Promise(s=>setTimeout(s,P));continue}
+if(q.sr_gismo&&!srToken){srSkipped++;if(idx<R.length)await new Promise(s=>setTimeout(s,P));continue}
 const r=await F(url,isSr?{}:(q.body?{method:"POST",credentials:"include",headers:{...H,"content-type":"application/json"},body:q.body}:{credentials:"include",headers:H}));
 const t=await r.text();
 if(!r.ok){bad++;await post("bridge/import?job="+j.id+"&refused="+r.status+"&label="+encodeURIComponent(q.label),t.slice(0,300))}
@@ -278,7 +298,7 @@ ok++}catch(e){bad++}
 if(idx<R.length)await new Promise(s=>setTimeout(s,P))}};
 await Promise.all(Array.from({length:Math.min(C,R.length)},worker));
 const s=await(await post("bridge/done?job="+j.id+"&failed="+bad,"")).json();
-say("done. "+s.summary+(bad?" "+bad+" request"+(bad>1?"s":"")+" failed.":"")+" Go back to the CodeMatch tab.")}
+say("done. "+s.summary+(bad?" "+bad+" request"+(bad>1?"s":"")+" failed.":"")+(srSkipped?" (Open a match Statistics tab to also grab Sportradar team stats.)":"")+" Go back to the CodeMatch tab.")}
 catch(e){keep=30000;say("couldn't reach the app at "+A+". Is CodeMatch running on this computer? If the browser asks to access devices on your local network, choose Allow. ("+e.message+")")}
 finally{f.remove();setTimeout(()=>b.remove(),keep)}})();"""
 
