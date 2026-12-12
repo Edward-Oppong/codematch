@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="150" viewBox="0 0 920 150" role="img" aria-label="Balanced Odds Zones">
+  <rect width="920" height="150" rx="14" fill="#ffffff" stroke="#dde2dc"/>
+  <text x="24" y="32" font-family="system-ui,-apple-system,Segoe UI,sans-serif" font-size="15" font-weight="700" fill="#16211c">Odds Zones &amp; Balanced Value Singles Spectrum (No Single-Odds Bias)</text>
+
+  <g transform="translate(24,48)">
+    <rect width="206" height="80" rx="10" fill="#f2f4f1" stroke="#4a5650"/>
+    <text x="14" y="26" font-family="system-ui,sans-serif" font-size="13" font-weight="700" fill="#4a5650">Very Short (&lt; 1.10)</text>
+    <text x="14" y="45" font-family="system-ui,sans-serif" font-size="12" fill="#16211c">Implied &gt; 90.9%</text>
+    <text x="14" y="64" font-family="system-ui,sans-serif" font-size="11" fill="#4a5650">Tail risk; low yield vs margin</text>
+  </g>
+  <g transform="translate(246,48)">
+    <rect width="206" height="80" rx="10" fill="#e4f1e8" stroke="#276c44"/>
+    <text x="14" y="26" font-family="system-ui,sans-serif" font-size="13" font-weight="700" fill="#276c44">Lower Risk (1.10–1.49)</text>
+    <text x="14" y="45" font-family="system-ui,sans-serif" font-size="12" fill="#16211c">Implied 67.1%–90.9%</text>
+    <text x="14" y="64" font-family="system-ui,sans-serif" font-size="11" fill="#276c44">Double Chance, DNB, Over 1.5</text>
+  </g>
+  <g transform="translate(468,48)">
+    <rect width="206" height="80" rx="10" fill="#f7ecd6" stroke="#875709"/>
+    <text x="14" y="26" font-family="system-ui,sans-serif" font-size="13" font-weight="700" fill="#875709">Medium (1.50–1.99)</text>
+    <text x="14" y="45" font-family="system-ui,sans-serif" font-size="12" fill="#16211c">Implied 50.3%–66.7%</text>
+    <text x="14" y="64" font-family="system-ui,sans-serif" font-size="11" fill="#875709">BTTS, Asian Lines, O/U 2.5</text>
+  </g>
+  <g transform="translate(690,48)">
+    <rect width="206" height="80" rx="10" fill="#f6e1dd" stroke="#a33a2b"/>
+    <text x="14" y="26" font-family="system-ui,sans-serif" font-size="13" font-weight="700" fill="#a33a2b">Higher Risk (2.00+)</text>
+    <text x="14" y="45" font-family="system-ui,sans-serif" font-size="12" fill="#16211c">Implied &lt; 50.0%</text>
+    <text x="14" y="64" font-family="system-ui,sans-serif" font-size="11" fill="#a33a2b">1X2 Value, Handicap, Props</text>
+  </g>
+</svg>

@@ -1,6 +1,10 @@
 # CodeMatch Design System & Architectural Specification
 
-> **Design Philosophy:** CodeMatch is an honest quantitative auditor for sports betting accumulators and value singles. Its single mission is to strip away bookmaker marketing and reveal what a bet really costs: exact compounded house edge, joint probabilities, and fair pricing. The visual language spends its boldness in one place — the **Chance Hero** on code reviews — while maintaining an institutional, distraction-free aesthetic: a calm pitch-green on chalk-white, tabular typography with right-aligned numbers, and visual hierarchy applied strictly to actionable decisions.
+<p align="center">
+  <img src="docs/images/palette.svg" alt="CodeMatch Semantic Color System" width="100%" />
+</p>
+
+> **Design Philosophy:** CodeMatch is an honest quantitative auditor for sports betting accumulators and value singles. Its single mission is to strip away bookmaker marketing and reveal what a bet really costs: exact compounded house edge, joint probabilities, reasoned fair odds, and safer/better-odds alternatives. The visual language spends its boldness in one place — the **Chance Hero** on code reviews — while maintaining an institutional, distraction-free aesthetic: a calm pitch-green on chalk-white, tabular typography with right-aligned numbers, and visual hierarchy applied strictly to actionable decisions.
 
 ---
 
@@ -82,14 +86,18 @@ sequenceDiagram
     participant SB as SportyBet Live Web App
     participant DB as SQLite Storage (WAL Mode)
 
-    User->>UI: Clicks "Fetch League / Code"
-    UI->>User: Generates job payload & opens SportyBet tab
-    User->>SB: Navigates to target league / code page
-    User->>BM: Clicks "CodeMatch" on Bookmarks Bar
-    BM->>SB: Reads live DOM / JSON markets state
-    BM->>UI: Posts authenticated payload with secret token (CORS/Origin check)
-    UI->>DB: Parses markets, checks overround & saves to SQLite
-    UI-->>User: Renders live audit with instant calculations
+    subgraph Client ["Client Browser (SportyBet)"]
+        SB["SportyBet Web + Sportradar Widget"]
+    end
+    User->>UI: Clicks "Fetch League / Game / Code"
+    UI->>User: Opens SportyBet match/home tab & queues job
+    User->>BM: Clicks "CodeMatch v6" on Bookmarks Bar
+    BM->>SB: Reads live JSON markets + Sportradar ?T= token
+    BM->>UI: Posts payload + sr_token (CORS/Origin check)
+    UI->>BM: Auto-queues Sportradar form, H2H & standings
+    BM->>UI: Streams Sportradar GISMO responses back
+    UI->>DB: Saves markets, stats, overround & price history
+    UI-->>User: Renders Reasoning, Balanced Singles & Cured Slips
 ```
 
 ---
@@ -116,6 +124,10 @@ All design tokens are defined on `:root` and automatically adapt between Light M
 
 ### Acca Toxicity Color Scale
 
+<p align="center">
+  <img src="docs/images/toxicity-grades.svg" alt="Acca Toxicity Color Scale and Grade F to B Cure" width="100%" />
+</p>
+
 The Toxicity Grade measures the compounded margin extracted by the bookmaker ($1 - \prod(1 - m_i)$):
 
 | Grade | Margin Retained | Swatch | Badge Color (Light) | Badge Color (Dark) | Quantitative Meaning |
@@ -130,7 +142,11 @@ The Toxicity Grade measures the compounded margin extracted by the bookmaker ($1
 
 ### Odds Zone Palette
 
-Odds zones provide an instant visual reference of implied probability:
+<p align="center">
+  <img src="docs/images/odds-zones.svg" alt="CodeMatch Odds Zone Palette" width="100%" />
+</p>
+
+Odds zones provide an instant visual reference of implied probability and prevent single-odds clustering in Value Singles (`interleave_by_zone`):
 
 | Zone | Odds Range | Implied Prob | Light Text / Bg | Dark Text / Bg | Description |
 |---|:---:|:---:|---|---|---|

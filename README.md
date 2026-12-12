@@ -1,12 +1,30 @@
-# CodeMatch `v3.0`
+# CodeMatch `v6.0`
 
-**Quantitative Sports Odds Analytics & Accumulator Optimization Platform**
+<p align="center">
+  <img src="docs/images/codematch-hero.jpg" alt="CodeMatch Quantitative Sports Odds Analytics Banner" width="100%" />
+</p>
 
-CodeMatch is a quantitative sports-odds analytics and accumulator auditing platform. It analyzes bookmaker overrounds, performs outcome-based probability analysis for supported market combinations, flags high-margin accumulator legs, and constructs high-estimated-probability parlays and value singles under configurable odds constraints.
+<p align="center">
+  <img src="https://img.shields.io/badge/Version-6.0-1f6b4a?style=for-the-badge" alt="Version 6.0" />
+  <img src="https://img.shields.io/badge/Python-3.12-16211c?style=for-the-badge&logo=python&logoColor=6fcf9f" alt="Python 3.12" />
+  <img src="https://img.shields.io/badge/Flask-3.0+-276c44?style=for-the-badge&logo=flask&logoColor=white" alt="Flask" />
+  <img src="https://img.shields.io/badge/SQLite-WAL%20Mode-4a5650?style=for-the-badge&logo=sqlite&logoColor=white" alt="SQLite WAL" />
+  <img src="https://img.shields.io/badge/Tests-41%20Suites%20%7C%20229%20Cases-1f6b4a?style=for-the-badge" alt="Pytest Suite" />
+</p>
 
-Rather than offering ungrounded "tips", CodeMatch applies quantitative analysis — **Kelly-based stake calculation, historical CLV tracking, combinatorial knapsack search, and time-staggered accumulator construction** — to model expected return and minimize compounded house drag.
+**Quantitative Sports Odds Analytics, SportyBet-Native Reasoning & Accumulator Optimization Platform**
 
-Data ingestion operates client-side via a zero-dependency browser bookmarklet (**CodeMatch Bridge**) authenticated with constant-time token verification (`CODEMATCH_ALLOWED_HOSTS` controls host authorization locally, and should be scoped to your domain in cloud deployments).
+CodeMatch is a quantitative sports-odds analytics and accumulator auditing platform for **Football & Basketball**. It analyzes bookmaker overrounds, combines live SportyBet odds with Sportradar GISMO statistics and implied Dixon–Coles/Gaussian math (`reasoning.py`), performs outcome-based probability and dominance checks (`markets.py`), cures Grade F toxic slips into Grade B/A tickets (`codes.py`), and surfaces balanced Value Singles without single-odds bias.
+
+Rather than offering ungrounded "tips", CodeMatch applies quantitative analysis — **SportyBet-native stats + math synthesis, Quarter-Kelly stake sizing, historical CLV tracking, combinatorial knapsack search, and return-preserving Code Surgery** — to model expected return and eliminate compounded house drag.
+
+Data ingestion operates client-side via a zero-dependency browser bookmarklet (**CodeMatch Bridge v6**) with constant-time token verification, automatic Sportradar GISMO token caching (`sr_token`), and league/game stats sync.
+
+---
+
+<p align="center">
+  <img src="docs/images/reasoning-architecture.jpg" alt="CodeMatch v6.0 Reasoning and Code Surgeon Pipeline" width="100%" />
+</p>
 
 ---
 
@@ -16,40 +34,43 @@ Data ingestion operates client-side via a zero-dependency browser bookmarklet (*
 - **Data Persistence:** SQLite3 with Write-Ahead Logging (`PRAGMA journal_mode=WAL`), memory temp stores, and fast local queries across imported leagues.
 - **Frontend:** Pure HTML5, Jinja2, Vanilla CSS3 (custom design system with light/night pitch dark mode, zero frontend frameworks or heavy dependencies).
 - **Security:** Host authorization (`ALLOWED_HOSTS`), DNS rebinding mitigation, origin validation, CSRF protections, and client-side bridge token checks.
-- **Quality Assurance:** Automated unit and integration test suite (`pytest`, 192+ tests covering market logic, brute-force optimizer checks, security, UI routes, independent prediction, backtesting, and EV detection).
-- **Independent Prediction Engine:** Elo ratings and Dixon-Coles Poisson model (`app/analysis/elo.py`, `app/analysis/dc_model.py`) produce match-outcome probabilities derived independently of bookmaker prices, enabling genuine `EV = p×O − 1` value detection.
-- **Historical Data Foundation:** `football-data.co.uk` CSV importer (`app/sources/football_data/`) with idempotent upserts, 12 leagues, and a leak-free chronological feature store (`app/analysis/features.py`).
-- **Walk-Forward Backtesting:** Chronological hold-out backtester (`app/analysis/backtest.py`) with incremental O(N) Elo, Brier score, log-loss, Brier Skill Score, flat ROI, and max drawdown — no look-ahead bias.
-- **Correlation-Aware Accumulators:** `app/analysis/acca.py` detects same-match contradictions and DC-score-matrix correlations before combining legs, with an EV ≥ 0.02 and total odds ≤ 15× cap.
+- **Quality Assurance:** Automated unit and integration test suite (`pytest`, 41 test modules / 229 test cases covering market logic, SportyBet reasoning, Grade F curing, bridge v6, security, UI routes, independent prediction, backtesting, and EV detection).
+- **SportyBet-Native Reasoning Engine (`app/analysis/reasoning.py`):** Works directly on what is pulled from SportyBet (live odds, de-vigged anchors, steam, Code Hub consensus, settled calibration, and Sportradar form/goals/BTTS/O2.5/H2H/venue standings) — zero external CSV or API key required. Surfaces `fair_odds`, `reasoned_ev`, verdicts (`STRONG`, `GOOD`, `NEUTRAL`, `CAUTION`, `AVOID`), and same-match `Safer Value` / `Better Odds` upgrades (`find_better_alternative`).
+- **Unified Pre-Selection & Zero Duplicates (`dedupe_by_game`, `interleave_by_zone`):** Value Singles (`/leagues/singles`, `/basketball/singles`) and `/models/` analyze all eligible candidates per match *before* picking 1 selection per game (`event_id` + normalized `(home, away, start_ms)`), using odds-neutral scoring and balanced interleaving across `Lower Risk`, `Medium`, and `Higher Risk` zones.
+- **Grade-Upgrading Code Surgeon (`cure_code` in `app/analysis/codes.py`):** Two-stage surgery (return-preserving leg swaps + compounded house-drag trimming) that upgrades Grade F/D/C slips to **Grade B+** (`<=20%` cut) or **Grade A** (`<=10%` cut).
+- **Independent Prediction Engines (Football & Basketball):** Elo ratings and Dixon-Coles Poisson (`elo.py`, `dc_model.py`) plus Basketball possession/rating/Elo models (`bb_rating.py`, `bb_elo.py`, `bb_backtest.py`, `basketball_model.py`), with `football-data.co.uk` & ESPN importers and walk-forward chronological backtesting (`backtest.py`).
 
 ### System Architecture Diagram
 
 ```mermaid
 flowchart TD
     subgraph Client ["Client Browser Environment"]
-        SB["SportyBet Web Platform"]
-        BM["CodeMatch Bookmarklet (Bridge)"]
-        SB -->|Extract DOM / Live Odds JSON| BM
+        SB["SportyBet Web + Sportradar Widget"]
+        BM["CodeMatch Bookmarklet (Bridge v6)"]
+        SB -->|Odds JSON + Sportradar GISMO Token| BM
     end
 
     subgraph Security ["Security & Verification Perimeter"]
         AUTH["Constant-time Token Validator"]
         REBIND["Host & DNS Rebinding Filter"]
+        SRTOK["Short-lived Sportradar Token Cache"]
         BM -->|HTTP POST with Secret Key| AUTH
         AUTH --> REBIND
+        REBIND --> SRTOK
     end
 
     subgraph Core ["CodeMatch Analytics Platform (Python 3.12 / Flask)"]
         INGEST["Bridge Ingestion API (/bridge)"]
         REBIND --> INGEST
-        PARSER["Odds, Margin & Joint Probability Parser"]
+        PARSER["Odds, Margin & Sportradar Parser"]
         INGEST --> PARSER
 
         subgraph Engines ["Algorithmic Decision Engines"]
-            PB["Parlay Suite: Knapsack Optimizer"]
-            SURG["Batch Code Surgeon & Toxicity Grader"]
-            VAL["Value Singles: Sharp Signal (Steam + Poisson + Cal + Kelly)"]
-            CLV["CLV Tracker, Wilson Calibration & Rollover Ladder"]
+            REASON["SportyBet Reasoning & Better-Odds Engine"]
+            PB["Parlay Suite: Knapsack & Round-Robin"]
+            SURG["Code Surgeon: Grade F -> Grade B/A Cure"]
+            VAL["Balanced Value Singles (Odds-Neutral + Kelly)"]
+            CLV["CLV Tracker, Wilson Calibration & Rollover"]
         end
 
         PARSER --> Engines
@@ -61,35 +82,53 @@ flowchart TD
         Engines <--> DB
     end
 
-    subgraph UI ["User Interface Layer (Vanilla HTML5 / CSS3 & Modern Sidebar)"]
-        SIDEBAR["Persistent Sidebar Navigation (Hunt, Slip Lab, Games, Track, System)"]
+    subgraph UI ["User Interface Layer (Jinja2 & Custom CSS Tokens)"]
+        SIDEBAR["Persistent Sidebar Navigation"]
         DOCK["Sticky Floating Booking Dock"]
-        STEPPER["4-Step Betting Workflow"]
+        STEPPER["4-Step Betting Pipeline"]
         QUEUE["1-Click Code Dispatcher"]
         Engines --> UI
         QUEUE -.->|Dispatch Optimized Slips| BM
     end
+
+    style Client fill:#f2f4f1,stroke:#4a5650,color:#16211c
+    style Security fill:#fef7e8,stroke:#b57a1e,color:#16211c
+    style Core fill:#ffffff,stroke:#1f6b4a,color:#16211c
+    style Engines fill:#e2efe7,stroke:#1f6b4a,color:#16211c
+    style Storage fill:#e4f1e8,stroke:#276c44,color:#16211c
+    style UI fill:#f2f4f1,stroke:#1f6b4a,color:#16211c
 ```
 
 ---
 
 ## Visual Design System & Quantitative Cues
 
-CodeMatch relies on strict semantic colors to communicate quantitative reality to the bettor:
+CodeMatch uses strict semantic colors across Light (`Chalk White`) and Dark (`Night Pitch`) themes to communicate quantitative reality at a glance:
 
-### 1. Acca Toxicity Color Matrix
-Visualizes the compounded house cut ($1 - \prod(1 - m_i)$) extracted from accumulator slips:
+<p align="center">
+  <img src="docs/images/palette.svg" alt="CodeMatch Color Token Palette and Verdict Badges" width="100%" />
+</p>
 
-| Grade | Compounded Margin | Visual Badge | Status Meaning |
+### 1. Acca Toxicity Color Matrix & Code Surgeon Cure
+Visualizes the compounded house cut ($1 - \prod(1 - m_i)$) and how `cure_code` upgrades toxic Grade F slips:
+
+<p align="center">
+  <img src="docs/images/toxicity-grades.svg" alt="Accumulator Toxicity Grades A through F and Surgeon Cure" width="100%" />
+</p>
+
+| Grade | Compounded Margin | Retained Value | Status Meaning |
 |:---:|:---:|:---:|---|
-| **Grade A** | $< 10\%$ | <kbd style="background:#e4f1e8;color:#276c44;padding:2px 8px;border-radius:12px;font-weight:bold;">Grade A</kbd> | **Elite / Ultra-Low Drag:** Compounded return $>90\%$. Institutional parlay standard. |
-| **Grade B** | $10\% - 20\%$ | <kbd style="background:#eaf5ee;color:#2d8a56;padding:2px 8px;border-radius:12px;font-weight:bold;">Grade B</kbd> | **Moderate Drag:** Typical for 2–3 sharp selections. |
-| **Grade C** | $20\% - 35\%$ | <kbd style="background:#fef7e8;color:#b57a1e;padding:2px 8px;border-radius:12px;font-weight:bold;">Grade C</kbd> | **High Drag:** Compounded house edge eats over a quarter of wager value. |
-| **Grade D** | $35\% - 55\%$ | <kbd style="background:#fbeee9;color:#c24b2b;padding:2px 8px;border-radius:12px;font-weight:bold;">Grade D</kbd> | **Severe Drag:** Bookmaker keeps up to 55% of stake before matches kick off. |
-| **Grade F** | $> 55\%$ | <kbd style="background:#f6e1dd;color:#a33a2b;padding:2px 8px;border-radius:12px;font-weight:bold;">Grade F</kbd> | **Toxic:** House extracts over half the ticket value. Actionable for Code Surgeon. |
+| **Grade A** | $< 10\%$ | $\ge 90\%$ | **Elite / Ultra-Low Drag:** Sharp parlay standard. |
+| **Grade B** | $10\% - 20\%$ | $80\% - 90\%$ | **Moderate Drag:** Default Code Surgeon target (`?cure=B`). |
+| **Grade C** | $20\% - 35\%$ | $65\% - 80\%$ | **High Drag:** Compounded house edge eats up to 35% of stake. |
+| **Grade D** | $35\% - 55\%$ | $45\% - 65\%$ | **Severe Drag:** Bookmaker keeps up to 55% before kickoff. |
+| **Grade F** | $> 55\%$ | $< 45\%$ | **Toxic:** House extracts over half the ticket value. Target for Code Surgeon. |
 
-### 2. Odds Zones & Risk Spectrum
-Categorizes selections by bookmaker implied probability:
+### 2. Odds Zones & Balanced Value Singles Spectrum
+
+<p align="center">
+  <img src="docs/images/odds-zones.svg" alt="CodeMatch Balanced Odds Zones" width="100%" />
+</p>
 
 | Zone | Odds Range | Implied Chance | Color Code | Characteristics |
 |---|:---:|:---:|:---:|---|
@@ -148,18 +187,20 @@ Builds slips algorithmically using four selection strategies:
   - *Core-Satellite System:* Conservative match selections balanced by targeted alternative lines.
 - **Round-Robin & Systems Generator:** Combinatorial expansion ($\binom{N}{2}, \binom{N}{3}$, etc.) into Doubles, Trebles, and system covers with break-even scenario modeling.
 
-### 2. Global Batch Code Surgeon & Multi-Code Audit (`/codes/batch-surgeon`)
+### 2. Global Batch Code Surgeon & Grade-Upgrading Cure (`/codes/batch-surgeon`)
 Under the independent-leg expected-return model, multi-leg accumulators compound bookmaker margin ($1 - \prod (1 - m_i)$). For example, a 10-leg slip where each leg carries an 8% margin has an estimated expected payout of **43.4%** per unit staked (an estimated expected loss of **56.6%**).
-- **Toxicity Grading:** Scans all saved booking codes and grades them from **Grade A** (low margin) to **Grade F** (high estimated expected drag).
-- **Automated Leg Curing:** Detects individual high-drag legs (house margin $>9\%$ or win probability $<50\%$) and swaps them for safer, higher-probability alternatives on the same match (e.g. replacing a high-variance Correct Score with Double Chance or Alternative Total) while maintaining code integrity.
-- **Joint Probability Boost:** Computes before-and-after independence-based win probability increases and dispatches cured codes back to SportyBet in 1 click.
+- **Toxicity Grading:** Scans all saved booking codes and grades them from **Grade A** (low margin) to **Grade F** (high compounded drag).
+- **Return-Preserving Leg Curing & Drag Trimming (`cure_code`):** Upgrades Grade F/D/C slips to **Grade B+** (default) or **Grade A**:
+  1. Replaces toxic legs (`ret < 0.92`) with higher-return / safer alternatives on the same match (scanning both safer coverage picks and clean modeled markets).
+  2. Trims excess high-drag legs when compounded house edge keeps the ticket below the target grade, surfacing both swapped and trimmed modifications.
+- **Joint Probability Boost:** Computes before-and-after win probability and toxicity grade improvements (`Grade F → Grade B/A`) and dispatches cured codes back to SportyBet in 1 click.
 
-### 3. Value Singles Scanner & EV Scanner (`/leagues/singles`, `/models/`)
-Finds single-match markets where bookmaker overround is minimal (highest expected return / back per 1 staked):
-- **Multi-factor sorting:** **Sharp Signal**, **Highest Chance**, **Smallest House Margin**, **Highest Odds**, and **Soonest Kick-off**.
-- Advanced market filters: Handicap, Corners, Bookings, GG/NG, Halves, and Totals.
+### 3. Balanced Value Singles & SportyBet-Native EV Scanner (`/leagues/singles`, `/models/`)
+Finds single-match selections across all imported games where expected value and house margin are strongest:
+- **Unified Pre-Selection & Zero Duplicates:** Evaluates all eligible picks across each game *before* selecting 1 pick per match (`dedupe_by_game`), preventing duplicate games with conflicting odds.
+- **Odds-Neutral Ranking & Balanced Zone Mix (`by=reasoned`):** Ranks by `reasoned_ev`, house return, confidence, steam, and calibration without `1.15` short-odds bias, and interleaves picks across **Lower Risk**, **Medium**, and **Higher Risk** zones (`interleave_by_zone`) unless filtered to a specific Odds Zone.
 - **Quarter-Kelly Stake Calculation:** `f* = 0.25 × (bp − q) / b`
-- **Independent EV Scanner (`/models/`):** When historical data has been imported, the EV scanner flags 1X2, O/U 2.5, and BTTS selections where `EV = p×O − 1 > 0` using the platform's own Elo/DC probabilities — not bookmaker-derived prices.
+- **SportyBet-Native & Historical EV Scanner (`/models/`):** Displays **SportyBet-Native Reasoned Picks** out-of-the-box (no CSV required) alongside independent Elo/DC +EV scans when historical data is imported.
 
 ### 4. Closing Line Value (CLV) & Personal Calibration Engine (`/results/`)
 - **Closing Line Value (CLV) Tracker:** Compares placed odds against the last recorded odds before kickoff to evaluate price quality over time.
@@ -486,34 +527,42 @@ app/
   config.py             database path and upload limits
   db.py                 schema, upgrades from older databases (incl. v3.0 historical tables)
   store.py              saving and loading games, codes, price history, each game's priced picks
-  sources/sportybet/    the only part that knows about SportyBet
-    parse.py            reads its responses
-    snippets.py         what each fetch asks SportyBet for: the console code and the CodeMatch button
-    importer.py         uploads, pastes, HAR files
-  sources/football_data/  football-data.co.uk CSV importer (12 leagues, gzip, idempotent)
+  sources/
+    sportybet/          SportyBet parser, bridge v6 bookmarklet & console snippets, importer
+    sportradar/         Sportradar GISMO stats parser (form, H2H, standings, match metadata)
+    football_data/      football-data.co.uk CSV importer (12 leagues, gzip, idempotent)
+    espn/               ESPN football boxscore & recent results importer
+    basketball_data/    Basketball historical & ESPN boxscore/injury importer
   analysis/             pure computation, independent of the source
+    reasoning.py        SportyBet-native reasoning engine, better-odds alternatives, zone balancing & dedupe
     markets.py          which scorelines each pick wins on
-    alternatives.py     safer and riskier picks
+    alternatives.py     safer and riskier picks + pricing consistency check
     picks.py            odds zones, one pick per game, accumulator maths
-    codes.py            booking-code review, same-game legs, raising the chance
+    codes.py            booking-code review, same-game legs, Grade F -> B/A cure_code
     settle.py           settling legs from final scores, money in and out, checking chances
     compare.py          code similarity and clusters
     consensus.py        fixtures shared across codes, common-ground picks
     target.py           the highest-chance code for a given total odds (and a maximum number of selections)
+    parlay_builder.py   Target Odds & Round-Robin parlay builder
+    flow.py             unified candidate normalization & optimization flow
     bettypes.py         bet types for the screener, reliable chances, whole-market margins
-    features.py         leak-free chronological feature store for historical matches
+    features.py         leak-free feature store + enriched Sportradar form/H2H/standings context
     elo.py              independent Elo ratings with home advantage and goal-diff K-factor
     dc_model.py         Dixon-Coles attack/defense model (time-decay, Empirical-Bayes, rest-day adj.)
+    poisson.py          implied Dixon-Coles Poisson model from SportyBet 1X2 + O/U 2.5
+    basketball.py       basketball market masks & pricing
+    basketball_model.py implied Gaussian model for basketball spreads & totals
+    bb_rating.py        basketball offensive/defensive/pace rating model
+    bb_elo.py           basketball Elo ratings & home advantage
+    bb_backtest.py      basketball walk-forward chronological backtester
     value.py            EV = p×O − 1 value detection with market-prior shrinkage and Kelly sizing
     acca.py             correlation-aware accumulator builder with contradiction detection
     backtest.py         walk-forward chronological backtester (Brier, log-loss, ROI, drawdown)
-  routes/               one file per section: codes, leagues, games, results, imports, models
-                        bridge.py: the CodeMatch button's link to the app
-                        models.py: /models/ blueprint (import, backtest, EV scanner)
-  templates/            the pages
-    models/index.html   Models & Backtest UI
+  routes/               codes, leagues, games, results, imports, models, basketball, rollover, bridge
+  templates/            Jinja2 templates & Light/Night Pitch UI
   static/css/           styles (light and dark)
-tests/                  pytest suite — 192 tests (market models, prediction, backtesting, UI)
+docs/images/            README/DESIGN visual banners, architecture infographics, and SVG palette cards
+tests/                  pytest suite — 41 test modules, 229 tests
 scripts/analyse_game.py look at one saved game from the command line
 data/                   the database (not committed)
 ```

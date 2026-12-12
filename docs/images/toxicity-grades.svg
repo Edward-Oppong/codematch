@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="210" viewBox="0 0 920 210" role="img" aria-label="Acca Toxicity Grades and Code Surgeon Cure">
+  <rect width="920" height="210" rx="14" fill="#ffffff" stroke="#dde2dc"/>
+  <text x="24" y="32" font-family="system-ui,-apple-system,Segoe UI,sans-serif" font-size="15" font-weight="700" fill="#16211c">Accumulator Toxicity Scale &amp; Code Surgeon Cure (Grade F → Grade B/A)</text>
+
+  <!-- Grades A to F -->
+  <g transform="translate(24,48)">
+    <rect width="166" height="72" rx="10" fill="#e4f1e8" stroke="#276c44"/>
+    <text x="14" y="26" font-family="system-ui,sans-serif" font-size="14" font-weight="800" fill="#276c44">Grade A</text>
+    <text x="14" y="44" font-family="system-ui,sans-serif" font-size="12" fill="#16211c">Retained &ge; 90%</text>
+    <text x="14" y="60" font-family="system-ui,sans-serif" font-size="11" fill="#276c44">Elite (&lt;10% house cut)</text>
+  </g>
+  <g transform="translate(200,48)">
+    <rect width="166" height="72" rx="10" fill="#eaf5ee" stroke="#2d8a56"/>
+    <text x="14" y="26" font-family="system-ui,sans-serif" font-size="14" font-weight="800" fill="#2d8a56">Grade B</text>
+    <text x="14" y="44" font-family="system-ui,sans-serif" font-size="12" fill="#16211c">Retained 80%–90%</text>
+    <text x="14" y="60" font-family="system-ui,sans-serif" font-size="11" fill="#2d8a56">Clean (10%–20% cut)</text>
+  </g>
+  <g transform="translate(376,48)">
+    <rect width="166" height="72" rx="10" fill="#fef7e8" stroke="#b57a1e"/>
+    <text x="14" y="26" font-family="system-ui,sans-serif" font-size="14" font-weight="800" fill="#b57a1e">Grade C</text>
+    <text x="14" y="44" font-family="system-ui,sans-serif" font-size="12" fill="#16211c">Retained 65%–80%</text>
+    <text x="14" y="60" font-family="system-ui,sans-serif" font-size="11" fill="#b57a1e">High Drag (20%–35%)</text>
+  </g>
+  <g transform="translate(552,48)">
+    <rect width="166" height="72" rx="10" fill="#fbeee9" stroke="#c24b2b"/>
+    <text x="14" y="26" font-family="system-ui,sans-serif" font-size="14" font-weight="800" fill="#c24b2b">Grade D</text>
+    <text x="14" y="44" font-family="system-ui,sans-serif" font-size="12" fill="#16211c">Retained 45%–65%</text>
+    <text x="14" y="60" font-family="system-ui,sans-serif" font-size="11" fill="#c24b2b">Severe Drag (35%–55%)</text>
+  </g>
+  <g transform="translate(728,48)">
+    <rect width="168" height="72" rx="10" fill="#f6e1dd" stroke="#a33a2b"/>
+    <text x="14" y="26" font-family="system-ui,sans-serif" font-size="14" font-weight="800" fill="#a33a2b">Grade F</text>
+    <text x="14" y="44" font-family="system-ui,sans-serif" font-size="12" fill="#16211c">Retained &lt; 45%</text>
+    <text x="14" y="60" font-family="system-ui,sans-serif" font-size="11" fill="#a33a2b">Toxic (&gt;55% house cut)</text>
+  </g>
+
+  <!-- Surgeon Flow Bar -->
+  <g transform="translate(24,134)">
+    <rect width="872" height="56" rx="10" fill="#f2f4f1" stroke="#dde2dc"/>
+    <rect x="14" y="13" width="136" height="30" rx="15" fill="#f6e1dd" stroke="#a33a2b"/>
+    <text x="82" y="33" text-anchor="middle" font-family="system-ui,sans-serif" font-size="12" font-weight="700" fill="#a33a2b">Grade F (12 legs)</text>
+    <text x="166" y="33" font-family="system-ui,sans-serif" font-size="14" font-weight="700" fill="#4a5650">&rarr;</text>
+    <rect x="190" y="11" width="236" height="34" rx="8" fill="#ffffff" stroke="#1f6b4a"/>
+    <text x="308" y="32" text-anchor="middle" font-family="system-ui,sans-serif" font-size="12" font-weight="600" fill="#16211c">1. Swap Toxic Legs (Higher Ret)</text>
+    <text x="440" y="33" font-family="system-ui,sans-serif" font-size="14" font-weight="700" fill="#4a5650">&rarr;</text>
+    <rect x="464" y="11" width="224" height="34" rx="8" fill="#ffffff" stroke="#1f6b4a"/>
+    <text x="576" y="32" text-anchor="middle" font-family="system-ui,sans-serif" font-size="12" font-weight="600" fill="#16211c">2. Trim Compounded Drag</text>
+    <text x="702" y="33" font-family="system-ui,sans-serif" font-size="14" font-weight="700" fill="#4a5650">&rarr;</text>
+    <rect x="724" y="13" width="134" height="30" rx="15" fill="#e4f1e8" stroke="#276c44"/>
+    <text x="791" y="33" text-anchor="middle" font-family="system-ui,sans-serif" font-size="12" font-weight="700" fill="#276c44">Grade B / A Cured</text>
+  </g>
+</svg>

@@ -69,14 +69,18 @@ Each has a test that fails on the old code.
 - **The bundled league names** are Sportradar tournament ids as commonly used (17 Premier League, 8 LaLiga, 21 EFL Cup,
   217 DFB Pokal and so on). The league list from SportyBet overrides them when fetched.
 
-## Verification & Quantitative Engine Audit (November 2026)
+## Verification & Quantitative Engine Audit
+
+<p align="center">
+  <img src="docs/images/toxicity-grades.svg" alt="Toxicity Scale and Grade F Cure Audit" width="100%" />
+</p>
 
 ```mermaid
 flowchart LR
-    A["Raw SportyBet DOM/JSON\n(1,342 Markets)"] --> B["Overround Audit\n(Margin sum = 1.05)"]
-    B --> C["Market Consistency\n(Sum P = 1.000)"]
-    C --> D["Quantitative Test Suite\n(168 Tests Passing)"]
-    D --> E["Zero-Defect Sign-off\n(Production Ready)"]
+    A["Raw SportyBet JSON + Sportradar GISMO"] --> B["Overround & Consistency Audit"]
+    B --> C["Reasoning + Pre-Selection Dedupe"]
+    C --> D["Grade F -> B/A Code Surgeon"]
+    D --> E["Pytest Verification Suite"]
 
     style A fill:#f2f4f1,stroke:#4a5650,color:#16211c
     style B fill:#e2efe7,stroke:#1f6b4a,color:#16211c
@@ -87,9 +91,9 @@ flowchart LR
 
 | Component | Mathematical / Technical Basis | Test Verification | Status |
 |---|---|---|:---:|
-| **Custom Parlay Builder Suite** | • Target Odds: dynamic programming & greedy knapsack maximizing $\prod P(leg)$<br>• Time-Staggered: chronological kickoff intervals $\ge 90$ mins ensuring cashout hedging<br>• Zone Portfolio: Barbell (80% banker / 20% value) & Core-Satellite risk allocations<br>• Round-Robin: exact permutation combinatorics $\binom{N}{k}$ for partial cover | `tests/test_parlay_builder.py` | `PASSED` |
-| **Batch Code Surgeon & Audit** | • Compounded margin drag formula: $1 - \prod (1 - m_i)$<br>• Toxicity scoring: identifying individual legs where house edge $> 9\%$ or win prob $< 50\%$<br>• Automated leg replacement: finds safest equivalent market on same match with minimal margin drag | `tests/test_batch_surgeon.py` | `PASSED` |
-| **Value Singles Scanner** | • Expected return ranking: $E[R] = \text{odds} \times P(\text{win}) + 1.0 \times P(\text{refund})$<br>• Quarter-Kelly bankroll sizing: $f^* = 0.25 \times \frac{b p - q}{b}$ avoiding aggressive drawdown<br>• Multi-market coverage: Handicap, Corners, Bookings, GG/NG, Halves, Totals | `tests/test_value_singles.py`, `tests/test_bankroll.py` | `PASSED` |
-| **Closing Line Value (CLV)** | • Logarithmic and percentage edge vs bookmaker closing price: $\text{CLV} = \frac{\text{odds}_{\text{placed}}}{\text{odds}_{\text{closing}}} - 1$<br>• Empirical proof of positive expectation independent of short-term variance | `tests/test_bankroll.py` | `PASSED` |
-| **Personal Calibration Engine** | • 95% Wilson score confidence interval around empirical win rate<br>• Minimum sample threshold ($N \ge 50$) preventing false precision | `tests/test_bankroll.py` | `PASSED` |
-| **Full Test Suite Status** | 168 automated tests covering parsing, security, quantitative math, database transactions, and UI workflows | **168 passed in 222s (100% pass rate)** | `VERIFIED` |
+| **SportyBet-Native Reasoning & Better Odds** | • Blends de-vigged Poisson/Gaussian models with Sportradar form, H2H & venue standings<br>• Odds-neutral `reasoned_score`, trap vetoes (`AVOID`), `interleave_by_zone`, `dedupe_by_game`, and `find_better_alternative` | `tests/test_reasoning.py` | `PASSED` |
+| **Custom Parlay Builder Suite** | • Target Odds: dynamic programming & greedy knapsack maximizing $\prod P(leg)$ with reasoned probabilities<br>• Round-Robin: exact permutation combinatorics $\binom{N}{k}$ for partial cover | `tests/test_parlay_builder.py` | `PASSED` |
+| **Batch Code Surgeon & Grade Cure** | • Compounded margin drag formula: $1 - \prod (1 - m_i)$<br>• `cure_code`: return-preserving market swaps + compounded drag trimming upgrading Grade F to Grade B / A | `tests/test_batch_surgeon.py`, `tests/test_improve_and_delete.py` | `PASSED` |
+| **Value Singles Scanner** | • Unified pre-selection scoring across all eligible markets before 1-per-game deduplication<br>• Quarter-Kelly bankroll sizing: $f^* = 0.25 \times \frac{b p - q}{b}$ and Odds Zone balancing | `tests/test_value_singles.py`, `tests/test_bankroll.py` | `PASSED` |
+| **Bridge v6 & Sportradar Sync** | • Auto-queues Sportradar GISMO stats for both single-game and league (`pcEvents`) fetches<br>• Short-lived server-side `sr_token` caching across trips | `tests/test_bridge.py`, `tests/test_sportradar_integration.py` | `PASSED` |
+| **Closing Line Value & Personal Calibration** | • Logarithmic and percentage edge vs closing price + 95% Wilson score confidence interval | `tests/test_bankroll.py`, `tests/test_clv.py`, `tests/test_calibrate.py` | `PASSED` |
