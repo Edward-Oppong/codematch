@@ -167,3 +167,28 @@ def test_no_duplicate_games_and_unified_preselection(client, app, arsenal):
     m_html = r_models.get_data(as_text=True)
     assert m_html.count("Arsenal v Leeds United") == 1
 
+
+def test_reasoning_not_biased_to_short_odds():
+    """Higher-EV medium/high odds picks must outscore 0%-EV 1.15 picks, and interleave_by_zone balances zones."""
+    ctx = {
+        "sport_id": "sr:sport:1", "is_bb": False,
+        "mkt_fit": None, "stat_fit": None, "reasoned_fit": None,
+        "devig": {}, "evidence_depth": 0.5, "sr_ctx": {}, "inversions": [],
+    }
+    short_pick = {"odds": 1.15, "prob": 0.835, "ret": 0.96, "cond": False}  # ~0% EV
+    value_pick = {"odds": 2.10, "prob": 0.500, "ret": 0.96, "cond": False}  # +5% EV (via devig/reasoned)
+    ctx["devig"] = {"1X2: Away": 0.50}
+
+    r_short = reasoning.reason_pick("Total: Over 0.5", short_pick, ctx)
+    r_value = reasoning.reason_pick("1X2: Away", value_pick, ctx)
+    assert r_value["reasoned_score"] > r_short["reasoned_score"]
+
+    rows = [
+        {"event_id": "1", "odds": 1.25, "zone": "low", "score": 10},
+        {"event_id": "2", "odds": 1.30, "zone": "low", "score": 9},
+        {"event_id": "3", "odds": 1.75, "zone": "medium", "score": 8},
+        {"event_id": "4", "odds": 2.40, "zone": "high", "score": 7},
+    ]
+    mixed = reasoning.interleave_by_zone(rows)
+    assert [r["zone"] for r in mixed[:3]] == ["low", "medium", "high"]
+

@@ -12,15 +12,30 @@
 <div class="figures target">
   {{ m.figure("Codes Audited", total_scanned) }}
   {{ m.figure("Toxic Legs Cured", total_toxic_cured, cls='good') }}
+  {{ m.figure("Target Grade", "Grade " ~ target_grade if target_grade != 'SWAP' else 'Swap Only') }}
   {{ m.figure("Safety Floor", "Min odds " ~ '%.2f'|format(min_odds)) }}
 </div>
+
+<form method="get" class="card filters" style="margin:12px 0;">
+  {% if target_code %}<input type="hidden" name="code" value="{{ target_code }}">{% endif %}
+  <div class="row">
+    <label>Upgrade Codes To <select name="target" onchange="this.form.requestSubmit()">
+      <option value="B" {{ 'selected' if target_grade == 'B' }}>Grade B+ (Recommended · &le;20% margin)</option>
+      <option value="A" {{ 'selected' if target_grade == 'A' }}>Grade A (&le;10% margin)</option>
+      <option value="C" {{ 'selected' if target_grade == 'C' }}>Grade C+ (&le;35% margin)</option>
+      <option value="SWAP" {{ 'selected' if target_grade == 'SWAP' }}>Swap Only (Keep All Legs)</option>
+    </select></label>
+    <label>Min Odds per Leg <input name="mino" value="{{ '%.2f'|format(min_odds) }}" size="4" inputmode="decimal"></label>
+    <button>Run Surgeon</button>
+  </div>
+</form>
 
 {% if not surgeries %}
 <p class="msg">No open booking codes found to audit. Fetch codes from <a href="{{ url_for('codes.index') }}#tab-hub">Code Hub</a> or paste your own first.</p>
 {% else %}
 
 {% for s in surgeries %}
-<div class="card" style="margin: 20px 0; border-left: 4px solid {{ 'var(--low)' if s.n_swapped > 0 else 'var(--rule)' }};">
+<div class="card" style="margin: 20px 0; border-left: 4px solid {{ 'var(--low)' if s.n_changes > 0 else 'var(--rule)' }};">
   <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
     <div>
       <h3 style="margin:0;">
@@ -29,29 +44,29 @@
       </h3>
       <div style="margin-top:4px; font-size:13px;">
         Toxicity: <span class="pill {{ 'good' if s.orig.toxicity_grade in ('A', 'B') else ('warn' if s.orig.toxicity_grade == 'C' else 'bad') }}">Grade {{ s.orig.toxicity_grade }}</span>
-        {% if s.n_swapped > 0 %}
-          &rarr; Cured: <span class="pill good">Grade {{ s.improved.toxicity_grade }}</span>
+        {% if s.n_changes > 0 %}
+          &rarr; Cured: <span class="pill {{ 'good' if s.improved.toxicity_grade in ('A', 'B') else ('warn' if s.improved.toxicity_grade == 'C' else 'bad') }}">Grade {{ s.improved.toxicity_grade }}</span>
         {% endif %}
         · House Margin: <b>{{ '%.1f%%'|format(s.orig.toxicity_margin_pct) }}</b>
-        {% if s.n_swapped > 0 %}
+        {% if s.n_changes > 0 %}
           &rarr; <b>{{ '%.1f%%'|format(s.improved.toxicity_margin_pct) }}</b>
         {% endif %}
       </div>
     </div>
     <div>
-      {% if s.n_swapped > 0 %}
-        <span class="pill good" style="font-weight:700; font-size:13px;">⚡ {{ s.n_swapped }} Toxic Leg{{ 's' if s.n_swapped != 1 else '' }} Cured</span>
+      {% if s.n_changes > 0 %}
+        <span class="pill good" style="font-weight:700; font-size:13px;">⚡ {% if s.n_swapped %}{{ s.n_swapped }} Swapped{% endif %}{% if s.n_swapped and s.n_dropped %} · {% endif %}{% if s.n_dropped %}{{ s.n_dropped }} Trimmed{% endif %}</span>
       {% else %}
-        <span class="pill" style="font-size:13px; color:var(--ink-2);">✓ No safer alternatives needed</span>
+        <span class="pill" style="font-size:13px; color:var(--ink-2);">✓ Already clean</span>
       {% endif %}
     </div>
   </div>
 
   <div class="figures" style="margin: 12px 0;">
-    {{ m.figure("Original Odds", '%.2f'|format(s.orig.total_odds)) }}
+    {{ m.figure("Original Odds", '%.2f'|format(s.orig.total_odds), s.n_legs ~ ' legs') }}
     {{ m.figure("Original Win Chance", s.orig.joint_prob|one_in if s.orig.joint_prob is not none else '-') }}
-    {% if s.n_swapped > 0 %}
-    {{ m.figure("Cured Odds", '%.2f'|format(s.improved.total_odds), cls='warn' if s.improved.total_odds < s.orig.total_odds else '') }}
+    {% if s.n_changes > 0 %}
+    {{ m.figure("Cured Odds", '%.2f'|format(s.improved.total_odds), (s.legs|length) ~ ' legs', cls='warn' if s.improved.total_odds < s.orig.total_odds else '') }}
     {{ m.figure("Cured Win Chance", s.improved.joint_prob|one_in if s.improved.joint_prob is not none else '-', cls='good') }}
     {% if s.chance_boost %}
     {{ m.figure("Probability Boost", '+' ~ s.chance_boost ~ '%', cls='good') }}
@@ -68,8 +83,12 @@
         <b>{{ c.match }}</b>:
         <span style="text-decoration:line-through; color:var(--high);">{{ c.was }}</span> (odds {{ '%.2f'|format(c.was_odds) }}{{ ', chance ' ~ (c.was_prob|pct(1)) if c.was_prob else '' }})
         &rarr;
-        <b class="good">{{ c.now }}</b> (odds {{ '%.2f'|format(c.now_odds) }}, chance {{ c.now_prob|pct(1) }})
-        <span class="pill good small" style="margin-left:6px;">+{{ c.boost }}% win chance</span>
+        {% if c.kind == 'dropped' %}
+          <span class="pill warn small">{{ c.now }}</span>
+        {% else %}
+          <b class="good">{{ c.now }}</b> (odds {{ '%.2f'|format(c.now_odds) }}, chance {{ c.now_prob|pct(1) }})
+          {% if c.boost %}<span class="pill good small" style="margin-left:6px;">{{ '%+.1f'|format(c.boost) }}% win chance</span>{% endif %}
+        {% endif %}
       </li>
       {% endfor %}
     </ul>

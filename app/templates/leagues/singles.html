@@ -77,6 +77,12 @@
       <option value="over" {{ 'selected' if dir == 'over' }}>Over Lines Only</option>
       <option value="under" {{ 'selected' if dir == 'under' }}>Under Lines Only</option>
     </select></label>
+    <label>Odds Zone <select name="zone" onchange="this.form.requestSubmit()">
+      <option value="" {{ 'selected' if not zone }}>All Zones (Balanced)</option>
+      <option value="low" {{ 'selected' if zone == 'low' }}>Lower risk (1.10–1.49)</option>
+      <option value="medium" {{ 'selected' if zone == 'medium' }}>Medium (1.50–1.99)</option>
+      <option value="high" {{ 'selected' if zone == 'high' }}>Higher risk (2.00+)</option>
+    </select></label>
     <label>Min Chance <input name="minp" value="{{ '%g'|format(minp) }}" size="3" inputmode="decimal">%</label>
     <label>Odds from <input name="mino" value="{{ '%.2f'|format(mino) }}" size="4" inputmode="decimal"> to <input name="maxo" value="{{ '%.2f'|format(maxo) }}" size="4" inputmode="decimal"></label>
     <label>Min Return <input name="minret" value="{{ '%g'|format(min_ret) }}" size="3" inputmode="decimal">%</label>

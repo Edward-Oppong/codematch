@@ -36,8 +36,12 @@
   SportyBet takes an estimated <b>{{ '%.0f%%'|format(s.toxicity_margin_pct) }}</b> cut across these combined selections.
   To break even long-term, your selections must outperform the bookmaker's pricing by at least <b>+{{ '%.0f%%'|format(s.breakeven_beat_pct) }}%</b>.
   {% if s.toxic_legs %}
-  <br><small><b>Code Surgeon:</b> {{ s.toxic_legs|length }} leg{{ 's' if s.toxic_legs|length != 1 }} have exceptionally high individual bookmaker margin (&gt;9%). Use "Raise the chance" below or trim low-efficiency legs.</small>
+  <br><small><b>Code Surgeon:</b> {{ s.toxic_legs|length }} leg{{ 's' if s.toxic_legs|length != 1 }} have exceptionally high individual bookmaker margin (&gt;9%).</small>
   {% endif %}
+  <div style="margin-top:8px; display:flex; gap:8px; flex-wrap:wrap;">
+    <a href="?cure=B&mino={{ '%g'|format(min_odds) }}" class="button small" style="background:var(--accent); color:var(--accent-ink); text-decoration:none;">⚡ Cure Grade {{ s.toxicity_grade }} &rarr; Grade B+</a>
+    <a href="?cure=A&mino={{ '%g'|format(min_odds) }}" class="button secondary small" style="text-decoration:none;">⚡ Cure to Grade A</a>
+  </div>
 </div>
 {% endif %}
 <p class="muted">Chances are SportyBet's own for each leg, multiplied across games. Odds are as captured when the code
@@ -58,6 +62,12 @@ figure for those is the chance of winning if there's no refund, so the chance ab
   <div class="row">
     <label>Keep the <input name="keep" value="{{ keep }}" size="3" placeholder="all" inputmode="numeric"> most likely legs</label>
     <label><input type="checkbox" name="swap" value="1" {{ 'checked' if swap }}> Swap legs for safer picks</label>
+    <label>or Cure Grade to <select name="cure">
+      <option value="">(Manual)</option>
+      <option value="B" {{ 'selected' if cure == 'B' }}>Grade B+ (&le;20% cut)</option>
+      <option value="A" {{ 'selected' if cure == 'A' }}>Grade A (&le;10% cut)</option>
+      <option value="C" {{ 'selected' if cure == 'C' }}>Grade C+ (&le;35% cut)</option>
+    </select></label>
     <label>paying at least <input name="mino" value="{{ '%g'|format(min_odds) }}" size="4" inputmode="decimal"></label>
     <button>Show the result</button>
   </div>
@@ -67,13 +77,18 @@ figure for those is the chance of winning if there's no refund, so the chance ab
 {% if better %}
 <div class="figures">
   {{ m.figure("Legs", s.n_legs ~ " → " ~ better.s.n_legs) }}
+  {{ m.figure("Toxicity Grade", "Grade " ~ s.toxicity_grade ~ " → Grade " ~ better.s.toxicity_grade, cls='good' if better.s.toxicity_grade in ('A', 'B') else 'warn') }}
   {{ m.figure("Chance of winning", (s.joint_prob|pct(2) if s.joint_prob is not none else '-') ~ " → " ~
               (better.s.joint_prob|pct(2) if better.s.joint_prob is not none else '-')) }}
   {{ m.figure("Total odds", '%.2f'|format(s.total_odds) ~ " → " ~ '%.2f'|format(better.s.total_odds)) }}
   {{ m.figure("Back per 1 staked", ('%.2f'|format(s.exp_return) if s.exp_return is not none else '-') ~ " → " ~
               ('%.2f'|format(better.s.exp_return) if better.s.exp_return is not none else '-')) }}
 </div>
-{% if better.n_swapped %}
+{% if better.changes is defined and better.changes %}
+<div class="scroll"><table class="stack"><tr><th>Game<th>Original<th>Cured Action<th class="num">Odds<th class="num">Chance</tr>
+{% for c in better.changes %}<tr><td>{{ c.match }}<td class="muted">{{ c.was }} ({{ '%.2f'|format(c.was_odds) }})
+<td><b>{{ c.now }}</b><td class="num">{{ '%.2f'|format(c.now_odds) if c.now_odds else '-' }}<td class="num">{{ c.now_prob|pct if c.now_prob else '-' }}</tr>{% endfor %}</table></div>
+{% elif better.n_swapped %}
 <div class="scroll"><table class="stack"><tr><th>Game<th>Instead of<th>Play<th class="num">Odds<th class="num">Chance</tr>
 {% for l in better.legs if l.changed %}<tr><td>{{ l.match }}<td data-label="Instead of" class="muted">{{ l.was }}
 <td data-label="Play"><b>{{ l.label }}</b><td data-label="Odds" class="num">{{ l.odds }}<td data-label="Chance" class="num">{{ l.prob|pct }}</tr>{% endfor %}</table></div>

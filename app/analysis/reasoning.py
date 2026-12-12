@@ -14,7 +14,7 @@ import datetime
 import math
 from typing import Any
 
-from . import alternatives, basketball_model, calibrate, markets, poisson
+from . import alternatives, basketball_model, calibrate, markets, picks, poisson
 
 # Neutral European football baseline rates (goals per side) used when
 # converting team GF/GA rates from Sportradar into attack/defense multipliers.
@@ -484,14 +484,14 @@ def reason_pick(
     else:
         verdict = "NEUTRAL"
 
-    # Unified ranking score for sorting picks
+    # Odds-neutral ranking score: driven by EV, house return, confidence, and evidence — not biased toward 1.15 odds
     score = (
-        reasoned_ev * 1.5
-        + ret * 0.45
-        + reasoned_p * 0.30
-        + 0.04 * evidence
+        reasoned_ev * 2.2
+        + (ret - 0.90) * 1.2
+        + (confidence / 100.0) * 0.12
+        + 0.03 * evidence
         + (0.03 if (steam_pct is not None and steam_pct <= -2.0) else 0.0)
-        - (0.12 if verdict == "AVOID" else 0.05 if verdict == "CAUTION" else 0.0)
+        - (0.14 if verdict == "AVOID" else 0.05 if verdict == "CAUTION" else 0.0)
     )
 
     return {
@@ -657,9 +657,8 @@ def reason_match(
         (r for r in reasoned.values() if r["verdict"] != "AVOID"),
         key=lambda r: (-r["reasoned_score"], -r["reasoned_ev"]),
     )
-    top_value = [r for r in ranked if r["odds"] >= 1.25 and r["reasoned_prob"] >= 0.40][:4]
-    if not top_value:
-        top_value = ranked[:4]
+    eligible = [r for r in ranked if r["odds"] >= 1.20 and r["reasoned_prob"] >= 0.30] or ranked
+    top_value = interleave_by_zone(eligible, limit=4)
     top_upgrades = [
         r for r in ranked
         if 1.55 <= r["odds"] <= 5.0 and r["verdict"] in ("STRONG", "GOOD") and r["reasoned_ev"] > 0
@@ -709,4 +708,38 @@ def dedupe_by_game(
         out.append(r)
         if limit is not None and len(out) >= limit:
             break
+    return out
+
+
+def interleave_by_zone(
+    rows: list[dict[str, Any]],
+    limit: int | None = None,
+) -> list[dict[str, Any]]:
+    """Round-robin rows across odds zones (low / medium / high / vlow) preserving within-zone rank,
+    so recommendations don't cluster exclusively in a single narrow odds band."""
+    if not rows:
+        return []
+    buckets: dict[str, list[dict[str, Any]]] = {}
+    zone_order: list[str] = []
+    for r in rows:
+        z = r.get("zone") or picks.zone(float(r.get("odds") or 1.0))
+        if z not in buckets:
+            buckets[z] = []
+            zone_order.append(z)
+        buckets[z].append(r)
+
+    out: list[dict[str, Any]] = []
+    idx = 0
+    while len(out) < (limit if limit is not None else len(rows)):
+        added = False
+        for z in zone_order:
+            b = buckets[z]
+            if idx < len(b):
+                out.append(b[idx])
+                added = True
+                if limit is not None and len(out) >= limit:
+                    break
+        if not added:
+            break
+        idx += 1
     return out

@@ -377,21 +377,31 @@ def singles():
 
     mino = num(request.args, "mino", 1.15)
     maxo = num(request.args, "maxo", 10.0)
-    minp = num(request.args, "minp", 50.0) / 100.0
+    minp = num(request.args, "minp", 30.0) / 100.0
     min_ret = num(request.args, "minret", 90.0) / 100.0
     fam = request.args.get("fam", "").strip()
+    zone = request.args.get("zone", "").strip()
+    if zone not in ("low", "medium", "high"):
+        zone = ""
     by = request.args.get("by", "reasoned").strip()
     if by not in ("reasoned", "sharp", "prob", "return", "odds", "kickoff"):
         by = "reasoned"
     dir_filter = request.args.get("dir", "all").strip()
     one = request.args.get("one", "1") == "1"
 
+    if zone == "low":
+        mino, maxo = max(mino, 1.10), min(maxo, 1.50)
+    elif zone == "medium":
+        mino, maxo = max(mino, 1.50), min(maxo, 2.00)
+    elif zone == "high":
+        mino, maxo = max(mino, 2.00), maxo
+
     cfg = store.settings(con)
     bankroll = cfg.get("bankroll")
     cand_limit = 2500 if (one or by in ("reasoned", "sharp")) else 200
     rows = store.value_singles(
         con, ids, mino=mino, maxo=maxo, minp=minp, min_ret=min_ret,
-        family=fam or None, order_by="prob" if by in ("sharp", "reasoned") else by,
+        family=fam or None, order_by="ret" if by in ("sharp", "reasoned") else by,
         direction=dir_filter, one_per_game=False, limit=cand_limit,
     )
 
@@ -471,7 +481,7 @@ def singles():
             )
         r["reason"] = r_obj
 
-        score = (r.get("ret") or 0.9) * 0.6 + p * 0.4
+        score = (r.get("ret") or 0.9) * 0.85 + (r_obj["reasoned_ev"] * 1.2 if r_obj else 0.0)
         if r["sharp_steam"]:
             score += 0.04
         if r["model_edge"] is not None:
@@ -494,6 +504,8 @@ def singles():
 
     if one:
         rows = reasoning.dedupe_by_game(rows, limit=100)
+        if by == "reasoned" and not zone:
+            rows = reasoning.interleave_by_zone(rows, limit=100)
     else:
         rows = rows[:100]
 
@@ -512,6 +524,7 @@ def singles():
         minp=minp * 100.0,
         min_ret=min_ret * 100.0,
         zones=picks.ZONES,
+        zone=zone,
         bankroll=bankroll,
         fam=fam,
         by=by,

@@ -137,6 +137,10 @@ def batch_surgeon():
     except ValueError:
         min_odds = 1.12
 
+    target_grade = (request.args.get("target") or request.form.get("target") or "B").strip().upper()
+    if target_grade not in ("A", "B", "C", "SWAP"):
+        target_grade = "B"
+
     target_code = request.args.get("code")
     selected_codes = request.form.getlist("code") or ([target_code.upper()] if target_code else None)
 
@@ -160,29 +164,18 @@ def batch_surgeon():
         contexts = [review.leg_context(get_event, l, cache) for l in legs]
         legs_with_odds, _ = review.with_game_odds(zip(legs, contexts))
 
-        # Run the surgeon: swap any leg where a safer alternative exists
-        improved_legs = review.improve(legs_with_odds, contexts, swap=True, min_odds=min_odds)
-        n_swapped = sum(1 for l in improved_legs if l.get("changed"))
-        total_toxic_cured += n_swapped
-
-        s_improved = review.summarise(improved_legs, priced_for)
-
-        # Build list of specific leg changes
-        changes = []
-        for orig, imp, ctx in zip(legs, improved_legs, contexts):
-            is_toxic = (orig.get("ret") or 0) < 0.91 or (orig.get("prob") or 0) < 0.50
-            if imp.get("changed"):
-                changes.append({
-                    "match": orig.get("match", ""),
-                    "was": imp.get("was", orig.get("pick", "")),
-                    "was_odds": orig.get("odds", 0),
-                    "was_prob": orig.get("prob"),
-                    "now": imp.get("label", ""),
-                    "now_odds": imp.get("odds", 0),
-                    "now_prob": imp.get("prob"),
-                    "boost": round(((imp.get("prob") or 0) - (orig.get("prob") or 0)) * 100, 1),
-                    "toxic": is_toxic
-                })
+        # Run the surgeon: swap toxic/low-return legs and trim compounded house drag to hit target_grade
+        cured = review.cure_code(
+            legs_with_odds, contexts, priced_for,
+            get_event=get_event, min_odds=min_odds,
+            target_grade=("" if target_grade == "SWAP" else target_grade),
+        )
+        improved_legs = cured["legs"]
+        n_swapped = cured["n_swapped"]
+        n_dropped = cured["n_dropped"]
+        n_changes = cured["n_changes"]
+        total_toxic_cured += n_changes
+        s_improved = cured["summary"]
 
         surgeries.append({
             "code": code_str,
@@ -190,10 +183,12 @@ def batch_surgeon():
             "popularity": c.get("popularity"),
             "n_legs": len(legs),
             "n_swapped": n_swapped,
+            "n_dropped": n_dropped,
+            "n_changes": n_changes,
             "orig": s_orig,
             "improved": s_improved,
             "legs": improved_legs,
-            "changes": changes,
+            "changes": cured["changes"],
             "has_data": any(ctx.get("has_data") for ctx in contexts),
             "chance_boost": round(((s_improved.get("joint_prob") or 0) - (s_orig.get("joint_prob") or 0)) * 100, 1)
                             if s_improved.get("joint_prob") and s_orig.get("joint_prob") else None,
@@ -204,11 +199,12 @@ def batch_surgeon():
             ]
         })
 
-    # Sort surgeries by highest number of improvements or highest toxicity margin
-    surgeries.sort(key=lambda s: (-s["n_swapped"], -(s["orig"].get("toxicity_margin_pct") or 0)))
+    # Sort surgeries by most changes / highest original toxicity margin
+    surgeries.sort(key=lambda s: (-s["n_changes"], -(s["orig"].get("toxicity_margin_pct") or 0)))
 
     return render_template("codes/surgeon.html", surgeries=surgeries,
                            total_toxic_cured=total_toxic_cured, min_odds=min_odds,
+                           target_grade=target_grade,
                            total_scanned=len(surgeries), target_code=target_code)
 
 
@@ -333,16 +329,26 @@ def review_code(code):
     except ValueError:
         keep, min_odds = None, 1.10
     swap = request.args.get("swap") == "1"
+    cure = (request.args.get("cure") or "").strip().upper()
+    if cure not in ("A", "B", "C"):
+        cure = ""
     priced_for = review.priced_lookup(get_event, cache)
     better = None
-    if keep or swap:
+    if cure:
+        c_res = review.cure_code(legs, contexts, priced_for, get_event=get_event, min_odds=min_odds, target_grade=cure)
+        better = {
+            "legs": c_res["legs"], "s": c_res["summary"],
+            "n_swapped": c_res["n_swapped"], "n_dropped": c_res["n_dropped"],
+            "changes": c_res["changes"], "cured_to": cure,
+        }
+    elif keep or swap:
         new = review.improve(legs, contexts, keep=keep, swap=swap, min_odds=min_odds)
-        better = {"legs": new, "s": review.summarise(new, priced_for), "n_swapped": sum(l["changed"] for l in new)}
+        better = {"legs": new, "s": review.summarise(new, priced_for), "n_swapped": sum(l["changed"] for l in new), "n_dropped": 0}
     s_ = review.summarise(legs, priced_for)
     reach = _reach(legs, contexts, priced_for, request.args.get("todds"), s_, request.args.get("minp"))
     cfg = store.settings(con)
     return render_template("codes/review.html", code=code, s=s_, legs=ctx, k=k, reach=reach,
-                           unresolved=unresolved, better=better, outcome=outcome, keep=keep or "", swap=swap, min_odds=min_odds,
+                           unresolved=unresolved, better=better, outcome=outcome, keep=keep or "", swap=swap, cure=cure, min_odds=min_odds,
                            n_with_data=sum(1 for c in contexts if c.get("has_data")),
                            drop=review.drop_weakest(legs, k) if k else None, zone_label=ZONE_LABEL,
                            bankroll=cfg.get("bankroll"), kelly_fraction=cfg.get("kelly_fraction", 0.25),
