@@ -59,6 +59,7 @@
   </div>
   <div class="row">
     <label>Rank by <select name="by" onchange="this.form.requestSubmit()">
+      <option value="reasoned" {{ 'selected' if by == 'reasoned' }}>🧠 Reasoned Edge (Stats + Math + Market)</option>
       <option value="sharp" {{ 'selected' if by == 'sharp' }}>🔥 Sharp Signal (Steam + Value + Gaussian + Cal)</option>
       <option value="prob" {{ 'selected' if by == 'prob' }}>🎯 Highest Chance (most likely)</option>
       <option value="return" {{ 'selected' if by == 'return' }}>💰 Smallest House Margin (highest return)</option>

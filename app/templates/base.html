@@ -304,8 +304,9 @@
       return;
     }
     const tabBlocked = !tab || tab.closed || typeof tab.closed === "undefined";
+    const targetUrl = btn.dataset.cmUrl || "https://www.sportybet.com/gh/";
     if (tab && !tabBlocked) {
-      try { tab.location = "https://www.sportybet.com/gh/"; } catch (e) {}
+      try { tab.location = targetUrl; } catch (e) {}
     }
     const renderWaiting = (sec) => {
       let hint = "";

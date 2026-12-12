@@ -3,7 +3,7 @@ from flask import Blueprint, jsonify, redirect, render_template, request, url_fo
 
 from . import day_range, now_ms, num
 from .. import store
-from ..analysis import basketball, basketball_model, bb_backtest, bb_elo, bb_rating, bettypes, calibrate, features, picks, settle
+from ..analysis import basketball, basketball_model, bb_backtest, bb_elo, bb_rating, bettypes, calibrate, features, picks, reasoning, settle
 from ..analysis import flow, parlay_builder
 from ..analysis import target as reach
 from ..db import get_db
@@ -380,23 +380,28 @@ def singles():
     minp = num(request.args, "minp", 50.0) / 100.0
     min_ret = num(request.args, "minret", 90.0) / 100.0
     fam = request.args.get("fam", "").strip()
-    by = request.args.get("by", "prob").strip()
+    by = request.args.get("by", "reasoned").strip()
+    if by not in ("reasoned", "sharp", "prob", "return", "odds", "kickoff"):
+        by = "reasoned"
     dir_filter = request.args.get("dir", "all").strip()
     one = request.args.get("one", "1") == "1"
 
     cfg = store.settings(con)
     bankroll = cfg.get("bankroll")
+    cand_limit = 2500 if (one or by in ("reasoned", "sharp")) else 200
     rows = store.value_singles(
         con, ids, mino=mino, maxo=maxo, minp=minp, min_ret=min_ret,
-        family=fam or None, order_by="prob" if by == "sharp" else by,
-        direction=dir_filter, one_per_game=one, limit=100,
+        family=fam or None, order_by="prob" if by in ("sharp", "reasoned") else by,
+        direction=dir_filter, one_per_game=False, limit=cand_limit,
     )
 
     row_eids = list({r["event_id"] for r in rows})
     steam = store.steam_map(con, row_eids)
     consensus = store.consensus_counts(con, row_eids)
     cal_adj = _settled_calibration(con)
+    all_picks_by_game = store.load_picks(con, row_eids, basketball.FAMILIES) if row_eids else {}
     sr_cache = {}
+    mr_cache = {}
 
     bb_fits = {}
     if row_eids:
@@ -440,6 +445,32 @@ def singles():
         r["sr"] = sr_ctx
         r["sr_signal"] = _sr_bb_singles_signal(sr_ctx, r["label"])
 
+        if eid not in mr_cache:
+            ev_steam = {lbl: pct for (seid, lbl), pct in steam.items() if seid == eid}
+            ev_cons = {pck: n for (ceid, _mkt, pck), n in consensus.items() if ceid == eid}
+            ev_age = (((now / 1000.0) - r["saved_at"]) / 3600.0) if r.get("saved_at") else None
+            mr_cache[eid] = reasoning.reason_match(
+                all_picks_by_game.get(eid) or {},
+                sr_ctx=sr_ctx,
+                start_ms=r.get("start_ms"),
+                sport_id="sr:sport:2",
+                steam_map=ev_steam,
+                cal_adj=cal_adj,
+                consensus_map=ev_cons,
+                odds_age_hours=ev_age,
+                event_id=eid,
+            )
+        mr = mr_cache[eid]
+        r_obj = mr["by_label"].get(r["label"])
+        if r_obj is None:
+            r_obj = reasoning.reason_pick(
+                r["label"], r, mr["ctx"],
+                steam_pct=r["steam_pct"], cal_edge=r["cal_edge"],
+                consensus_n=r["consensus_n"],
+                odds_age_hours=(((now / 1000.0) - r["saved_at"]) / 3600.0) if r.get("saved_at") else None,
+            )
+        r["reason"] = r_obj
+
         score = (r.get("ret") or 0.9) * 0.6 + p * 0.4
         if r["sharp_steam"]:
             score += 0.04
@@ -452,8 +483,19 @@ def singles():
         score += r["sr_signal"]
         r["sharp_score"] = round(score, 4)
 
-    if by == "sharp":
+    if by in ("reasoned", "sharp"):
+        has_safe_game = {r["event_id"] for r in rows if not (r.get("reason") and r["reason"]["verdict"] == "AVOID")}
+        rows = [r for r in rows if r["event_id"] not in has_safe_game or not (r.get("reason") and r["reason"]["verdict"] == "AVOID")]
+
+    if by == "reasoned":
+        rows.sort(key=lambda r: -(r["reason"]["reasoned_score"] if r.get("reason") else r["sharp_score"]))
+    elif by == "sharp":
         rows.sort(key=lambda r: -r["sharp_score"])
+
+    if one:
+        rows = reasoning.dedupe_by_game(rows, limit=100)
+    else:
+        rows = rows[:100]
 
     return render_template(
         "basketball/singles.html",
@@ -860,6 +902,7 @@ def models(msgs=()):
                         **sel_res,
                     })
         ev_rows.sort(key=lambda r: (-r["is_value"], -r["adj_ev"], -r["ev"]))
+        ev_rows = reasoning.dedupe_by_game(ev_rows)
 
     return render_template(
         "basketball/models.html",

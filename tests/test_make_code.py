@@ -63,10 +63,11 @@ def test_make_code_checks_its_input(client):
 
 
 def test_old_bookmark_is_flagged(client):
+    from app.sources.sportybet import snippets
     k = _key(client)
     client.get(f"/bridge/job?k={k}", headers=SB)                       # a version-1 button sends no version
     assert "Update needed" in client.get("/import/").get_data(as_text=True)
-    client.get(f"/bridge/job?v=5&k={k}", headers=SB)
+    client.get(f"/bridge/job?v={snippets.BUTTON_VERSION}&k={k}", headers=SB)
     assert "Update needed" not in client.get("/import/").get_data(as_text=True)
     client.get(f"/bridge/job?v=2&k={k}", headers=SB)                    # version 2 can't take added requests
     assert "Update needed" in client.get("/import/").get_data(as_text=True)

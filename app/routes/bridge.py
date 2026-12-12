@@ -199,6 +199,39 @@ def queue():
     return jsonify(id=job["id"], n=len(job["requests"]))
 
 
+def _token_exp(token: str) -> int | None:
+    """Extract unix expiry timestamp from Sportradar token `exp=12345~hmac=...`, if present."""
+    m = re.search(r"(?:^|~)exp=(\d+)", token or "")
+    return int(m.group(1)) if m else None
+
+
+def _save_sr_token(con, token: str):
+    token = (token or "").strip()
+    if not token:
+        return
+    now = int(time.time())
+    exp = _token_exp(token)
+    if exp is not None and exp <= now + 15:
+        return
+    store.put_blob(con, "sr_token", "meta", {"token": token, "exp": exp, "ts": now})
+
+
+def _get_sr_token(con) -> str:
+    row = store.get_blob(con, "sr_token")
+    if not row or not isinstance(row[0], dict):
+        return ""
+    data = row[0]
+    token = (data.get("token") or "").strip()
+    if not token:
+        return ""
+    now = int(time.time())
+    exp = data.get("exp")
+    if exp is not None:
+        return token if int(exp) > now + 30 else ""
+    ts = int(data.get("ts") or 0)
+    return token if (now - ts) < 540 else ""
+
+
 @bp.get("/job")
 def job():
     con = get_db()
@@ -207,13 +240,18 @@ def job():
     outdated = request.args.get("v") != BUTTON_VERSION
     if outdated != bool(store.settings(con).get("button_outdated")):
         store.save_settings(con, button_outdated=outdated)
+    srt = (request.args.get("srt") or "").strip()
+    if srt:
+        _save_sr_token(con, srt)
+    sr_token = srt or _get_sr_token(con)
     j = _job(con)
     if not j or j["status"] != "waiting" or time.time() - j["created"] > 3600:
-        return jsonify(requests=[], message="nothing queued. In CodeMatch, press a \"Fetch with the CodeMatch "
-                                            "button\" button first, or open a match page here and click again.")
+        return jsonify(requests=[], sr_token=sr_token,
+                       message="nothing queued. In CodeMatch, press a \"Fetch with the CodeMatch "
+                               "button\" button first, or open a match page here and click again.")
     j["status"] = "fetching"
     _save(con, j)
-    return jsonify(id=j["id"], requests=j["requests"])
+    return jsonify(id=j["id"], requests=j["requests"], sr_token=sr_token)
 
 
 def _current_or_adhoc(con, job_id):
@@ -256,20 +294,88 @@ def _made_or_why(j, text, msgs):
 
 GISMO_BASE = "https://lmt.fn.sportradar.com/common/en/Etc:UTC/gismo"
 _SR_STALE_SECS = 86400   # re-fetch team form if older than 24 h
+_SR_LEAGUE_CAP = 40      # max upcoming games per league response to auto-queue stats for
+
+
+def _sr_queue_cached_match_extras(con, mid_num: str, now: int, already: set[str], add: list[dict]):
+    """If sr_match:<mid_num> metadata is already stored, queue stale/missing H2H and standings."""
+    blob = store.get_blob(con, f"sr_match:{mid_num}")
+    if not blob or not isinstance(blob[0], dict):
+        return
+    meta = blob[0]
+    h = meta.get("home") or {}
+    a = meta.get("away") or {}
+    h_id, a_id = h.get("team_id"), a.get("team_id")
+    if h_id and a_id:
+        h2h_row = con.execute(
+            "SELECT fetched_at FROM h2h_cache WHERE pair_key IN (?, ?) LIMIT 1",
+            (f"{h_id}_{a_id}", f"{a_id}_{h_id}"),
+        ).fetchone()
+        if not h2h_row or now - (h2h_row[0] or 0) >= _SR_STALE_SECS:
+            url = f"{GISMO_BASE}/stats_versus_recent/{h_id}/{a_id}"
+            if url not in already:
+                already.add(url)
+                add.append({"label": f"h2h: {h.get('name', h_id)} vs {a.get('name', a_id)}", "url": url, "sr_gismo": True})
+    sid = meta.get("season_id")
+    if sid:
+        st_row = con.execute("SELECT fetched_at FROM league_standings WHERE tournament_id=? LIMIT 1", (str(sid),)).fetchone()
+        if not st_row or now - (st_row[0] or 0) >= _SR_STALE_SECS:
+            url = f"{GISMO_BASE}/season_livetable/{sid}"
+            if url not in already:
+                already.add(url)
+                add.append({"label": f"standings: season {sid}", "url": url, "sr_gismo": True})
+
+
+def _sr_queue_event_dict(con, data: dict, now: int, already: set[str], add: list[dict]):
+    """Queue missing/stale Sportradar form or match_stats for one SportyBet event dict."""
+    home = (data.get("homeTeamName") or "").strip()
+    away = (data.get("awayTeamName") or "").strip()
+    if not home or not away:
+        return
+
+    need_match_stats = False
+    for team_name in (home, away):
+        row = con.execute(
+            "SELECT team_id, fetched_at FROM team_form_cache WHERE team_name=? COLLATE NOCASE LIMIT 1",
+            (team_name,),
+        ).fetchone()
+        if not row:
+            need_match_stats = True
+            continue
+        team_id = row[0]
+        fetched_at = row[1] or 0
+        if now - fetched_at < _SR_STALE_SECS:
+            continue       # fresh enough
+        url = f"{GISMO_BASE}/stats_team_lastx/{team_id}"
+        if url not in already:
+            already.add(url)
+            add.append({"label": f"form: {team_name}", "url": url, "sr_gismo": True})
+
+    eid = str(data.get("eventId") or "")
+    if eid.startswith("sr:match:"):
+        mid_num = eid.split(":")[-1]
+        if mid_num.isdigit():
+            if need_match_stats:
+                url = f"{GISMO_BASE}/stats_match_stats/{mid_num}"
+                if url not in already:
+                    already.add(url)
+                    add.append({"label": f"match stats: {home} v {away}", "url": url, "sr_gismo": True})
+            else:
+                _sr_queue_cached_match_extras(con, mid_num, now, already, add)
 
 
 def _sr_add_for_event(con, text, j):
-    """When a SportyBet game event or stats_match_stats response arrives, return Sportradar GISMO stats URLs
-    for teams/H2H/standings whose data is missing or stale (> 24 h). Marked sr_gismo=True so the bookmarklet
-    can inject the session token automatically. Never returns URLs already queued this trip."""
+    """When a SportyBet game, league list, or stats_match_stats response arrives, return Sportradar GISMO
+    stats URLs for teams/H2H/standings whose data is missing or stale (> 24 h). Marked sr_gismo=True so the
+    bookmarklet can inject the session token automatically. Never returns URLs already queued this trip."""
     try:
         obj = json.loads(text, strict=False)
     except ValueError:
         return []
 
-    already = {r["url"] for r in j.get("requests", [])}
+    already = {r["url"] for r in j.get("requests", [])} | set(j.get("sr_queued", []))
     now = int(time.time())
-    add = []
+    add: list[dict] = []
 
     # Case 1: stats_match_stats arrived -> we now have exact team_ids & season_id!
     from ..sources.sportradar import parser as sr_parser
@@ -305,42 +411,33 @@ def _sr_add_for_event(con, text, j):
                     add.append({"label": f"standings: season {sid}", "url": url, "sr_gismo": True})
         return add
 
-    # Case 2: SportyBet event arrived -> queue known team_form_cache URLs, or stats_match_stats if unseen
     data = obj.get("data") if isinstance(obj, dict) else None
-    if not isinstance(data, dict) or "eventId" not in data or "markets" not in data:
-        return []          # only act on full single-game responses, not league lists
 
-    home = (data.get("homeTeamName") or "").strip()
-    away = (data.get("awayTeamName") or "").strip()
-    if not home or not away:
-        return []
+    # Case 2: SportyBet single event arrived
+    if isinstance(data, dict) and "eventId" in data and "markets" in data:
+        _sr_queue_event_dict(con, data, now, already, add)
+        return add
 
-    need_match_stats = False
-    for team_name in (home, away):
-        row = con.execute(
-            "SELECT team_id, fetched_at FROM team_form_cache WHERE team_name=? COLLATE NOCASE LIMIT 1",
-            (team_name,),
-        ).fetchone()
-        if not row:
-            need_match_stats = True
-            continue
-        team_id = row[0]
-        fetched_at = row[1] or 0
-        if now - fetched_at < _SR_STALE_SECS:
-            continue       # fresh enough
-        url = f"{GISMO_BASE}/stats_team_lastx/{team_id}"
-        if url in already:
-            continue
-        add.append({"label": f"form: {team_name}", "url": url, "sr_gismo": True})
+    # Case 3: SportyBet league list (pcEvents) arrived -> queue stats for upcoming games in the league
+    if isinstance(data, list):
+        cutoff_ms = (now - 3600) * 1000
+        seen_events = 0
+        for lg in data:
+            if not isinstance(lg, dict) or "events" not in lg:
+                continue
+            for ev in lg.get("events") or []:
+                if not isinstance(ev, dict) or "eventId" not in ev:
+                    continue
+                est = ev.get("estimateStartTime")
+                if est is not None and est < cutoff_ms:
+                    continue
+                _sr_queue_event_dict(con, ev, now, already, add)
+                seen_events += 1
+                if seen_events >= _SR_LEAGUE_CAP:
+                    return add
+        return add
 
-    eid = str(data.get("eventId") or "")
-    if need_match_stats and eid.startswith("sr:match:"):
-        mid_num = eid.split(":")[-1]
-        if mid_num.isdigit():
-            url = f"{GISMO_BASE}/stats_match_stats/{mid_num}"
-            if url not in already:
-                add.append({"label": f"match stats: {home} v {away}", "url": url, "sr_gismo": True})
-    return add
+    return []
 
 
 @bp.post("/import")
@@ -348,6 +445,9 @@ def import_one():
     con = get_db()
     _from_button(con)
     job_id = request.args.get("job")
+    srt = (request.args.get("srt") or "").strip()
+    if srt:
+        _save_sr_token(con, srt)
     refused = request.args.get("refused")
     if refused:
         # SportyBet refused this request; keep its status and the start of its answer, so it can be fixed
@@ -369,16 +469,20 @@ def import_one():
         add = _follow_hub(con, j, text) if j.get("follow") == "hub_games" else []
         if add:
             j["msgs"].append([True, f"Fetching the {len(add)} games in these codes too, for their full odds"])
-        # Auto-queue stale Sportradar team-form stats for the just-imported game
+        # Auto-queue missing/stale Sportradar stats for the just-imported game(s)
         sr_add = _sr_add_for_event(con, text, j)
         if sr_add:
+            queued = j.setdefault("sr_queued", [])
+            for item in sr_add:
+                if item["url"] not in queued:
+                    queued.append(item["url"])
             add = add + sr_add
         j["received"] += 1
         j["msgs"] += [list(m) for m in msgs]
         return add
 
     _, add = _update_job(con, job_id, apply)
-    return jsonify(ok=all(ok for ok, _ in msgs), add=add)
+    return jsonify(ok=all(ok for ok, _ in msgs), add=add, sr_token=_get_sr_token(con))
 
 
 @bp.post("/done")

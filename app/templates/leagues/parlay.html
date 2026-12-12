@@ -103,9 +103,15 @@
           <td><input type="checkbox" name="sel" aria-label="Use pick" checked value='{{ l.sel|tojson }}' {{ m.pick_data(l.odds, l.prob, l.event_id) }}></td>
           <td>{{ l.start_ms|kickoff }}</td>
           <td><b>{{ l.match }}</b><br><span class="muted small">{{ l.tournament }}</span></td>
-          <td><b>{{ l.label }}</b> {{ m.zone_badge(l.zone, zl) }}</td>
-          <td class="num"><b>{{ '%.2f'|format(l.odds) }}</b></td>
-          <td class="num">{{ l.prob|pct(1) }}{% if l.rank_prob is defined and l.rank_prob is not none and (l.rank_prob - l.prob)|abs >= 0.02 %}<br><small class="muted" title="Dixon-Coles Poisson model probability">Model {{ l.rank_prob|pct(1) }}</small>{% endif %}</td>
+          <td><b>{{ l.label }}</b> {{ m.zone_badge(l.zone, zl) }}
+            {% if l.reason %}
+              <span class="pill {{ 'good' if l.reason.verdict in ('STRONG', 'GOOD') else ('warn' if l.reason.verdict == 'CAUTION' else ('bad' if l.reason.verdict == 'AVOID' else '')) }}">🧠 {{ l.reason.verdict }} ({{ '%+.1f%%'|format(l.reason.ev_pct) }})</span>
+              {% if l.reason.reasons %}<br><small class="muted">{{ l.reason.reasons[:2]|join(' · ') }}</small>{% endif %}
+              {% if l.reason.better_alt %}<br><small style="color:var(--accent);font-weight:600;">↳ {{ l.reason.better_alt.kind }}: <a href="{{ url_for('games.game', event_id=l.event_id, pick=l.reason.better_alt.label) }}">{{ l.reason.better_alt.label }}</a> @ {{ '%.2f'|format(l.reason.better_alt.odds) }}</small>{% endif %}
+            {% endif %}
+          </td>
+          <td class="num"><b>{{ '%.2f'|format(l.odds) }}</b>{% if l.reason and l.reason.fair_odds %}<br><small class="muted">Fair {{ '%.2f'|format(l.reason.fair_odds) }}</small>{% endif %}</td>
+          <td class="num">{{ l.prob|pct(1) }}{% if l.rank_prob is defined and l.rank_prob is not none and (l.rank_prob - l.prob)|abs >= 0.015 %}<br><small class="muted" title="Reasoned probability (SportyBet stats + Dixon-Coles math)">Est. {{ l.rank_prob|pct(1) }}</small>{% endif %}</td>
           <td class="num">{{ m.ret(l.ret) }}</td>
         </tr>
         {% endfor %}
@@ -168,7 +174,7 @@
         <td><b>Slip {{ loop.index }}</b></td>
         <td>
           {% for l in c.legs %}
-            <div><b>{{ l.match }}</b>: <span class="muted">{{ l.label }} ({{ l.odds }})</span></div>
+            <div><b>{{ l.match }}</b>: <span class="muted">{{ l.label }} ({{ l.odds }})</span>{% if l.reason %} <span class="pill {{ 'good' if l.reason.verdict in ('STRONG', 'GOOD') else ('warn' if l.reason.verdict == 'CAUTION' else ('bad' if l.reason.verdict == 'AVOID' else '')) }}">{{ l.reason.verdict }}</span>{% endif %}</div>
           {% endfor %}
         </td>
         <td class="num"><b>{{ '%.2f'|format(c.odds) }}</b></td>

@@ -3,7 +3,7 @@ from flask import Blueprint, jsonify, redirect, render_template, request, url_fo
 
 from . import day_range, now_ms, num
 from .. import store
-from ..analysis import calibrate, features, markets, picks, poisson
+from ..analysis import calibrate, features, markets, picks, poisson, reasoning
 from ..analysis import flow
 from ..analysis import target as reach
 from ..db import get_db
@@ -74,7 +74,8 @@ def index():
     listed = [g for g in store.list_events(con, start_ms, end_ms, chosen, sport_id="sr:sport:1")
               if not (f["upcoming"] and (g["start_ms"] or 0) < now)]
     blocked |= store.ensure_picks(con, [g["event_id"] for g in listed])
-    listed = [g for g in listed if g["event_id"] not in blocked]
+    listed = reasoning.dedupe_by_game([g for g in listed if g["event_id"] not in blocked])
+    cal_adj = _settled_calibration(con)
     priced_by_game = store.load_picks(con, [g["event_id"] for g in listed], fams, f["minp"] / 100, f["maxp"] / 100,
                                       lo, hi)
     for g in listed:
@@ -91,7 +92,7 @@ def index():
                                            f["minp"] / 100, f["maxp"] / 100, lo, hi))
             for c in games[-1]:
                 c.update(start_ms=g["start_ms"], tournament=g["tournament"])
-        bp_ = picks.best_pick(None, fams, f["minp"] / 100, f["maxp"] / 100, lo, hi, f["by"], priced=priced)
+        bp_ = picks.best_pick(None, fams, f["minp"] / 100, f["maxp"] / 100, lo, hi, f["by"], priced=priced, cal_adj=cal_adj)
         if not bp_:
             no_pick += 1
             continue
@@ -303,28 +304,34 @@ def singles():
     minp = num(request.args, "minp", 50.0) / 100.0
     min_ret = num(request.args, "minret", 90.0) / 100.0
     fam = request.args.get("fam", "").strip()
-    by = request.args.get("by", "prob").strip()
+    by = request.args.get("by", "reasoned").strip()
+    if by not in ("reasoned", "sharp", "prob", "return", "odds", "kickoff"):
+        by = "reasoned"
     dir_filter = request.args.get("dir", "no_unders").strip()
     one = request.args.get("one", "1") == "1"
 
     cfg = store.settings(con)
     bankroll = cfg.get("bankroll")
+    # Load all eligible candidates across games first so all analyses collaborate BEFORE choosing 1 pick per game
+    cand_limit = 2500 if (one or by in ("reasoned", "sharp")) else 200
     rows = store.value_singles(con, ids, mino=mino, maxo=maxo, minp=minp, min_ret=min_ret,
-                               family=fam or None, order_by="prob" if by == "sharp" else by,
-                               direction=dir_filter, one_per_game=one, limit=100)
+                               family=fam or None, order_by="prob" if by in ("sharp", "reasoned") else by,
+                               direction=dir_filter, one_per_game=False, limit=cand_limit)
 
     row_eids = list({r["event_id"] for r in rows})
     steam = store.steam_map(con, row_eids)
     consensus = store.consensus_counts(con, row_eids)
     cal_adj = _settled_calibration(con)
+    all_picks_by_game = store.load_picks(con, row_eids, markets.MAIN_FAMILIES) if row_eids else {}
     sr_cache = {}
+    mr_cache = {}
 
     # Fit implied Poisson goal model once per unique game in results
     poisson_fits = {}
     if row_eids:
         store._id_table(con, row_eids)
         anchor_rows = con.execute("""
-            SELECT p.event_id, p.label, p.prob FROM picks p
+            SELECT p.event_id, p.label, p.prob, p.odds FROM picks p
             JOIN sel_ids s ON s.event_id = p.event_id
             WHERE p.prob_ok = 1 AND p.cond = 0
               AND (p.label LIKE '1X2:%' OR p.label LIKE '%2.5%')
@@ -346,7 +353,7 @@ def singles():
         r["kelly_q"] = max(0.0, (edge / (b - 1.0)) * 25.0) if edge > 0 and b > 1.0 else 0.0
         r["kelly_cash"] = (bankroll * (r["kelly_q"] / 100.0)) if bankroll and r["kelly_q"] > 0 else ((bankroll * 0.01) if bankroll else None)
 
-        # Combined signals: Steam + Poisson + Calibration + Consensus
+        # Combined signals: Steam + Poisson + Calibration + Consensus + SportyBet Reasoning
         r["steam_pct"] = steam.get((r["event_id"], r["label"]))
         r["sharp_steam"] = r["steam_pct"] is not None and r["steam_pct"] <= -2.0 and (r.get("ret") or 0) >= 0.90
         fit = poisson_fits.get(r["event_id"])
@@ -362,6 +369,32 @@ def singles():
         r["sr"] = sr_ctx
         r["sr_signal"] = _sr_singles_signal(sr_ctx, r["label"])
 
+        if eid not in mr_cache:
+            ev_steam = {lbl: pct for (seid, lbl), pct in steam.items() if seid == eid}
+            ev_cons = {pck: n for (ceid, _mkt, pck), n in consensus.items() if ceid == eid}
+            ev_age = (((now / 1000.0) - r["saved_at"]) / 3600.0) if r.get("saved_at") else None
+            mr_cache[eid] = reasoning.reason_match(
+                all_picks_by_game.get(eid) or {},
+                sr_ctx=sr_ctx,
+                start_ms=r.get("start_ms"),
+                sport_id="sr:sport:1",
+                steam_map=ev_steam,
+                cal_adj=cal_adj,
+                consensus_map=ev_cons,
+                odds_age_hours=ev_age,
+                event_id=eid,
+            )
+        mr = mr_cache[eid]
+        r_obj = mr["by_label"].get(r["label"])
+        if r_obj is None:
+            r_obj = reasoning.reason_pick(
+                r["label"], r, mr["ctx"],
+                steam_pct=r["steam_pct"], cal_edge=r["cal_edge"],
+                consensus_n=r["consensus_n"],
+                odds_age_hours=(((now / 1000.0) - r["saved_at"]) / 3600.0) if r.get("saved_at") else None,
+            )
+        r["reason"] = r_obj
+
         score = (r.get("ret") or 0.9) * 0.6 + p * 0.4
         if r["sharp_steam"]:
             score += 0.04
@@ -374,8 +407,19 @@ def singles():
         score += r["sr_signal"]
         r["sharp_score"] = round(score, 4)
 
-    if by == "sharp":
+    if by in ("reasoned", "sharp"):
+        has_safe_game = {r["event_id"] for r in rows if not (r.get("reason") and r["reason"]["verdict"] == "AVOID")}
+        rows = [r for r in rows if r["event_id"] not in has_safe_game or not (r.get("reason") and r["reason"]["verdict"] == "AVOID")]
+
+    if by == "reasoned":
+        rows.sort(key=lambda r: -(r["reason"]["reasoned_score"] if r.get("reason") else r["sharp_score"]))
+    elif by == "sharp":
         rows.sort(key=lambda r: -r["sharp_score"])
+
+    if one:
+        rows = reasoning.dedupe_by_game(rows, limit=100)
+    else:
+        rows = rows[:100]
 
     return render_template("leagues/singles.html", rows=rows, n_games=len(ids),
                            start=start, end=end, upcoming=upcoming, imported=imported, chosen=set(chosen),
@@ -403,7 +447,7 @@ def parlay():
     games_raw = [g for g in store.list_events(con, start_ms, end_ms, chosen, sport_id="sr:sport:1")
                  if not (upcoming and (g["start_ms"] or 0) < now)]
     blocked = store.banned_ids(con) | store.ensure_picks(con, [g["event_id"] for g in games_raw])
-    games_raw = [g for g in games_raw if g["event_id"] not in blocked]
+    games_raw = reasoning.dedupe_by_game([g for g in games_raw if g["event_id"] not in blocked])
     ids = [g["event_id"] for g in games_raw]
 
     strat = request.args.get("strat", "target")
@@ -413,14 +457,26 @@ def parlay():
     from ..analysis import flow, parlay_builder
     priced_by_game = store.load_picks(con, ids, markets.MAIN_FAMILIES, minp=0.15, maxp=1.0, mino=1.10, maxo=10.0)
     steam = store.steam_map(con, ids)
+    consensus = store.consensus_counts(con, ids)
     cal_adj = _settled_calibration(con)
     dir_filter = request.args.get("dir", "no_unders").strip()
+    reason_guard = request.args.get("reason_guard", "1") == "1"
     game_pool = []
     for g in games_raw:
-        priced = priced_by_game.get(g["event_id"], {})
+        eid = g["event_id"]
+        priced = priced_by_game.get(eid, {})
         if priced:
-            fit = poisson.fit_event([{"label": k, "prob": v.get("prob")} for k, v in priced.items()])
-            candidates = reach.from_priced(g["event_id"], f'{g["home"]} v {g["away"]}', priced,
+            fit = poisson.fit_event([{"label": k, "prob": v.get("prob"), "odds": v.get("odds")} for k, v in priced.items()])
+            sr_ctx = features.sportradar_match_context(con, g["home"], g["away"], sport_id="sr:sport:1")
+            ev_steam = {lbl: pct for (seid, lbl), pct in steam.items() if seid == eid}
+            ev_cons = {pck: n for (ceid, _mkt, pck), n in consensus.items() if ceid == eid}
+            ev_age = (((now / 1000.0) - g["saved_at"]) / 3600.0) if g.get("saved_at") else None
+            mr = reasoning.reason_match(
+                priced, sr_ctx=sr_ctx, start_ms=g.get("start_ms"), sport_id="sr:sport:1",
+                steam_map=ev_steam, cal_adj=cal_adj, consensus_map=ev_cons,
+                odds_age_hours=ev_age, event_id=eid,
+            )
+            candidates = reach.from_priced(eid, f'{g["home"]} v {g["away"]}', priced,
                                            minp=0.15, maxp=1.0, mino=1.10, maxo=10.0)
             if dir_filter == "no_extreme_under":
                 candidates = [c for c in candidates if not any(x in c["label"] for x in ("Under 4", "Under 5", "Under 6"))]
@@ -430,14 +486,21 @@ def parlay():
                 candidates = [c for c in candidates if "Over" in c["label"] or "Under" not in c["label"]]
             for c in candidates:
                 mkt_part = c["label"].split(":", 1)[0] if ":" in c["label"] else c["label"]
+                r_obj = mr["by_label"].get(c["label"])
                 c.update(
                     start_ms=g.get("start_ms"),
                     tournament=g.get("tournament"),
-                    steam_pct=steam.get((g["event_id"], c["label"])),
+                    steam_pct=steam.get((eid, c["label"])),
                     poisson_xg=fit["total_xg"] if fit else None,
                     poisson_edge=poisson.edge_vs_model(fit, c["label"], c.get("prob")),
                     cal_edge=cal_adj.get(calibrate._market_family(mkt_part)),
+                    reason=r_obj,
+                    rank_prob=r_obj["reasoned_prob"] if r_obj else c.get("prob"),
                 )
+            if reason_guard:
+                safe_cands = [c for c in candidates if not (c.get("reason") and c["reason"]["verdict"] == "AVOID")]
+                if safe_cands:
+                    candidates = safe_cands
             if candidates:
                 game_pool.append([flow.normalize_candidate(c) for c in candidates])
 

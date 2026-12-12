@@ -1,7 +1,7 @@
 """Models & Backtest: historical CSV ingestion, walk-forward backtesting, and independent EV scanning."""
 from flask import Blueprint, redirect, render_template, request, url_for
 
-from ..analysis import backtest, dc_model, elo, features, value
+from ..analysis import backtest, dc_model, elo, features, markets, reasoning, value
 from ..db import get_db
 from ..sources.espn import importer as espn_importer
 from ..sources.football_data import importer
@@ -48,22 +48,34 @@ def index(msgs=()):
 
     proven_only = request.args.get("proven_only") == "1"
 
-    # Scan upcoming SportyBet events that match teams in historical_matches
+    # Scan upcoming SportyBet events (both historical DC/Elo EV when loaded, and SportyBet-native Reasoning)
+    import datetime
+    from .. import store
+    from . import now_ms
+    from .leagues import _settled_calibration
+
+    today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+    cur_ms = now_ms()
+    upcoming = con.execute(
+        """SELECT e.event_id, e.home, e.away, e.tournament, e.start_ms, e.saved_at
+           FROM events e
+           WHERE (e.start_ms IS NULL OR e.start_ms >= ?)
+             AND (e.sport_id = 'sr:sport:1' OR e.sport_id IS NULL)
+           ORDER BY e.start_ms ASC LIMIT 80""",
+        (cur_ms,),
+    ).fetchall()
+    ev_ids = [u["event_id"] for u in upcoming]
+    if ev_ids:
+        store.ensure_picks(con, ev_ids[:40])
+    steam = store.steam_map(con, ev_ids) if ev_ids else {}
+    consensus = store.consensus_counts(con, ev_ids) if ev_ids else {}
+    cal_adj = _settled_calibration(con)
+    sr_cache = {}
+    all_picks_by_ev = store.load_picks(con, ev_ids[:40], markets.MAIN_FAMILIES) if ev_ids else {}
+    mr_cache = {}
+
     ev_rows = []
-    if leagues:
-        import datetime
-        from .. import store
-        from . import now_ms
-        today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
-        cur_ms = now_ms()
-        upcoming = con.execute(
-            """SELECT e.event_id, e.home, e.away, e.tournament, e.start_ms, e.saved_at
-               FROM events e
-               WHERE (e.start_ms IS NULL OR e.start_ms >= ?)
-                 AND (e.sport_id = 'sr:sport:1' OR e.sport_id IS NULL)
-               ORDER BY e.start_ms ASC LIMIT 80""",
-            (cur_ms,),
-        ).fetchall()
+    if leagues and upcoming:
         # Cache models and walk-forward proven flags by league_code
         dc_cache = {}
         el_cache = {}
@@ -72,14 +84,12 @@ def index(msgs=()):
         for r in con.execute("SELECT DISTINCT home_team, league_code FROM historical_matches").fetchall():
             team_league.setdefault(r["home_team"], r["league_code"])
 
-        # Batch-load 1X2, O/U 2.5, BTTS odds and steam map
+        # Batch-load 1X2, O/U 2.5, BTTS odds
         target_labels = (
             "1X2: Home", "1X2: Draw", "1X2: Away",
             "Total: Over 2.5", "Total: Under 2.5",
             "BTTS: Yes", "BTTS: No",
         )
-        ev_ids = [u["event_id"] for u in upcoming]
-        steam = store.steam_map(con, ev_ids) if ev_ids else {}
         odds_by_ev: dict[str, dict[str, float]] = {}
         if ev_ids:
             p_rows = con.execute(
@@ -113,12 +123,14 @@ def index(msgs=()):
             lg_meta = lg_proven_cache[lg]
             is_proven = lg_meta["proven"]
             odds_age_hours = (((cur_ms / 1000.0) - u["saved_at"]) / 3600.0) if u["saved_at"] else None
-            sr_ctx = features.sportradar_match_context(con, u["home"], u["away"], sport_id="sr:sport:1")
+            eid = u["event_id"]
+            if eid not in sr_cache:
+                sr_cache[eid] = features.sportradar_match_context(con, u["home"], u["away"], sport_id="sr:sport:1")
+            sr_ctx = sr_cache[eid]
             h_form5 = sr_ctx["home"].get("form_5")
             a_form5 = sr_ctx["away"].get("form_5")
             h_stand = sr_ctx["home"].get("standing")
             a_stand = sr_ctx["away"].get("standing")
-            eid = u["event_id"]
             ev_eval = value.evaluate_match_1x2(
                 con, lg, h, a, today, oh, od, oa,
                 dc_model_obj=dc_cache[lg], elo_ratings=el_cache[lg],
@@ -137,8 +149,25 @@ def index(msgs=()):
             )
             if not ev_eval:
                 continue
+            if eid not in mr_cache and eid in all_picks_by_ev:
+                dc_fit_ev = dc_model.predict_fit(
+                    dc_cache[lg], h, a, con=con,
+                    home_rest=ev_eval.get("home_rest"), away_rest=ev_eval.get("away_rest"),
+                    home_form5=h_form5, away_form5=a_form5,
+                    home_standing=h_stand, away_standing=a_stand,
+                ) if dc_cache[lg] else None
+                ev_steam = {lbl: pct for (seid, lbl), pct in steam.items() if seid == eid}
+                ev_cons = {pck: n for (ceid, _mkt, pck), n in consensus.items() if ceid == eid}
+                mr_cache[eid] = reasoning.reason_match(
+                    all_picks_by_ev.get(eid) or {}, sr_ctx=sr_ctx, start_ms=u["start_ms"],
+                    sport_id="sr:sport:1", steam_map=ev_steam, cal_adj=cal_adj,
+                    consensus_map=ev_cons, odds_age_hours=odds_age_hours,
+                    dc_fit=dc_fit_ev, event_id=eid,
+                )
+            mr_ev = mr_cache.get(eid)
             for side in ("Home", "Draw", "Away"):
                 s = ev_eval[side]
+                lbl_1x2 = f"1X2: {side}"
                 if s and s["ev"] > 0 and (not proven_only or s["is_value"]):
                     ev_rows.append({
                         "event_id": eid,
@@ -146,8 +175,9 @@ def index(msgs=()):
                         "tournament": u["tournament"],
                         "start_ms": u["start_ms"],
                         "league_code": lg,
-                        "pick": f"1X2: {side}",
+                        "pick": lbl_1x2,
                         "sr": sr_ctx,
+                        "reason": (mr_ev["by_label"].get(lbl_1x2) if mr_ev else None),
                         **s,
                     })
             # Also evaluate O/U 2.5 and BTTS via independent Dixon-Coles (with rest-day + form adjustment)
@@ -179,9 +209,50 @@ def index(msgs=()):
                                     "league_code": lg,
                                     "pick": lbl,
                                     "sr": sr_ctx,
+                                    "reason": (mr_ev["by_label"].get(lbl) if mr_ev else None),
                                     **s,
                                 })
         ev_rows.sort(key=lambda r: (-r["is_value"], -r["adj_ev"], -r["ev"]))
+        ev_rows = reasoning.dedupe_by_game(ev_rows)
+
+    # SportyBet-Native Reasoned Picks (works purely on pulled SportyBet odds + Sportradar stats, no CSV needed)
+    # Exclude games already shown in ev_rows and emit at most 1 best pick per match
+    seen_ev_ids = {r["event_id"] for r in ev_rows}
+    seen_ev_matches = {reasoning._game_identity(r) for r in ev_rows if reasoning._game_identity(r)}
+    sb_rows = []
+    for u in upcoming[:40]:
+        eid = u["event_id"]
+        if eid in seen_ev_ids:
+            continue
+        priced = all_picks_by_ev.get(eid)
+        if not priced:
+            continue
+        if eid not in sr_cache:
+            sr_cache[eid] = features.sportradar_match_context(con, u["home"], u["away"], sport_id="sr:sport:1")
+        if eid not in mr_cache:
+            odds_age_hours = (((cur_ms / 1000.0) - u["saved_at"]) / 3600.0) if u["saved_at"] else None
+            ev_steam = {lbl: pct for (seid, lbl), pct in steam.items() if seid == eid}
+            ev_cons = {pck: n for (ceid, _mkt, pck), n in consensus.items() if ceid == eid}
+            mr_cache[eid] = reasoning.reason_match(
+                priced, sr_ctx=sr_cache[eid], start_ms=u["start_ms"], sport_id="sr:sport:1",
+                steam_map=ev_steam, cal_adj=cal_adj, consensus_map=ev_cons,
+                odds_age_hours=odds_age_hours, event_id=eid,
+            )
+        mr = mr_cache[eid]
+        strong_or_good = [r for r in mr["top_picks"] if r["verdict"] in ("STRONG", "GOOD") and r["odds"] >= 1.25][:1]
+        chosen_picks = strong_or_good or [r for r in mr["top_picks"] if r["verdict"] != "AVOID" and r["odds"] >= 1.25][:1]
+        for r in chosen_picks:
+            sb_rows.append({
+                "event_id": eid,
+                "match": f'{u["home"]} v {u["away"]}',
+                "tournament": u["tournament"],
+                "start_ms": u["start_ms"],
+                "sr": sr_cache[eid],
+                "ctx": mr["ctx"],
+                **r,
+            })
+    sb_rows.sort(key=lambda r: (-r["reasoned_score"], -r["reasoned_ev"]))
+    sb_rows = reasoning.dedupe_by_game(sb_rows, seen_ids=seen_ev_ids, seen_matches=seen_ev_matches, limit=40)
 
     return render_template(
         "models/index.html",
@@ -195,6 +266,7 @@ def index(msgs=()):
         proven_only=proven_only,
         report=report,
         ev_rows=ev_rows,
+        sb_rows=sb_rows[:40],
     )
 
 

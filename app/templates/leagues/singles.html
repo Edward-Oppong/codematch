@@ -63,6 +63,7 @@
   </div>
   <div class="row">
     <label>Rank by <select name="by" onchange="this.form.requestSubmit()">
+      <option value="reasoned" {{ 'selected' if by == 'reasoned' }}>🧠 Reasoned Edge (Stats + Math + Market)</option>
       <option value="sharp" {{ 'selected' if by == 'sharp' }}>🔥 Sharp Signal (Steam + Value + Poisson + Cal)</option>
       <option value="prob" {{ 'selected' if by == 'prob' }}>🎯 Highest Chance (most likely)</option>
       <option value="return" {{ 'selected' if by == 'return' }}>💰 Smallest House Margin (highest return)</option>
@@ -148,10 +149,21 @@
           {% if r.consensus_n >= 2 %}
             <span class="badge" style="background:#1d4ed8; color:#fff; padding:1px 6px; border-radius:4px;" title="Appears in {{ r.consensus_n }} saved/Code Hub slips">👥 In {{ r.consensus_n }} codes</span>
           {% endif %}
+          {% if r.reason %}
+            <span class="pill {{ 'good' if r.reason.verdict in ('STRONG', 'GOOD') else ('warn' if r.reason.verdict == 'CAUTION' else ('bad' if r.reason.verdict == 'AVOID' else '')) }}" title="Combined SportyBet stats + math verdict ({{ r.reason.confidence }}/100)">🧠 {{ r.reason.verdict }} {{ '%+.1f%%'|format(r.reason.ev_pct) }} EV</span>
+          {% endif %}
         </div>
+        {% if r.reason and r.reason.reasons %}
+          <div class="muted small" style="margin-top:3px;">{{ r.reason.reasons[:2]|join(' · ') }}</div>
+        {% endif %}
+        {% if r.reason and r.reason.better_alt %}
+          <div class="small" style="margin-top:3px; color:var(--accent); font-weight:600;">
+            ↳ {{ r.reason.better_alt.kind }}: <a href="{{ url_for('games.game', event_id=r.event_id, pick=r.reason.better_alt.label) }}">{{ r.reason.better_alt.label }}</a> @ {{ '%.2f'|format(r.reason.better_alt.odds) }} ({{ r.reason.better_alt.why }})
+          </div>
+        {% endif %}
       </td>
-      <td data-label="Odds" class="num"><b>{{ '%.2f'|format(r.odds) }}</b></td>
-      <td data-label="Chance" class="num">{{ r.prob|pct(1) }}</td>
+      <td data-label="Odds" class="num"><b>{{ '%.2f'|format(r.odds) }}</b>{% if r.reason and r.reason.fair_odds %}<br><small class="muted" title="Reasoned fair odds">Fair {{ '%.2f'|format(r.reason.fair_odds) }}</small>{% endif %}</td>
+      <td data-label="Chance" class="num">{{ r.prob|pct(1) }}{% if r.reason and (r.reason.reasoned_prob - r.prob)|abs >= 0.015 %}<br><small class="muted" title="Reasoned probability (stats + math)">Est. {{ r.reason.reasoned_prob|pct(1) }}</small>{% endif %}</td>
       <td data-label="House Margin" class="num"><span class="{{ 'good' if r.margin < 5.0 else 'warn' }}">{{ '%.1f%%'|format(r.margin) }}</span></td>
       <td data-label="Back per 1" class="num"><b>{{ m.ret(r.ret) }}</b></td>
       <td data-label="Kelly Stake" class="num">

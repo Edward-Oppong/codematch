@@ -53,6 +53,7 @@ def normalize_candidate(raw: Dict[str, Any], event_id: Optional[str] = None, mat
         "refund": bool(raw.get("refund") or raw.get("push") or (raw.get("info") or {}).get("push")),
         "codes": list(raw.get("codes") or []),
         "n": raw.get("n", 1),
+        "reason": raw.get("reason"),
     }
 
 

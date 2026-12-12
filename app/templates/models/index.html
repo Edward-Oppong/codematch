@@ -199,7 +199,11 @@
       </span>
       {% endif %}
     </td>
-    <td><b>{{ r.pick }}</b></td>
+    <td>
+      <b>{{ r.pick }}</b>
+      {% if r.reason and r.reason.reasons %}<br><small class="muted">{{ r.reason.reasons[:2]|join(' · ') }}</small>{% endif %}
+      {% if r.reason and r.reason.better_alt %}<br><small style="color:var(--accent);font-weight:600;">↳ {{ r.reason.better_alt.kind }}: <a href="{{ url_for('games.game', event_id=r.event_id, pick=r.reason.better_alt.label) }}">{{ r.reason.better_alt.label }}</a> @ {{ '%.2f'|format(r.reason.better_alt.odds) }}</small>{% endif %}
+    </td>
     <td class="num">{{ '%.2f'|format(r.odds) }}</td>
     <td class="num"><b>{{ r.eff_prob|pct(1) }}</b></td>
     <td class="num">{{ r.market_prob|pct(1) }}</td>
@@ -219,5 +223,35 @@
 </table></div>
 {% else %}
 <p class="muted">No upcoming SportyBet matches with matching historical team data found yet.</p>
+{% endif %}
+
+<h2>🧠 SportyBet-Native Reasoned Picks (No CSV Required)</h2>
+<p class="muted">Combines pulled SportyBet odds, de-vigged Poisson math, line steam, and Sportradar team form/standings/H2H into unified probabilities and better-odds alternatives.</p>
+{% if sb_rows %}
+<div class="scroll"><table class="stack">
+  <tr>
+    <th>Match</th><th>Pick</th><th>Verdict</th><th class="num">Odds</th><th class="num">Fair Odds</th><th class="num">Reasoned %</th><th class="num">EV</th><th>Why &amp; Better Alternative</th>
+  </tr>
+  {% for r in sb_rows %}
+  <tr>
+    <td>
+      <a href="{{ url_for('games.game', event_id=r.event_id) }}"><b>{{ r.match }}</b></a>
+      <br><span class="muted small">{{ r.tournament }} · {{ r.start_ms|kickoff }}</span>
+    </td>
+    <td><b>{{ r.label }}</b></td>
+    <td><span class="pill {{ 'good' if r.verdict in ('STRONG', 'GOOD') else 'warn' }}">{{ r.verdict }} ({{ r.confidence }})</span></td>
+    <td class="num"><b>{{ '%.2f'|format(r.odds) }}</b></td>
+    <td class="num">{{ '%.2f'|format(r.fair_odds) if r.fair_odds else '-' }}</td>
+    <td class="num">{{ r.reasoned_prob|pct(1) }}</td>
+    <td class="num {{ 'good' if r.reasoned_ev > 0 else 'bad' }}"><b>{{ '%+.1f%%'|format(r.ev_pct) }}</b></td>
+    <td class="small">
+      {% if r.reasons %}{{ r.reasons[:2]|join(' · ') }}{% else %}<span class="muted">De-vigged low-margin line</span>{% endif %}
+      {% if r.better_alt %}<br><span style="color:var(--accent);font-weight:600;">↳ {{ r.better_alt.kind }}: <a href="{{ url_for('games.game', event_id=r.event_id, pick=r.better_alt.label) }}">{{ r.better_alt.label }}</a> @ {{ '%.2f'|format(r.better_alt.odds) }}</span>{% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+</table></div>
+{% else %}
+<p class="muted">Import upcoming games from SportyBet to generate reasoned picks here.</p>
 {% endif %}
 {% endblock %}

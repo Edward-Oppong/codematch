@@ -115,14 +115,28 @@ def game(event_id):
     history = store.price_history(con, event_id, pick) if pick else []
     movers = sorted(((k, first[k], v["odds"]) for k, v in priced.items() if first.get(k) and first[k] != v["odds"]),
                     key=lambda m: -abs(m[2] / m[1] - 1))[:8]
-    from ..analysis import features, settle
+    from ..analysis import features, reasoning, settle
+    from .leagues import _settled_calibration
     result = store.results(con).get(event_id)
     periods = store.result_periods(con).get(event_id)
-    sr_ctx = features.sportradar_match_context(con, info["home"], info["away"], sport_id="sr:sport:2" if is_bb else "sr:sport:1")
+    sport_id = "sr:sport:2" if is_bb else "sr:sport:1"
+    sr_ctx = features.sportradar_match_context(con, info["home"], info["away"], sport_id=sport_id)
+    all_priced = basketball.priced_all(ev) if is_bb else markets.priced_all(ev)
     bb_fit = None
     if is_bb:
-        all_bb = basketball.priced_all(ev)
-        bb_fit = basketball_model.fit_event([{"label": k, "prob": v.get("prob"), "odds": v.get("odds")} for k, v in all_bb.items()])
+        bb_fit = basketball_model.fit_event([{"label": k, "prob": v.get("prob"), "odds": v.get("odds")} for k, v in all_priced.items()])
+
+    raw_steam = store.steam_map(con, [event_id])
+    ev_steam = {lbl: pct for (seid, lbl), pct in raw_steam.items() if seid == event_id}
+    raw_cons = store.consensus_counts(con, [event_id])
+    ev_cons = {pck: n for (ceid, _mkt, pck), n in raw_cons.items() if ceid == event_id}
+    odds_age_hours = (((now_ms() / 1000.0) - saved) / 3600.0) if saved else None
+    match_reasoning = reasoning.reason_match(
+        all_priced, sr_ctx=sr_ctx, start_ms=info.get("start_ms"), sport_id=sport_id,
+        steam_map=ev_steam, cal_adj=_settled_calibration(con),
+        consensus_map=ev_cons, odds_age_hours=odds_age_hours, event_id=event_id,
+    )
+    pick_reasoning = match_reasoning["by_label"].get(pick) if pick else None
     return render_template(
         "games/game.html", info=info, ev=ev, saved=saved, n_markets=n_markets, present=present, fam=fam,
         fams=fam_list, default_fam=default_fam, is_bb=is_bb, bb_fit=bb_fit,
@@ -137,6 +151,9 @@ def game(event_id):
         result=result,
         periods=periods,
         sr_ctx=sr_ctx,
+        match_reasoning=match_reasoning,
+        pick_reasoning=pick_reasoning,
+        all_priced=all_priced,
         leg_status=settle.leg_status,
         stats_snippet=snippets.sportradar_auto_snippet(),
         snippet=snippets.events_snippet([(event_id, f'{info["home"]} v {info["away"]}')]))

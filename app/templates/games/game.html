@@ -60,8 +60,50 @@
   </div>
 </section>
 {% endif %}
-{% if n_markets < 100 %}{{ m.snippet(snippet, "This game only has its league markets. Fetch every market", open=True) }}
-{% else %}{{ m.snippet(snippet, "Refresh this game's odds") }}{% endif %}
+{% if match_reasoning and (match_reasoning.top_picks or match_reasoning.ctx.reasoned_fit) %}
+<section class="card" aria-label="SportyBet Reasoning" style="margin:12px 0;">
+  <h2 style="margin-top:4px">🧠 SportyBet Reasoning &amp; Better Odds</h2>
+  {% set mc = match_reasoning.ctx %}
+  <div class="figures">
+    {% if not mc.is_bb and mc.mkt_fit %}{{ m.figure("Market Implied xG", '%.2f'|format(mc.mkt_fit.total_xg), 'H ' ~ '%.2f'|format(mc.mkt_fit.lh) ~ ' · A ' ~ '%.2f'|format(mc.mkt_fit.la)) }}{% endif %}
+    {% if not mc.is_bb and mc.stat_fit %}{{ m.figure("Stats Model xG", '%.2f'|format(mc.stat_fit.total_xg), 'H ' ~ '%.2f'|format(mc.stat_fit.lh) ~ ' · A ' ~ '%.2f'|format(mc.stat_fit.la)) }}{% endif %}
+    {% if not mc.is_bb and mc.reasoned_fit %}{{ m.figure("Combined xG", '%.2f'|format(mc.reasoned_fit.total_xg), 'Stats wt ' ~ '%.0f%%'|format(mc.evidence_depth * 38)) }}{% endif %}
+    {% if sr_ctx and sr_ctx.h2h_rates and sr_ctx.h2h_rates.avg_goals is not none %}{{ m.figure("H2H Avg Goals", '%.2f'|format(sr_ctx.h2h_rates.avg_goals), 'O2.5: ' ~ ('%.0f%%'|format(sr_ctx.h2h_rates.o25_rate * 100) if sr_ctx.h2h_rates.o25_rate is not none else '-')) }}{% endif %}
+    {% if sr_ctx and sr_ctx.home.found and sr_ctx.home.o25_rate is not none %}{{ m.figure(info.home ~ " O2.5%", '%.0f%%'|format(sr_ctx.home.o25_rate * 100), 'GF ' ~ ('%.1f'|format(sr_ctx.home.avg_gf) if sr_ctx.home.avg_gf is not none else '-') ~ ' / GA ' ~ ('%.1f'|format(sr_ctx.home.avg_ga) if sr_ctx.home.avg_ga is not none else '-')) }}{% endif %}
+    {% if sr_ctx and sr_ctx.away.found and sr_ctx.away.o25_rate is not none %}{{ m.figure(info.away ~ " O2.5%", '%.0f%%'|format(sr_ctx.away.o25_rate * 100), 'GF ' ~ ('%.1f'|format(sr_ctx.away.avg_gf) if sr_ctx.away.avg_gf is not none else '-') ~ ' / GA ' ~ ('%.1f'|format(sr_ctx.away.avg_ga) if sr_ctx.away.avg_ga is not none else '-')) }}{% endif %}
+  </div>
+  {% if mc.evidence_depth == 0 %}
+  <p class="muted small">Running on SportyBet odds &amp; de-vigged math only. Fetch this match's Sportradar stats (below) to layer in recent goals, H2H, and venue standings.</p>
+  {% endif %}
+  {% if match_reasoning.top_picks %}
+  <div class="scroll"><table class="stack">
+    <tr><th>Top Reasoned Pick</th><th>Verdict</th><th class="num">Odds</th><th class="num">Fair Odds</th><th class="num">Reasoned %</th><th class="num">EV</th><th>Why &amp; Better Alternative</th></tr>
+    {% for r in match_reasoning.top_picks %}
+    <tr>
+      <td><a href="?fam={{ (all_priced[r.label].family if r.label in all_priced else fam)|urlencode }}&pick={{ r.label|urlencode }}"><b>{{ r.label }}</b></a></td>
+      <td>
+        <span class="pill {{ 'good' if r.verdict in ('STRONG', 'GOOD') else ('warn' if r.verdict == 'CAUTION' else ('bad' if r.verdict == 'AVOID' else '')) }}">{{ r.verdict }} ({{ r.confidence }})</span>
+      </td>
+      <td class="num"><b>{{ '%.2f'|format(r.odds) }}</b></td>
+      <td class="num">{{ '%.2f'|format(r.fair_odds) if r.fair_odds else '-' }}</td>
+      <td class="num">{{ r.reasoned_prob|pct(1) }}</td>
+      <td class="num {{ 'good' if r.reasoned_ev > 0 else ('bad' if r.reasoned_ev < -0.04 else '') }}"><b>{{ '%+.1f%%'|format(r.ev_pct) }}</b></td>
+      <td class="small">
+        {% if r.reasons %}{{ r.reasons[:2]|join(' · ') }}{% else %}<span class="muted">Clean de-vigged price</span>{% endif %}
+        {% if r.better_alt %}<br><span style="color:var(--accent);font-weight:600;">↳ {{ r.better_alt.kind }}: <a href="?fam={{ (all_priced[r.better_alt.label].family if r.better_alt.label in all_priced else fam)|urlencode }}&pick={{ r.better_alt.label|urlencode }}">{{ r.better_alt.label }}</a> @ {{ '%.2f'|format(r.better_alt.odds) }} ({{ r.better_alt.why }})</span>{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </table></div>
+  {% endif %}
+  {% if match_reasoning.inversions %}
+  <p class="muted small" style="margin-top:8px;">⚠️ <b>Market pricing anomaly detected:</b>
+    {% for ka, kb, pa, pb in match_reasoning.inversions[:2] %}<code>{{ ka }}</code> ({{ pa|pct(1) }}) &gt; <code>{{ kb }}</code> ({{ pb|pct(1) }}){% if not loop.last %}; {% endif %}{% endfor %} — bookmaker probabilities are inverted relative to outcome coverage.</p>
+  {% endif %}
+</section>
+{% endif %}
+{% if n_markets < 100 %}{{ m.snippet(snippet, "This game only has its league markets. Fetch every market", open=True, sb_url=sb_url) }}
+{% else %}{{ m.snippet(snippet, "Refresh this game's odds", sb_url=sb_url) }}{% endif %}
 {{ m.snippet(stats_snippet, "Fetch team form, H2H & standings from SportyBet's Statistics tab") }}
 
 <nav class="tabs" aria-label="Markets">
@@ -107,10 +149,22 @@ SportyBet's chances are shown as they are; "back per 1" is odds &times; chance.<
 <div class="figures">
   {{ m.figure("Odds", base.odds) }}
   {{ m.figure("Chance", base.prob|pct(1)) }}
+  {% if pick_reasoning %}
+  {{ m.figure("Reasoned %", pick_reasoning.reasoned_prob|pct(1), 'Fair ' ~ ('%.2f'|format(pick_reasoning.fair_odds) if pick_reasoning.fair_odds else '-')) }}
+  {{ m.figure("Reasoned EV", '%+.1f%%'|format(pick_reasoning.ev_pct), pick_reasoning.verdict ~ ' (' ~ pick_reasoning.confidence ~ '/100)', cls='good' if pick_reasoning.reasoned_ev > 0 else ('bad' if pick_reasoning.verdict == 'AVOID' else 'warn')) }}
+  {% endif %}
   {% if base.push_prob %}{{ m.figure("Refund", base.push_prob|pct) }}{% endif %}
   {{ m.figure("Back per 1 staked", '%.3f'|format(base.ret)) }}
   <div class="figure"><span>Zone</span><b>{{ m.zone_badge(zone_of(base.odds), zone_label) }}</b></div>
 </div>
+{% if pick_reasoning %}
+  {% if pick_reasoning.reasons %}
+  <p class="small" style="margin:6px 0;"><b>Reasoning:</b> {{ pick_reasoning.reasons|join(' · ') }}</p>
+  {% endif %}
+  {% if pick_reasoning.better_alt %}
+  <p class="small" style="margin:6px 0; color:var(--accent);"><b>💡 {{ pick_reasoning.better_alt.kind }}:</b> <a href="?fam={{ (all_priced[pick_reasoning.better_alt.label].family if pick_reasoning.better_alt.label in all_priced else fam)|urlencode }}&pick={{ pick_reasoning.better_alt.label|urlencode }}">{{ pick_reasoning.better_alt.label }}</a> @ <b>{{ '%.2f'|format(pick_reasoning.better_alt.odds) }}</b> — {{ pick_reasoning.better_alt.why }}</p>
+  {% endif %}
+{% endif %}
 {% if spark %}
 <p class="muted">Odds since first import: {{ history[0].odds }} to {{ history[-1].odds }} over {{ history|length }} changes.</p>
 <svg class="spark" width="{{ spark.w }}" height="{{ spark.h }}" viewBox="0 0 {{ spark.w }} {{ spark.h }}" role="img"

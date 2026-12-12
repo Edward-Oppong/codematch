@@ -4,11 +4,11 @@
 
 {# A fetch from sportybet.com. The main way is the CodeMatch bookmark button; pasting code into the console is kept
    as a fallback. `code` is a Snippet: the console code, carrying its list of requests. #}
-{% macro snippet(code, summary, open=False, note=None, show_console=False) %}
+{% macro snippet(code, summary, open=False, note=None, show_console=False, sb_url=None) %}
 <details class="snippet"{{ ' open' if open }}>
 <summary>{{ summary }}</summary>
 <div class="fetch">
-  <button type="button" data-cm-job='{{ code.requests|tojson }}' data-label="{{ code.label }}">Fetch with the CodeMatch button</button>
+  <button type="button" data-cm-job='{{ code.requests|tojson }}' data-label="{{ code.label }}"{% if sb_url %} data-cm-url="{{ sb_url }}"{% endif %}>Fetch with the CodeMatch button</button>
   <span class="cm-status muted" aria-live="polite">Opens SportyBet in a new tab; then click <b>CodeMatch</b> in your bookmarks bar there.
   {% if not button_used %}First time? <a href="{{ url_for('imports.index') }}#button">Add the button</a> (one drag).{% endif %}
   {% if button_outdated %}<b class="warn">Your CodeMatch bookmark is out of date:</b> <a href="{{ url_for('imports.index') }}#button">drag the new one</a> over it.{% endif %}</span>

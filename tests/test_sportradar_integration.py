@@ -337,11 +337,12 @@ def test_sr_singles_signal_bounded():
 
 
 def test_bookmarklet_v4_and_sidebar_links(tmp_path):
-    assert snippets.BUTTON_VERSION == "5"
+    assert snippets.BUTTON_VERSION == "6"
     bm = snippets.BOOKMARKLET
     assert "lmt.fn.sportradar.com" in bm
     assert "season_livetable" in bm
     assert "sr_gismo" in bm
+    assert "sr_token" in bm
 
     app = create_app({"TESTING": True, "DB_PATH": str(tmp_path / "nav.db")})
     with app.app_context():
@@ -405,3 +406,65 @@ def test_bridge_auto_queues_stale_sportradar_form(tmp_path):
     add2 = _sr_add_for_event(con, ev_text, {"requests": [{"url": add[0]["url"]}]})
     assert add2 == []
     con.close()
+
+
+def test_bridge_auto_queues_sportradar_for_league_and_caches_token(app, client):
+    import re
+    from urllib.parse import unquote
+    from app.db import get_db
+    from app.routes.bridge import _sr_add_for_event
+
+    now_ms = int(time.time() * 1000)
+    league_payload = {
+        "bizCode": 10000,
+        "data": [{
+            "id": "sr:tournament:17",
+            "name": "Premier League",
+            "events": [
+                {
+                    "eventId": "sr:match:72221292",
+                    "homeTeamName": "Arsenal",
+                    "awayTeamName": "Leeds United",
+                    "estimateStartTime": now_ms + 3600_000,
+                    "markets": [],
+                },
+                {
+                    "eventId": "sr:match:72221299",
+                    "homeTeamName": "Chelsea",
+                    "awayTeamName": "Everton",
+                    "estimateStartTime": now_ms + 7200_000,
+                    "markets": [],
+                },
+            ],
+        }],
+    }
+    with app.app_context():
+        con = get_db()
+        add = _sr_add_for_event(con, json.dumps(league_payload), {"requests": []})
+        urls = [r["url"] for r in add]
+        assert any(u.endswith("/stats_match_stats/72221292") for u in urls)
+        assert any(u.endswith("/stats_match_stats/72221299") for u in urls)
+        assert all(r["sr_gismo"] is True for r in add)
+
+    # Verify bridge shares valid sr_token across separate jobs
+    html = client.get("/import/").get_data(as_text=True)
+    href = re.search(r'class="bookmark" href="([^"]+)"', html).group(1)
+    code = unquote(href.replace("&amp;", "&").replace("&#34;", '"'))
+    k = re.search(r'K="([^"]+)"', code).group(1)
+    sb = {"Origin": "https://www.sportybet.com"}
+
+    tok = f"exp={int(time.time()) + 600}~hmac=deadbeef"
+    j1 = client.post("/bridge/queue", json={"label": "g1", "requests": [{"label": "g1", "url": "https://www.sportybet.com/api/gh/factsCenter/event?eventId=1"}]}).get_json()
+    r1 = client.get(f"/bridge/job?v=6&k={k}&srt={tok}", headers=sb).get_json()
+    assert r1["sr_token"] == tok
+
+    j2 = client.post("/bridge/queue", json={"label": "lg", "requests": [{"label": "lg", "url": "https://www.sportybet.com/api/gh/factsCenter/pcEvents"}]}).get_json()
+    r2 = client.get(f"/bridge/job?v=6&k={k}", headers=sb).get_json()
+    assert r2["sr_token"] == tok
+
+    # Posting a league response via /bridge/import returns sr_gismo follow-ups + sr_token
+    imp = client.post(f"/bridge/import?job={j2['id']}&k={k}", data=json.dumps(league_payload), headers=sb, content_type="text/plain").get_json()
+    assert imp["ok"] is True
+    assert imp["sr_token"] == tok
+    assert any(item["url"].endswith("/stats_match_stats/72221292") for item in imp["add"])
+

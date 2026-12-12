@@ -259,8 +259,8 @@ frame.remove();
 # A bookmarklet the user drags to the bookmarks bar once. Clicked on sportybet.com, it asks the CodeMatch app on
 # this computer what to fetch, fetches it with the user's own SportyBet session, and posts each response back.
 # On a match page with nothing queued, it fetches that game. Everything it sends goes to the user's own app.
-BUTTON_VERSION = "5"     # raise when the bookmark's code changes, so the app can ask for a fresh one
-# v5: auto-inject Sportradar session token into server-queued GISMO stats URLs (sr_gismo flag)
+BUTTON_VERSION = "6"     # raise when the bookmark's code changes, so the app can ask for a fresh one
+# v6: share & cache Sportradar session token via bridge + drain dynamically queued sr_gismo stats across workers
 BOOKMARKLET = r"""(async()=>{const A=%(base)s,K=%(key)s,V=%(version)s,d=document,P=40,C=4;
 let b=d.getElementById("cm-box");if(!b){b=d.body.appendChild(d.createElement("div"));b.id="cm-box"}
 b.style.cssText="position:fixed;z-index:2147483647;right:16px;bottom:16px;max-width:380px;padding:12px 16px;border-radius:10px;background:#16211c;color:#f2f4f1;font:14px/1.45 system-ui,sans-serif;box-shadow:0 8px 28px rgba(0,0,0,.35)";
@@ -275,7 +275,8 @@ const sr=[...new Set(srUrls)].map(u=>({label:"stats: "+(u.split("/gismo/")[1]||"
 const srToken=(()=>{const u=srUrls.find(u=>u.includes("?T="));return u?(new URL(u)).searchParams.get("T")||"":""})();
 let keep=12000;
 try{say("asking the app what to fetch...");
-let j=await(await F(A+"bridge/job?v="+V+"&k="+K)).json();
+let j=await(await F(A+"bridge/job?v="+V+"&k="+K+(srToken?"&srt="+encodeURIComponent(srToken):""))).json();
+let tok=srToken||j.sr_token||"";
 if(!j.requests||!j.requests.length){const m=decodeURIComponent(location.pathname).match(/sr:match:\d+/);
 if(!m&&!sr.length){say(j.message||"nothing to fetch. Choose something in CodeMatch first.");return}
 j={id:"",requests:m?[{label:"this game",url:location.origin+"/api/gh/factsCenter/event?productId=3&eventId="+encodeURIComponent(m[0])}]:[]}}
@@ -283,22 +284,23 @@ let ok=0,bad=0,srSkipped=0,idx=0,done=0;const R=[...j.requests,...sr];
 const worker=async()=>{while(idx<R.length){const i=idx++,q=R[i];say((++done)+" of "+R.length+": "+q.label);
 try{
 let url=q.url;
-if(q.sr_gismo&&srToken&&!url.includes("?T="))url=url+(url.includes("?")?"&":"?")+"T="+srToken;
+if(q.sr_gismo&&tok&&!url.includes("?T="))url=url+(url.includes("?")?"&":"?")+"T="+tok;
 const isSr=url.includes("lmt.fn.sportradar.com");
-if(q.sr_gismo&&!srToken){srSkipped++;if(idx<R.length)await new Promise(s=>setTimeout(s,P));continue}
+if(q.sr_gismo&&!tok){srSkipped++;if(idx<R.length)await new Promise(s=>setTimeout(s,P));continue}
 const r=await F(url,isSr?{}:(q.body?{method:"POST",credentials:"include",headers:{...H,"content-type":"application/json"},body:q.body}:{credentials:"include",headers:H}));
 const t=await r.text();
 if(!r.ok){bad++;await post("bridge/import?job="+j.id+"&refused="+r.status+"&label="+encodeURIComponent(q.label),t.slice(0,300))}
 else{
-try{const res=await post("bridge/import?job="+j.id,t);
+try{const res=await post("bridge/import?job="+j.id+(tok?"&srt="+encodeURIComponent(tok):""),t);
 const x=await res.json();
+if(x.sr_token&&!tok)tok=x.sr_token;
 if(x.add&&x.add.length)R.push(...x.add);
 ok++}catch(e){bad++}
 }}catch(e){bad++}
 if(idx<R.length)await new Promise(s=>setTimeout(s,P))}};
-await Promise.all(Array.from({length:Math.min(C,R.length)},worker));
+while(idx<R.length){await Promise.all(Array.from({length:Math.min(C,R.length-idx)},worker))}
 const s=await(await post("bridge/done?job="+j.id+"&failed="+bad,"")).json();
-say("done. "+s.summary+(bad?" "+bad+" request"+(bad>1?"s":"")+" failed.":"")+(srSkipped?" (Open a match Statistics tab to also grab Sportradar team stats.)":"")+" Go back to the CodeMatch tab.")}
+say("done. "+s.summary+(bad?" "+bad+" request"+(bad>1?"s":"")+" failed.":"")+(srSkipped?" (Open any match Statistics tab on SportyBet once to activate Sportradar stats for all fetches.)":"")+" Go back to the CodeMatch tab.")}
 catch(e){keep=30000;say("couldn't reach the app at "+A+". Is CodeMatch running on this computer? If the browser asks to access devices on your local network, choose Allow. ("+e.message+")")}
 finally{f.remove();setTimeout(()=>b.remove(),keep)}})();"""
 

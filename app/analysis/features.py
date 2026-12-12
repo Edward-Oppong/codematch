@@ -285,6 +285,11 @@ def sportradar_form(con, team_name: str, sport_id: str | None = None) -> dict:
         "found": False, "team_id": None,
         "form_5": None, "form_3": None, "form_7": None,
         "recent_wdl": "", "recent_matches": [], "age_hours": None,
+        "n_recent": 0, "avg_gf": None, "avg_ga": None,
+        "home_avg_gf": None, "home_avg_ga": None, "home_n": 0,
+        "away_avg_gf": None, "away_avg_ga": None, "away_n": 0,
+        "o25_rate": None, "btts_rate": None, "cs_rate": None, "fts_rate": None,
+        "last_match_date": None,
     }
     if not team_name:
         return empty
@@ -315,10 +320,15 @@ def sportradar_form(con, team_name: str, sport_id: str | None = None) -> dict:
             return empty
         age_h = (time.time() - row["fetched_at"]) / 3600.0
         matches = _json.loads(row["recent_json"]) if row["recent_json"] else []
+        comp_matches = [m for m in matches if not m.get("is_friendly")]
         # Build WDL string from non-friendly matches, most recent last
-        wdl = "".join(
-            m["result"] for m in matches if not m.get("is_friendly")
-        )[-7:]  # last 7 results
+        wdl = "".join(m.get("result", "") for m in comp_matches)[-7:]  # last 7 results
+        recent_10 = comp_matches[-10:]
+        scored = [m for m in recent_10 if m.get("gf") is not None and m.get("ga") is not None]
+        home_m = [m for m in comp_matches if m.get("is_home") is True and m.get("gf") is not None and m.get("ga") is not None][-8:]
+        away_m = [m for m in comp_matches if m.get("is_home") is False and m.get("gf") is not None and m.get("ga") is not None][-8:]
+        n_s = len(scored)
+        last_date = next((m.get("date_iso") for m in reversed(comp_matches) if m.get("date_iso")), None)
         return {
             "found": True,
             "team_id": row["team_id"],
@@ -328,6 +338,20 @@ def sportradar_form(con, team_name: str, sport_id: str | None = None) -> dict:
             "recent_wdl": wdl,
             "recent_matches": matches[-5:],  # last 5 for display
             "age_hours": round(age_h, 1),
+            "n_recent": n_s,
+            "avg_gf": round(sum(float(m["gf"]) for m in scored) / n_s, 3) if n_s else None,
+            "avg_ga": round(sum(float(m["ga"]) for m in scored) / n_s, 3) if n_s else None,
+            "home_avg_gf": round(sum(float(m["gf"]) for m in home_m) / len(home_m), 3) if home_m else None,
+            "home_avg_ga": round(sum(float(m["ga"]) for m in home_m) / len(home_m), 3) if home_m else None,
+            "home_n": len(home_m),
+            "away_avg_gf": round(sum(float(m["gf"]) for m in away_m) / len(away_m), 3) if away_m else None,
+            "away_avg_ga": round(sum(float(m["ga"]) for m in away_m) / len(away_m), 3) if away_m else None,
+            "away_n": len(away_m),
+            "o25_rate": round(sum(1 for m in scored if float(m["gf"]) + float(m["ga"]) > 2) / n_s, 3) if n_s else None,
+            "btts_rate": round(sum(1 for m in scored if float(m["gf"]) > 0 and float(m["ga"]) > 0) / n_s, 3) if n_s else None,
+            "cs_rate": round(sum(1 for m in scored if float(m["ga"]) == 0) / n_s, 3) if n_s else None,
+            "fts_rate": round(sum(1 for m in scored if float(m["gf"]) == 0) / n_s, 3) if n_s else None,
+            "last_match_date": last_date,
         }
     except Exception:
         return empty
@@ -386,6 +410,7 @@ def sportradar_match_context(con, home_team: str, away_team: str, sport_id: str 
 
     # H2H from cache
     h2h_summary = None
+    h2h_rates = None
     try:
         import json as _json
         sf_sql, sf_args = _sport_filter(sport_id)
@@ -430,9 +455,16 @@ def sportradar_match_context(con, home_team: str, away_team: str, sport_id: str 
                     aw += 1
                 else:
                     dw += 1
-            h2h_summary = {"home_wins": hw, "draws": dw, "away_wins": aw,
-                           "total": len(matches)}
+            h2h_summary = {"home_wins": hw, "draws": dw, "away_wins": aw, "total": len(matches)}
+            h2h_scored = [m for m in matches if m.get("gf") is not None and m.get("ga") is not None]
+            n_h2h_s = len(h2h_scored)
+            if n_h2h_s:
+                h2h_rates = {
+                    "avg_goals": round(sum(float(m["gf"]) + float(m["ga"]) for m in h2h_scored) / n_h2h_s, 2),
+                    "o25_rate": round(sum(1 for m in h2h_scored if float(m["gf"]) + float(m["ga"]) > 2) / n_h2h_s, 3),
+                    "btts_rate": round(sum(1 for m in h2h_scored if float(m["gf"]) > 0 and float(m["ga"]) > 0) / n_h2h_s, 3),
+                }
     except Exception:
         pass
 
-    return {"home": home_sr, "away": away_sr, "h2h_summary": h2h_summary}
+    return {"home": home_sr, "away": away_sr, "h2h_summary": h2h_summary, "h2h_rates": h2h_rates}
