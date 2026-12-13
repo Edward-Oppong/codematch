@@ -167,7 +167,7 @@ def batch_surgeon():
         # Run the surgeon: swap toxic/low-return legs and trim compounded house drag to hit target_grade
         sr_for = lambda ev, sid: cache.setdefault(
             ("sr", ev.get("eventId"), sid),
-            features.sportradar_match_context(con, ev.get("homeTeamName", ""), ev.get("awayTeamName", ""), sport_id=sid),
+            features.sportradar_match_context(con, ev.get("homeTeamName", ""), ev.get("awayTeamName", ""), sport_id=sid, event_id=ev.get("eventId")),
         )
         cured = review.cure_code(
             legs_with_odds, contexts, priced_for,
@@ -342,7 +342,7 @@ def review_code(code):
     if cure:
         sr_for = lambda ev, sid: cache.setdefault(
             ("sr", ev.get("eventId"), sid),
-            features.sportradar_match_context(con, ev.get("homeTeamName", ""), ev.get("awayTeamName", ""), sport_id=sid),
+            features.sportradar_match_context(con, ev.get("homeTeamName", ""), ev.get("awayTeamName", ""), sport_id=sid, event_id=ev.get("eventId")),
         )
         c_res = review.cure_code(legs, contexts, priced_for, get_event=get_event, min_odds=min_odds, target_grade=cure, sr_for=sr_for)
         better = {
@@ -508,7 +508,7 @@ def fixtures():
 def _combo_sport_pool(con, games_raw, families, dir_filter, sport_id, minp=0.15, min_ret=0.85,
                       mino=1.05, maxo=10.0):
     """Build normalized candidate pools + best-per-game rows for one sport ('sr:sport:1' or 'sr:sport:2')."""
-    from ..analysis import basketball_model, flow, picks, poisson
+    from ..analysis import basketball, basketball_model, flow, markets, picks, poisson, reasoning
     from ..analysis import target as reach
 
     ids = [g["event_id"] for g in games_raw]
@@ -516,10 +516,11 @@ def _combo_sport_pool(con, games_raw, families, dir_filter, sport_id, minp=0.15,
         return [], []
     priced_by_game = store.load_picks(con, ids, families, minp=minp, maxp=1.0, mino=mino, maxo=maxo)
     if sport_id == "sr:sport:2":
-        all_by_game = store.load_picks(con, ids, ("lines", "totals"), minp=0.0, maxp=1.0, mino=1.0, maxo=1000.0)
+        all_by_game = store.load_picks(con, ids, basketball.FAMILIES, minp=0.0, maxp=1.0, mino=1.0, maxo=1000.0)
     else:
-        all_by_game = priced_by_game
+        all_by_game = store.load_picks(con, ids, markets.MAIN_FAMILIES, minp=0.0, maxp=1.0, mino=1.0, maxo=1000.0)
     steam = store.steam_map(con, ids)
+    consensus_map = store.consensus_counts(con, ids)
 
     game_pool = []
     best_rows = []
@@ -528,6 +529,15 @@ def _combo_sport_pool(con, games_raw, families, dir_filter, sport_id, minp=0.15,
         priced = priced_by_game.get(eid, {})
         if not priced:
             continue
+        sr_ctx = features.sportradar_match_context(con, g["home"], g["away"], sport_id=sport_id, event_id=eid)
+        ev_steam = {lbl: pct for (seid, lbl), pct in steam.items() if seid == eid}
+        ev_cons = {pck: n for (ceid, _mkt, pck), n in consensus_map.items() if ceid == eid}
+        mr = reasoning.reason_match(
+            all_by_game.get(eid) or priced,
+            sr_ctx=sr_ctx, start_ms=g.get("start_ms"), sport_id=sport_id,
+            steam_map=ev_steam, consensus_map=ev_cons,
+            event_id=eid, tournament=g.get("tournament"),
+        )
         if sport_id == "sr:sport:2":
             model_src = [{"label": k, "prob": v.get("prob"), "odds": v.get("odds")} for k, v in all_by_game.get(eid, {}).items()]
             fit = basketball_model.fit_event(model_src)
@@ -541,20 +551,25 @@ def _combo_sport_pool(con, games_raw, families, dir_filter, sport_id, minp=0.15,
             cands = [c for c in cands if "Under" not in c["label"]]
         elif dir_filter == "over":
             cands = [c for c in cands if "Over" in c["label"] or "Under" not in c["label"]]
+        # Drop AVOID-vetoed picks (blowout/pricing traps) before building combos
+        cands = [c for c in cands if (mr["by_label"].get(c["label"]) or {}).get("verdict") != "AVOID"]
         if not cands:
             continue
 
         for c in cands:
+            r_obj = mr["by_label"].get(c["label"])
             c.update(
                 sport_id=sport_id,
                 start_ms=g.get("start_ms"),
                 tournament=g.get("tournament"),
                 steam_pct=steam.get((eid, c["label"])),
-                rank_prob=rank_map.get(c["label"]),
+                rank_prob=r_obj["reasoned_prob"] if r_obj else rank_map.get(c["label"]),
+                reason=r_obj,
+                reasoned_score=(r_obj.get("reasoned_score") if r_obj else 0.0),
             )
         normed = [flow.normalize_candidate(c) for c in cands]
         game_pool.append(normed)
-        best = max(normed, key=lambda c: ((c.get("rank_prob") or c.get("prob") or 0.0), c.get("ret") or 0.0))
+        best = max(normed, key=lambda c: (c.get("reasoned_score") or 0.0, c.get("rank_prob") or c.get("prob") or 0.0, c.get("ret") or 0.0))
         best_rows.append(best)
     return game_pool, best_rows
 

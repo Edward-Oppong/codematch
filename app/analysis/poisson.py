@@ -511,3 +511,189 @@ def rank_prob_all(priced: dict) -> dict[str, float]:
         else:
             result[label] = round(prob, 5)
     return result
+
+
+# ── Independent Poisson Count Engine (Corners & Bookings) ───────────────────
+
+def _count_pmf(lam: float, max_n: int) -> list[float]:
+    lam = max(0.05, float(lam))
+    p = [math.exp(-lam)]
+    for k in range(1, max_n + 1):
+        p.append(p[-1] * lam / k)
+    s = sum(p)
+    return [x / s for x in p] if s > 0 else p
+
+
+def _count_matrix(lh: float, la: float, max_n: int = 24) -> list[list[float]]:
+    ph = _count_pmf(lh, max_n)
+    pa = _count_pmf(la, max_n)
+    return [[ph[i] * pa[j] for j in range(max_n + 1)] for i in range(max_n + 1)]
+
+
+def fit_count_market(picks_list: list[dict], family: str = "corners") -> dict | None:
+    """Fit implied Poisson rates (lh, la) for Corners or Bookings from SportyBet's 1X2 + Total lines."""
+    fam = family.lower()
+    if fam not in ("corners", "bookings"):
+        return None
+    p_1x2 = {}
+    ou_pairs: dict[float, dict[str, tuple[float | None, float | None]]] = {}
+    pfx_1x2 = f"{fam} 1x2"
+    pfx_tot = f"total {fam}"
+    for p in picks_list:
+        lbl = (p.get("label") or "").strip()
+        if ": " not in lbl:
+            continue
+        pfx, out = lbl.split(": ", 1)
+        plow = pfx.lower().strip()
+        olow = out.lower().strip()
+        odds, prob = p.get("odds"), p.get("prob")
+        if plow == pfx_1x2 and olow in ("home", "draw", "away", "1", "x", "2"):
+            key = {"1": "home", "x": "draw", "2": "away"}.get(olow, olow)
+            p_1x2[key] = (odds, prob)
+        elif plow == pfx_tot:
+            m = _TOTAL_RE.search(olow)
+            if m:
+                ou_pairs.setdefault(float(m.group(2)), {})[m.group(1).lower()] = (odds, prob)
+
+    if len(p_1x2) == 3 and all(p_1x2[k][0] and p_1x2[k][0] > 1.0 for k in ("home", "draw", "away")):
+        invs = {k: 1.0 / p_1x2[k][0] for k in ("home", "draw", "away")}
+        s = sum(invs.values())
+        th, td, ta = invs["home"] / s, invs["draw"] / s, invs["away"] / s
+    else:
+        th = td = ta = None
+
+    anchors: list[tuple[float, float]] = []
+    for line, sides in ou_pairs.items():
+        if "over" in sides and "under" in sides:
+            oo, po = sides["over"]
+            ou, pu = sides["under"]
+            if oo and oo > 1.0 and ou and ou > 1.0:
+                io, iu = 1.0 / oo, 1.0 / ou
+                anchors.append((line, io / (io + iu)))
+            elif po is not None and pu is not None and (po + pu) > 0:
+                anchors.append((line, po / (po + pu)))
+    if not anchors and th is None:
+        return None
+
+    max_n = 26 if fam == "corners" else 16
+    lo_r, hi_r = (1.5, 11.5) if fam == "corners" else (0.5, 6.0)
+    step_c = 1.0 if fam == "corners" else 0.5
+
+    def loss(lh: float, la: float) -> float:
+        mat = _count_matrix(lh, la, max_n=max_n)
+        err = 0.0
+        if th is not None:
+            ph = sum(mat[i][j] for i in range(max_n + 1) for j in range(max_n + 1) if i > j)
+            pd = sum(mat[i][i] for i in range(max_n + 1))
+            pa = max(0.0, 1.0 - ph - pd)
+            err += (ph - th) ** 2 + (pd - td) ** 2 + (pa - ta) ** 2
+        for line, target_p in anchors:
+            pov = sum(mat[i][j] for i in range(max_n + 1) for j in range(max_n + 1) if i + j > line)
+            err += 1.5 * (pov - target_p) ** 2
+        return err
+
+    best_lh, best_la = (5.0, 4.5) if fam == "corners" else (2.0, 2.2)
+    best_err = 1e18
+    cur_h = lo_r
+    while cur_h <= hi_r + 1e-9:
+        cur_a = lo_r
+        while cur_a <= hi_r + 1e-9:
+            e = loss(cur_h, cur_a)
+            if e < best_err:
+                best_lh, best_la, best_err = cur_h, cur_a, e
+            cur_a += step_c
+        cur_h += step_c
+
+    for stp in (0.4, 0.1, 0.03):
+        improved = True
+        while improved:
+            improved = False
+            for dlh, dla in ((stp, 0), (-stp, 0), (0, stp), (0, -stp)):
+                nh = min(max(best_lh + dlh, 0.4), hi_r + 1.0)
+                na = min(max(best_la + dla, 0.4), hi_r + 1.0)
+                e = loss(nh, na)
+                if e < best_err - 1e-9:
+                    best_lh, best_la, best_err = nh, na, e
+                    improved = True
+
+    return {
+        "family": fam,
+        "lh": round(best_lh, 3),
+        "la": round(best_la, 3),
+        "total": round(best_lh + best_la, 2),
+        "max_n": max_n,
+    }
+
+
+def count_market_prob(fit: dict | None, label: str) -> float | None:
+    """Compute independent Poisson probability for a Corners or Bookings pick label."""
+    if not fit or not label or ": " not in label:
+        return None
+    fam = fit.get("family") or ""
+    pfx, out = label.split(": ", 1)
+    plow = pfx.lower().strip()
+    olow = out.lower().strip()
+    fam_stem = "corner" if fam == "corners" else "booking"
+    if fam_stem not in plow:
+        return None
+
+    scale = 1.0
+    if plow.startswith("1h "):
+        plow = plow[3:].strip()
+        scale = 0.47
+    elif plow.startswith("2h "):
+        plow = plow[3:].strip()
+        scale = 0.53
+
+    max_n = int(fit.get("max_n") or (26 if fam == "corners" else 16))
+    mat = _count_matrix(fit["lh"] * scale, fit["la"] * scale, max_n=max_n)
+
+    if plow == f"{fam} 1x2":
+        ph = sum(mat[i][j] for i in range(max_n + 1) for j in range(max_n + 1) if i > j)
+        pd = sum(mat[i][i] for i in range(max_n + 1))
+        return {"home": ph, "1": ph, "draw": pd, "x": pd, "away": max(0.0, 1.0 - ph - pd), "2": max(0.0, 1.0 - ph - pd)}.get(olow)
+    if plow == f"total {fam}":
+        m = _TOTAL_RE.search(olow)
+        if not m:
+            return None
+        ov = m.group(1).lower() == "over"
+        line = float(m.group(2))
+        return sum(mat[i][j] for i in range(max_n + 1) for j in range(max_n + 1) if (i + j > line if ov else i + j < line))
+    if plow == f"home {fam}":
+        m = _TOTAL_RE.search(olow)
+        if not m:
+            return None
+        ov = m.group(1).lower() == "over"
+        line = float(m.group(2))
+        return sum(mat[i][j] for i in range(max_n + 1) for j in range(max_n + 1) if (i > line if ov else i < line))
+    if plow == f"away {fam}":
+        m = _TOTAL_RE.search(olow)
+        if not m:
+            return None
+        ov = m.group(1).lower() == "over"
+        line = float(m.group(2))
+        return sum(mat[i][j] for i in range(max_n + 1) for j in range(max_n + 1) if (j > line if ov else j < line))
+    if plow == f"{fam} odd/even" and olow in ("odd", "even"):
+        want_odd = olow == "odd"
+        return sum(mat[i][j] for i in range(max_n + 1) for j in range(max_n + 1) if ((i + j) % 2 == 1) == want_odd)
+    if "handicap" in plow:
+        m = _AH_RE.match(olow)
+        if m:
+            side, hval = m.group(1).lower(), float(m.group(2))
+            p_win = 0.0
+            for i in range(max_n + 1):
+                for j in range(max_n + 1):
+                    diff = (i - j) if side == "home" else (j - i)
+                    if diff + hval > 1e-9:
+                        p_win += mat[i][j]
+            return p_win
+        m_eh = _EH_RE.search(olow)
+        if m_eh:
+            side, hh, aa = m_eh.group(1).lower(), int(m_eh.group(2)), int(m_eh.group(3))
+            return sum(
+                mat[i][j] for i in range(max_n + 1) for j in range(max_n + 1)
+                if (side == "home" and i + hh > j + aa)
+                or (side == "draw" and i + hh == j + aa)
+                or (side == "away" and j + aa > i + hh)
+            )
+    return None

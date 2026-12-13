@@ -174,6 +174,51 @@ CREATE TABLE IF NOT EXISTS team_lineup_cache(
     PRIMARY KEY(team_id, season_id)
 );
 
+CREATE TABLE IF NOT EXISTS season_team_stats(
+    season_id TEXT NOT NULL,
+    team_id INTEGER NOT NULL,
+    team_name TEXT DEFAULT '',
+    sport_id TEXT DEFAULT 'sr:sport:1',
+    fetched_at INTEGER NOT NULL,
+    stats_json TEXT,
+    PRIMARY KEY(season_id, team_id)
+);
+
+CREATE TABLE IF NOT EXISTS season_overunder_cache(
+    season_id TEXT NOT NULL,
+    team_id INTEGER NOT NULL,
+    fetched_at INTEGER NOT NULL,
+    ou_json TEXT,
+    PRIMARY KEY(season_id, team_id)
+);
+
+CREATE TABLE IF NOT EXISTS season_topscorers(
+    season_id TEXT PRIMARY KEY,
+    fetched_at INTEGER NOT NULL,
+    players_json TEXT
+);
+
+CREATE TABLE IF NOT EXISTS team_discipline_scoring(
+    team_id INTEGER NOT NULL,
+    season_id TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL,
+    fetched_at INTEGER NOT NULL,
+    data_json TEXT,
+    PRIMARY KEY(team_id, season_id, kind)
+);
+
+CREATE TABLE IF NOT EXISTS match_intel_cache(
+    match_id INTEGER PRIMARY KEY,
+    fetched_at INTEGER NOT NULL,
+    referee_name TEXT DEFAULT '',
+    info_json TEXT,
+    funfacts_json TEXT,
+    squads_json TEXT,
+    live_json TEXT,
+    timeline_json TEXT,
+    situation_json TEXT
+);
+
 CREATE TABLE IF NOT EXISTS league_standings(
     tournament_id TEXT NOT NULL,
     team_name TEXT NOT NULL,
@@ -298,6 +343,51 @@ def _upgrade(con):
     PRIMARY KEY(team_id, season_id)
 );
 
+CREATE TABLE IF NOT EXISTS season_team_stats(
+    season_id TEXT NOT NULL,
+    team_id INTEGER NOT NULL,
+    team_name TEXT DEFAULT '',
+    sport_id TEXT DEFAULT 'sr:sport:1',
+    fetched_at INTEGER NOT NULL,
+    stats_json TEXT,
+    PRIMARY KEY(season_id, team_id)
+);
+
+CREATE TABLE IF NOT EXISTS season_overunder_cache(
+    season_id TEXT NOT NULL,
+    team_id INTEGER NOT NULL,
+    fetched_at INTEGER NOT NULL,
+    ou_json TEXT,
+    PRIMARY KEY(season_id, team_id)
+);
+
+CREATE TABLE IF NOT EXISTS season_topscorers(
+    season_id TEXT PRIMARY KEY,
+    fetched_at INTEGER NOT NULL,
+    players_json TEXT
+);
+
+CREATE TABLE IF NOT EXISTS team_discipline_scoring(
+    team_id INTEGER NOT NULL,
+    season_id TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL,
+    fetched_at INTEGER NOT NULL,
+    data_json TEXT,
+    PRIMARY KEY(team_id, season_id, kind)
+);
+
+CREATE TABLE IF NOT EXISTS match_intel_cache(
+    match_id INTEGER PRIMARY KEY,
+    fetched_at INTEGER NOT NULL,
+    referee_name TEXT DEFAULT '',
+    info_json TEXT,
+    funfacts_json TEXT,
+    squads_json TEXT,
+    live_json TEXT,
+    timeline_json TEXT,
+    situation_json TEXT
+);
+
 CREATE TABLE IF NOT EXISTS league_standings(
             tournament_id TEXT NOT NULL, team_name TEXT NOT NULL,
             pos INTEGER, played INTEGER, won INTEGER, drawn INTEGER, lost INTEGER,
@@ -322,6 +412,22 @@ CREATE TABLE IF NOT EXISTS league_standings(
             players_json TEXT,
             fetched_at INTEGER NOT NULL,
             PRIMARY KEY(team_id, season_id))""",
+        """CREATE TABLE IF NOT EXISTS season_team_stats(
+            season_id TEXT NOT NULL, team_id INTEGER NOT NULL, team_name TEXT DEFAULT '',
+            sport_id TEXT DEFAULT 'sr:sport:1', fetched_at INTEGER NOT NULL, stats_json TEXT,
+            PRIMARY KEY(season_id, team_id))""",
+        """CREATE TABLE IF NOT EXISTS season_overunder_cache(
+            season_id TEXT NOT NULL, team_id INTEGER NOT NULL, fetched_at INTEGER NOT NULL, ou_json TEXT,
+            PRIMARY KEY(season_id, team_id))""",
+        """CREATE TABLE IF NOT EXISTS season_topscorers(
+            season_id TEXT PRIMARY KEY, fetched_at INTEGER NOT NULL, players_json TEXT)""",
+        """CREATE TABLE IF NOT EXISTS team_discipline_scoring(
+            team_id INTEGER NOT NULL, season_id TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL,
+            fetched_at INTEGER NOT NULL, data_json TEXT, PRIMARY KEY(team_id, season_id, kind))""",
+        """CREATE TABLE IF NOT EXISTS match_intel_cache(
+            match_id INTEGER PRIMARY KEY, fetched_at INTEGER NOT NULL, referee_name TEXT DEFAULT '',
+            info_json TEXT, funfacts_json TEXT, squads_json TEXT,
+            live_json TEXT, timeline_json TEXT, situation_json TEXT)""",
     ):
         try:
             con.execute(ddl)

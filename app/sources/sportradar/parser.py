@@ -34,30 +34,57 @@ def classify(obj: dict) -> str | None:
     # GISMO wraps in {"queryUrl": ..., "doc": [...]}
     q = obj.get("queryUrl", "")
     if isinstance(q, str):
-        if q.startswith("stats_match_stats"):
-            return "match_stats"
-        if q.startswith("stats_team_usuallineup"):
-            return "usual_lineup"
-        if q.startswith("stats_team_lastx"):
-            return "team_lastx"
-        if q.startswith("stats_versus_recent"):
-            return "h2h"
-        if q.startswith("stats_season_standings") or q.startswith("season_livetable"):
-            return "standings"
+        for prefix, kind in (
+            ("stats_match_stats", "match_stats"),
+            ("stats_team_usuallineup", "usual_lineup"),
+            ("stats_team_lastx", "team_lastx"),
+            ("stats_versus_recent", "h2h"),
+            ("stats_team_versusrecent", "h2h"),
+            ("stats_season_standings", "standings"),
+            ("season_livetable", "standings"),
+            ("stats_season_tables", "standings"),
+            ("stats_season_uniqueteamstats", "season_uniqueteamstats"),
+            ("stats_season_overunder", "season_overunder"),
+            ("stats_season_topgoals", "season_topgoals"),
+            ("stats_season_teamdisciplinary", "team_disciplinary"),
+            ("stats_season_teamscoringconceding", "team_scoringconceding"),
+            ("match_info", "match_info"),
+            ("match_funfacts", "match_funfacts"),
+            ("match_squads", "match_squads"),
+            ("match_detailsextended", "match_detailsextended"),
+            ("match_timeline", "match_timeline"),
+            ("stats_match_situation", "match_situation"),
+        ):
+            if q.startswith(prefix):
+                return kind
     # Also accept unwrapped doc array elements
     docs = obj.get("doc", [])
     if docs and isinstance(docs, list):
         event = (docs[0] or {}).get("event", "")
-        if "stats_match_stats" in event:
-            return "match_stats"
-        if "stats_team_usuallineup" in event:
-            return "usual_lineup"
-        if "stats_team_lastx" in event:
-            return "team_lastx"
-        if "stats_versus_recent" in event:
-            return "h2h"
-        if "stats_season_standings" in event or "season_livetable" in event or "standing" in event:
-            return "standings"
+        for key, kind in (
+            ("stats_match_stats", "match_stats"),
+            ("stats_team_usuallineup", "usual_lineup"),
+            ("stats_team_lastx", "team_lastx"),
+            ("stats_versus_recent", "h2h"),
+            ("stats_team_versusrecent", "h2h"),
+            ("stats_season_standings", "standings"),
+            ("season_livetable", "standings"),
+            ("stats_season_tables", "standings"),
+            ("stats_season_uniqueteamstats", "season_uniqueteamstats"),
+            ("stats_season_overunder", "season_overunder"),
+            ("stats_season_topgoals", "season_topgoals"),
+            ("stats_season_teamdisciplinary", "team_disciplinary"),
+            ("stats_season_teamscoringconceding", "team_scoringconceding"),
+            ("match_info", "match_info"),
+            ("match_funfacts", "match_funfacts"),
+            ("match_squads", "match_squads"),
+            ("match_detailsextended", "match_detailsextended"),
+            ("match_timeline", "match_timeline"),
+            ("stats_match_situation", "match_situation"),
+            ("standing", "standings"),
+        ):
+            if key in event:
+                return kind
     return None
 
 
@@ -406,3 +433,386 @@ def parse_standings(obj: dict) -> list[dict] | None:
                 "fetched_at": fetched,
             })
     return rows_out or None
+
+
+# ---------------------------------------------------------------------------
+# Phase A: Season Stats, O/U, Top Scorers, Discipline, Scoring, Info, Squads
+# ---------------------------------------------------------------------------
+
+def _q_ids(obj: dict, endpoint: str) -> list[str]:
+    q = obj.get("queryUrl") or ""
+    if endpoint in q:
+        tail = q.split(endpoint, 1)[1].strip("/").split("?")[0]
+        return [x for x in tail.split("/") if x]
+    return []
+
+
+def _num_val(node, default=None):
+    if isinstance(node, (int, float)):
+        return float(node)
+    if isinstance(node, str):
+        try:
+            return float(node)
+        except ValueError:
+            return default
+    return default
+
+
+def parse_season_uniqueteamstats(obj: dict) -> dict | None:
+    """Parse stats_season_uniqueteamstats/{season_id} for league-wide corners, cards, shots & possession."""
+    docs = obj.get("doc", [])
+    if not docs:
+        return None
+    data = (docs[0] or {}).get("data") or {}
+    uteams = ((data.get("stats") or {}).get("uniqueteams")) or {}
+    if not isinstance(uteams, dict) or not uteams:
+        return None
+    parts = _q_ids(obj, "stats_season_uniqueteamstats")
+    season_id = parts[0] if parts else str(data.get("seasonid") or "")
+    teams = []
+    for k, row in uteams.items():
+        if not isinstance(row, dict):
+            continue
+        ut = row.get("uniqueteam") or {}
+        tid = ut.get("_id") or (int(k) if str(k).isdigit() else None)
+        if not tid:
+            continue
+        def _avg(field):
+            node = row.get(field)
+            return _num_val(node.get("average") if isinstance(node, dict) else None)
+        def _tot(field):
+            node = row.get(field)
+            return _num_val(node.get("total") if isinstance(node, dict) else None)
+        teams.append({
+            "team_id": int(tid),
+            "team_name": ut.get("name") or ut.get("mediumname") or str(tid),
+            "abbr": ut.get("abbr") or "",
+            "matches": int(_tot("matches") or 0),
+            "corner_kicks_avg": _avg("corner_kicks"),
+            "yellow_cards_avg": _avg("yellow_cards"),
+            "red_cards_avg": _avg("red_cards"),
+            "yellowred_cards_avg": _avg("yellowred_cards"),
+            "cards_given_avg": _avg("cards_given"),
+            "shots_on_goal_avg": _avg("shots_on_goal"),
+            "shots_off_goal_avg": _avg("shots_off_goal"),
+            "shots_blocked_avg": _avg("shots_blocked"),
+            "ball_possession_avg": _avg("ball_possession"),
+            "freekicks_avg": _avg("freekicks"),
+            "offside_avg": _avg("offside"),
+            "goals_scored_avg": _avg("goals_scored"),
+            "goals_conceded_avg": _avg("goals_conceded"),
+            "clean_sheets": int(_tot("clean_sheet") or 0),
+        })
+    if not teams:
+        return None
+    return {"season_id": str(season_id), "sport_id": "sr:sport:1", "fetched_at": int(time.time()), "teams": teams}
+
+
+def parse_season_overunder(obj: dict) -> dict | None:
+    """Parse stats_season_overunder/{season_id} for FT/1H/2H Over/Under & half win rates per team."""
+    docs = obj.get("doc", [])
+    if not docs:
+        return None
+    data = (docs[0] or {}).get("data") or {}
+    stats = data.get("stats") or {}
+    if not isinstance(stats, dict) or not stats:
+        return None
+    parts = _q_ids(obj, "stats_season_overunder")
+    season_id = parts[0] if parts else ""
+    teams = {}
+    for k, v in stats.items():
+        if str(k).isdigit() and isinstance(v, dict):
+            teams[int(k)] = v
+    return {"season_id": str(season_id), "fetched_at": int(time.time()), "teams": teams} if teams else None
+
+
+def parse_season_topgoals(obj: dict) -> dict | None:
+    """Parse stats_season_topgoals/{season_id} grouped by unique team ID."""
+    docs = obj.get("doc", [])
+    if not docs:
+        return None
+    data = (docs[0] or {}).get("data") or {}
+    players = data.get("players") or []
+    if not players:
+        return None
+    parts = _q_ids(obj, "stats_season_topgoals")
+    season_id = parts[0] if parts else ""
+    by_team: dict[str, list[dict]] = {}
+    for item in players:
+        p = item.get("player") or {}
+        tmap = item.get("teams") or {}
+        for tid, ts in tmap.items():
+            if not isinstance(ts, dict):
+                continue
+            by_team.setdefault(str(tid), []).append({
+                "id": p.get("_id"),
+                "name": p.get("name") or "",
+                "position": p.get("position") or "",
+                "goals": int(_num_val(ts.get("goals"), 0) or 0),
+                "penalties": int(_num_val(ts.get("penalties"), 0) or 0),
+                "matches": int(_num_val(ts.get("matches"), 0) or 0),
+                "minutes_played": int(_num_val(ts.get("minutes_played"), 0) or 0),
+                "first_goals": int(_num_val(ts.get("first_goals"), 0) or 0),
+            })
+    for tid in by_team:
+        by_team[tid].sort(key=lambda x: (-x["goals"], -x["minutes_played"]))
+        by_team[tid] = by_team[tid][:8]
+    return {"season_id": str(season_id), "fetched_at": int(time.time()), "by_team": by_team} if by_team else None
+
+
+def parse_team_disciplinary(obj: dict) -> dict | None:
+    """Parse stats_season_teamdisciplinary/{season_id}/{uid} (Home vs Away cards & penalties)."""
+    docs = obj.get("doc", [])
+    if not docs:
+        return None
+    data = (docs[0] or {}).get("data") or {}
+    stats = data.get("stats") or {}
+    if not stats:
+        return None
+    parts = _q_ids(obj, "stats_season_teamdisciplinary")
+    season_id = parts[0] if len(parts) >= 1 else ""
+    team_id = int(parts[1]) if len(parts) >= 2 and parts[1].isdigit() else None
+    if not team_id:
+        return None
+    def _split(key):
+        node = stats.get(key) or {}
+        return {"total": _num_val(node.get("total")), "home": _num_val(node.get("home")), "away": _num_val(node.get("away"))}
+    return {
+        "season_id": str(season_id),
+        "team_id": team_id,
+        "fetched_at": int(time.time()),
+        "stats": {
+            "matches": _split("totalmatches"),
+            "yellow_avg": _split("yellowcardsaverage"),
+            "red_avg": _split("redcardsaverage"),
+            "yellowred_avg": _split("yellowredcardsaverage"),
+            "pen_against_avg": _split("penaltiesawardedagainstaverage"),
+        },
+    }
+
+
+def parse_team_scoringconceding(obj: dict) -> dict | None:
+    """Parse stats_season_teamscoringconceding/{season_id}/{uid}/-1."""
+    docs = obj.get("doc", [])
+    if not docs:
+        return None
+    data = (docs[0] or {}).get("data") or {}
+    stats = data.get("stats") or {}
+    if not stats:
+        return None
+    parts = _q_ids(obj, "stats_season_teamscoringconceding")
+    season_id = parts[0] if len(parts) >= 1 else ""
+    team_id = int(parts[1]) if len(parts) >= 2 and parts[1].isdigit() else None
+    if not team_id:
+        return None
+    return {
+        "season_id": str(season_id),
+        "team_id": team_id,
+        "fetched_at": int(time.time()),
+        "stats": {
+            "scoring": stats.get("scoring") or {},
+            "conceding": stats.get("conceding") or {},
+        },
+    }
+
+
+def parse_match_info(obj: dict) -> dict | None:
+    """Parse match_info/{match_id} for referee, managers, stadium, and coverage flags."""
+    docs = obj.get("doc", [])
+    if not docs:
+        return None
+    data = (docs[0] or {}).get("data") or {}
+    m = data.get("match") or {}
+    parts = _q_ids(obj, "match_info")
+    mid = m.get("_id") or (int(parts[0]) if parts and parts[0].isdigit() else None)
+    if not mid:
+        return None
+    ref = data.get("referee") or {}
+    mgr = data.get("manager") or {}
+    stad = data.get("stadium") or {}
+    return {
+        "match_id": int(mid),
+        "fetched_at": int(time.time()),
+        "referee": {
+            "id": ref.get("_id"),
+            "name": ref.get("fullname") or ref.get("name") or "",
+            "country": (ref.get("nationality") or {}).get("name") or "",
+        },
+        "managers": {
+            "home": ((mgr.get("home") or {}).get("name") or ""),
+            "away": ((mgr.get("away") or {}).get("name") or ""),
+        },
+        "stadium": stad.get("name") or "",
+        "coverage": m.get("coverage") or {},
+        "cards": m.get("cards") or {},
+    }
+
+
+def parse_match_funfacts(obj: dict) -> dict | None:
+    """Parse match_funfacts/{match_id} for automated trend strings."""
+    docs = obj.get("doc", [])
+    if not docs:
+        return None
+    data = (docs[0] or {}).get("data") or {}
+    parts = _q_ids(obj, "match_funfacts")
+    mid = int(parts[0]) if parts and parts[0].isdigit() else None
+    if not mid:
+        return None
+    facts = [str(f) for f in (data.get("funfacts") or []) if f]
+    if not facts:
+        facts = [str(f.get("sentence")) for f in (data.get("facts") or []) if isinstance(f, dict) and f.get("sentence")]
+    return {"match_id": mid, "facts": facts[:12], "fetched_at": int(time.time())}
+
+
+def parse_match_squads(obj: dict) -> dict | None:
+    """Parse match_squads/{match_id} for confirmed starting XI & substitutes."""
+    docs = obj.get("doc", [])
+    if not docs:
+        return None
+    data = (docs[0] or {}).get("data") or {}
+    parts = _q_ids(obj, "match_squads")
+    mid = (data.get("match") or {}).get("_id") or (int(parts[0]) if parts and parts[0].isdigit() else None)
+    if not mid:
+        return None
+    players_map = data.get("players") or {}
+
+    def _side(key):
+        s = data.get(key) or {}
+        starters = []
+        for item in (s.get("startinglineup") or []):
+            pid = item.get("playerid") or item.get("_id") or (item if isinstance(item, (int, str)) else None)
+            pinfo = (players_map.get(str(pid)) or {}) if pid is not None else {}
+            name = (item.get("playername") or item.get("name") or pinfo.get("name") or "") if isinstance(item, dict) else (pinfo.get("name") or str(item))
+            starters.append({"id": pid, "name": name})
+        subs = []
+        for item in (s.get("substitutes") or []):
+            pid = item.get("playerid") or item.get("_id") or (item if isinstance(item, (int, str)) else None)
+            pinfo = (players_map.get(str(pid)) or {}) if pid is not None else {}
+            name = (item.get("playername") or item.get("name") or pinfo.get("name") or "") if isinstance(item, dict) else (pinfo.get("name") or str(item))
+            subs.append({"id": pid, "name": name})
+        return starters, subs
+
+    h_st, h_sub = _side("home")
+    a_st, a_sub = _side("away")
+    return {
+        "match_id": int(mid),
+        "fetched_at": int(time.time()),
+        "home_starters": h_st,
+        "away_starters": a_st,
+        "home_subs": h_sub,
+        "away_subs": a_sub,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Phase B: Live In-Play Telemetry (detailsextended, timeline, situation)
+# ---------------------------------------------------------------------------
+
+_LIVE_VAL_MAP = {
+    "124": "corners",
+    "40": "yellow_cards",
+    "45": "yellowred_cards",
+    "50": "red_cards",
+    "125": "shots_on",
+    "126": "shots_off",
+    "171": "shots_blocked",
+    "129": "fouls",
+    "120": "freekicks",
+    "127": "saves",
+    "123": "offsides",
+    "161": "penalties",
+    "1126": "attack_pct",
+    "1029": "dangerous_pct",
+    "1030": "safe_pct",
+}
+
+
+def parse_match_detailsextended(obj: dict) -> dict | None:
+    """Parse match_detailsextended/{match_id} live stats (corners, cards, shots, attacks)."""
+    docs = obj.get("doc", [])
+    if not docs:
+        return None
+    data = (docs[0] or {}).get("data") or {}
+    parts = _q_ids(obj, "match_detailsextended")
+    mid = int(parts[0]) if parts and parts[0].isdigit() else None
+    if not mid or not isinstance(data, dict):
+        return None
+    values = data.get("values") or {}
+    if not isinstance(values, dict) or not values:
+        return None
+    parsed: dict[str, dict[str, float]] = {}
+    for code, field in _LIVE_VAL_MAP.items():
+        node = values.get(code)
+        if isinstance(node, dict):
+            val = node.get("value") if isinstance(node.get("value"), dict) else node
+            h = _num_val(val.get("home"))
+            a = _num_val(val.get("away"))
+            if h is not None and a is not None:
+                parsed[field] = {"home": h, "away": a}
+    return {"match_id": mid, "fetched_at": int(time.time()), "stats": parsed} if parsed else None
+
+
+def parse_match_timeline(obj: dict) -> dict | None:
+    """Parse match_timeline/{match_id} for live events (corners, cards, goals, shots)."""
+    docs = obj.get("doc", [])
+    if not docs:
+        return None
+    data = (docs[0] or {}).get("data") or {}
+    parts = _q_ids(obj, "match_timeline")
+    mid = (data.get("match") or {}).get("_id") or (int(parts[0]) if parts and parts[0].isdigit() else None)
+    if not mid:
+        return None
+    raw_evs = data.get("events") or []
+    evs = []
+    for e in raw_evs[-40:]:
+        if not isinstance(e, dict):
+            continue
+        t = (e.get("type") or "").lower()
+        if t in ("goal", "card", "corner", "penalty", "substitution", "shotofftarget", "shotontarget"):
+            evs.append({
+                "id": e.get("_id"),
+                "type": t,
+                "name": e.get("name") or t,
+                "time": e.get("time"),
+                "team": e.get("team") or "",
+                "card": e.get("card"),
+                "player": (e.get("player") or {}).get("name") if isinstance(e.get("player"), dict) else (e.get("playername") or ""),
+            })
+    m = data.get("match") or {}
+    return {
+        "match_id": int(mid),
+        "fetched_at": int(time.time()),
+        "status": ((m.get("status") or {}).get("name") or ""),
+        "time_min": ((m.get("timeinfo") or {}).get("played") or (evs[-1]["time"] if evs else None)),
+        "events": evs,
+    }
+
+
+def parse_match_situation(obj: dict) -> dict | None:
+    """Parse stats_match_situation/{match_id} for recent attack/dangerous pressure."""
+    docs = obj.get("doc", [])
+    if not docs:
+        return None
+    data = (docs[0] or {}).get("data") or {}
+    parts = _q_ids(obj, "stats_match_situation")
+    mid = int(parts[0]) if parts and parts[0].isdigit() else None
+    arr = data.get("data") or []
+    if not mid or not arr:
+        return None
+    tail = [x for x in arr[-15:] if isinstance(x, dict)]
+    h_att = sum(_num_val((x.get("home") or {}).get("attackcount"), 0) or 0 for x in tail)
+    a_att = sum(_num_val((x.get("away") or {}).get("attackcount"), 0) or 0 for x in tail)
+    h_dang = sum(_num_val((x.get("home") or {}).get("dangerouscount"), 0) or 0 for x in tail)
+    a_dang = sum(_num_val((x.get("away") or {}).get("dangerouscount"), 0) or 0 for x in tail)
+    last_min = tail[-1].get("time") if tail else None
+    return {
+        "match_id": mid,
+        "fetched_at": int(time.time()),
+        "last_min": last_min,
+        "recent_15m": {
+            "home_attack": int(h_att),
+            "away_attack": int(a_att),
+            "home_dangerous": int(h_dang),
+            "away_dangerous": int(a_dang),
+        },
+    }

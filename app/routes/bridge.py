@@ -294,11 +294,85 @@ def _made_or_why(j, text, msgs):
 
 GISMO_BASE = "https://lmt.fn.sportradar.com/common/en/Etc:UTC/gismo"
 _SR_STALE_SECS = 86400   # re-fetch team form if older than 24 h
+_SR_LIVE_STALE_SECS = 60 # re-fetch live telemetry if older than 60 s
 _SR_LEAGUE_CAP = 40      # max upcoming games per league response to auto-queue stats for
 
 
-def _sr_queue_cached_match_extras(con, mid_num: str, now: int, already: set[str], add: list[dict]):
-    """If sr_match:<mid_num> metadata is already stored, queue stale/missing H2H and standings."""
+def _q_sr(add: list[dict], already: set[str], label: str, url: str):
+    if url not in already:
+        already.add(url)
+        add.append({"label": label, "url": url, "sr_gismo": True})
+
+
+def _sr_queue_football_extras(con, mid_num: str | None, sid, sides, sport_id, now: int, already: set[str], add: list[dict], start_ms: int | None = None):
+    """Queue season stats, team discipline/scoring, usual lineups, match info/funfacts, and live/confirmed squads."""
+    if int(sport_id or 1) != 1:
+        return
+    if sid:
+        sid_s = str(sid)
+        row = con.execute("SELECT fetched_at FROM season_team_stats WHERE season_id=? LIMIT 1", (sid_s,)).fetchone()
+        if not row or now - (row[0] or 0) >= _SR_STALE_SECS:
+            _q_sr(add, already, f"season stats: {sid_s}", f"{GISMO_BASE}/stats_season_uniqueteamstats/{sid_s}")
+        ou_row = con.execute("SELECT fetched_at FROM season_overunder_cache WHERE season_id=? LIMIT 1", (sid_s,)).fetchone()
+        if not ou_row or now - (ou_row[0] or 0) >= _SR_STALE_SECS:
+            _q_sr(add, already, f"season O/U: {sid_s}", f"{GISMO_BASE}/stats_season_overunder/{sid_s}")
+        tg_row = con.execute("SELECT fetched_at FROM season_topscorers WHERE season_id=? LIMIT 1", (sid_s,)).fetchone()
+        if not tg_row or now - (tg_row[0] or 0) >= _SR_STALE_SECS:
+            _q_sr(add, already, f"top scorers: {sid_s}", f"{GISMO_BASE}/stats_season_topgoals/{sid_s}")
+
+        for side in sides:
+            tid = side.get("team_id")
+            if not tid:
+                continue
+            tname = side.get("mediumname") or side.get("name") or tid
+            lu_row = con.execute(
+                "SELECT fetched_at FROM team_lineup_cache WHERE team_id=? AND season_id=? LIMIT 1",
+                (tid, sid_s),
+            ).fetchone()
+            if not lu_row or now - (lu_row[0] or 0) >= _SR_STALE_SECS:
+                _q_sr(add, already, f"lineup: {tname}", f"{GISMO_BASE}/stats_team_usuallineup/{tid}/{sid_s}")
+            disc_row = con.execute(
+                "SELECT fetched_at FROM team_discipline_scoring WHERE team_id=? AND season_id=? AND kind='discipline' LIMIT 1",
+                (tid, sid_s),
+            ).fetchone()
+            if not disc_row or now - (disc_row[0] or 0) >= _SR_STALE_SECS:
+                _q_sr(add, already, f"cards/disc: {tname}", f"{GISMO_BASE}/stats_season_teamdisciplinary/{sid_s}/{tid}")
+            sc_row = con.execute(
+                "SELECT fetched_at FROM team_discipline_scoring WHERE team_id=? AND season_id=? AND kind='scoring_conceding' LIMIT 1",
+                (tid, sid_s),
+            ).fetchone()
+            if not sc_row or now - (sc_row[0] or 0) >= _SR_STALE_SECS:
+                _q_sr(add, already, f"scoring profile: {tname}", f"{GISMO_BASE}/stats_season_teamscoringconceding/{sid_s}/{tid}/-1")
+
+    if mid_num and str(mid_num).isdigit():
+        m_int = int(mid_num)
+        intel = con.execute(
+            "SELECT fetched_at, info_json, funfacts_json, squads_json, live_json, timeline_json, situation_json FROM match_intel_cache WHERE match_id=? LIMIT 1",
+            (m_int,),
+        ).fetchone()
+        fetched_at = (intel["fetched_at"] or 0) if intel else 0
+        if not intel or not intel["info_json"] or now - fetched_at >= _SR_STALE_SECS:
+            _q_sr(add, already, f"match info: {mid_num}", f"{GISMO_BASE}/match_info/{mid_num}")
+        if not intel or not intel["funfacts_json"] or now - fetched_at >= _SR_STALE_SECS:
+            _q_sr(add, already, f"fun facts: {mid_num}", f"{GISMO_BASE}/match_funfacts/{mid_num}")
+
+        if start_ms is None:
+            ev_r = con.execute("SELECT start_ms FROM events WHERE event_id=? LIMIT 1", (f"sr:match:{mid_num}",)).fetchone()
+            start_ms = ev_r["start_ms"] if ev_r else None
+        if start_ms:
+            now_ms = now * 1000
+            near_ko = (now_ms - 10800_000) <= start_ms <= (now_ms + 9000_000)
+            is_live = (now_ms - 10800_000) <= start_ms <= now_ms
+            if near_ko and (not intel or not intel["squads_json"] or now - fetched_at >= 600):
+                _q_sr(add, already, f"confirmed XI: {mid_num}", f"{GISMO_BASE}/match_squads/{mid_num}")
+            if is_live and (not intel or not intel["live_json"] or now - fetched_at >= _SR_LIVE_STALE_SECS):
+                _q_sr(add, already, f"live stats: {mid_num}", f"{GISMO_BASE}/match_detailsextended/{mid_num}")
+                _q_sr(add, already, f"live timeline: {mid_num}", f"{GISMO_BASE}/match_timeline/{mid_num}")
+                _q_sr(add, already, f"live momentum: {mid_num}", f"{GISMO_BASE}/stats_match_situation/{mid_num}")
+
+
+def _sr_queue_cached_match_extras(con, mid_num: str, now: int, already: set[str], add: list[dict], start_ms: int | None = None):
+    """If sr_match:<mid_num> metadata is already stored, queue stale/missing H2H, standings, and extras."""
     blob = store.get_blob(con, f"sr_match:{mid_num}")
     if not blob or not isinstance(blob[0], dict):
         return
@@ -312,32 +386,13 @@ def _sr_queue_cached_match_extras(con, mid_num: str, now: int, already: set[str]
             (f"{h_id}_{a_id}", f"{a_id}_{h_id}"),
         ).fetchone()
         if not h2h_row or now - (h2h_row[0] or 0) >= _SR_STALE_SECS:
-            url = f"{GISMO_BASE}/stats_versus_recent/{h_id}/{a_id}"
-            if url not in already:
-                already.add(url)
-                add.append({"label": f"h2h: {h.get('name', h_id)} vs {a.get('name', a_id)}", "url": url, "sr_gismo": True})
+            _q_sr(add, already, f"h2h: {h.get('name', h_id)} vs {a.get('name', a_id)}", f"{GISMO_BASE}/stats_versus_recent/{h_id}/{a_id}")
     sid = meta.get("season_id")
     if sid:
         st_row = con.execute("SELECT fetched_at FROM league_standings WHERE tournament_id=? LIMIT 1", (str(sid),)).fetchone()
         if not st_row or now - (st_row[0] or 0) >= _SR_STALE_SECS:
-            url = f"{GISMO_BASE}/season_livetable/{sid}"
-            if url not in already:
-                already.add(url)
-                add.append({"label": f"standings: season {sid}", "url": url, "sr_gismo": True})
-        if int(meta.get("sport_id") or 1) == 1:
-            for side in (h, a):
-                tid = side.get("team_id")
-                if not tid:
-                    continue
-                lu_row = con.execute(
-                    "SELECT fetched_at FROM team_lineup_cache WHERE team_id=? AND season_id=? LIMIT 1",
-                    (tid, str(sid)),
-                ).fetchone()
-                if not lu_row or now - (lu_row[0] or 0) >= _SR_STALE_SECS:
-                    url = f"{GISMO_BASE}/stats_team_usuallineup/{tid}/{sid}"
-                    if url not in already:
-                        already.add(url)
-                        add.append({"label": f"lineup: {side.get('mediumname') or side.get('name') or tid}", "url": url, "sr_gismo": True})
+            _q_sr(add, already, f"standings: season {sid}", f"{GISMO_BASE}/season_livetable/{sid}")
+    _sr_queue_football_extras(con, mid_num, sid, (h, a), meta.get("sport_id"), now, already, add, start_ms=start_ms)
 
 
 def _sr_queue_event_dict(con, data: dict, now: int, already: set[str], add: list[dict]):
@@ -375,7 +430,7 @@ def _sr_queue_event_dict(con, data: dict, now: int, already: set[str], add: list
                     already.add(url)
                     add.append({"label": f"match stats: {home} v {away}", "url": url, "sr_gismo": True})
             else:
-                _sr_queue_cached_match_extras(con, mid_num, now, already, add)
+                _sr_queue_cached_match_extras(con, mid_num, now, already, add, start_ms=data.get("estimateStartTime"))
 
 
 def _sr_add_for_event(con, text, j):
@@ -419,22 +474,12 @@ def _sr_add_for_event(con, text, j):
         if sid:
             st_row = con.execute("SELECT fetched_at FROM league_standings WHERE tournament_id=? LIMIT 1", (str(sid),)).fetchone()
             if not st_row or now - (st_row[0] or 0) >= _SR_STALE_SECS:
-                url = f"{GISMO_BASE}/season_livetable/{sid}"
-                if url not in already:
-                    already.add(url)
-                    add.append({"label": f"standings: season {sid}", "url": url, "sr_gismo": True})
-            if int(parsed.get("sport_id") or 1) == 1:
-                for side in (parsed["home"], parsed["away"]):
-                    tid = side["team_id"]
-                    lu_row = con.execute(
-                        "SELECT fetched_at FROM team_lineup_cache WHERE team_id=? AND season_id=? LIMIT 1",
-                        (tid, str(sid)),
-                    ).fetchone()
-                    if not lu_row or now - (lu_row[0] or 0) >= _SR_STALE_SECS:
-                        url = f"{GISMO_BASE}/stats_team_usuallineup/{tid}/{sid}"
-                        if url not in already:
-                            already.add(url)
-                            add.append({"label": f"lineup: {side['mediumname']}", "url": url, "sr_gismo": True})
+                _q_sr(add, already, f"standings: season {sid}", f"{GISMO_BASE}/season_livetable/{sid}")
+        _sr_queue_football_extras(
+            con, parsed.get("match_id"), sid,
+            (parsed["home"], parsed["away"]), parsed.get("sport_id"),
+            now, already, add,
+        )
         return add
 
     data = obj.get("data") if isinstance(obj, dict) else None

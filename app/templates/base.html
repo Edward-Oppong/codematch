@@ -22,7 +22,7 @@
   <aside class="cm-sidebar" id="cm-sidebar" aria-label="Main Navigation">
     <div class="sidebar-header">
       <a class="brand" href="{{ url_for('codes.index') }}">Code<span>Match</span></a>
-      <span class="sidebar-badge">v5.0</span>
+      <span class="sidebar-badge">v6.2</span>
       <button type="button" class="sidebar-close" id="cm-sidebar-close" aria-label="Close menu">&times;</button>
     </div>
 
@@ -44,6 +44,9 @@
         </a>
         <a href="{{ url_for('games.index') }}" class="nav-item{{ ' active' if ep in ('games.index', 'games.steam') or (ep == 'games.game' and not is_bb) else '' }}">
           <span class="nav-icon">⚽</span> FB Games &amp; Steam
+        </a>
+        <a href="{{ url_for('games.live') }}" class="nav-item{{ ' active' if ep == 'games.live' else '' }}">
+          <span class="nav-icon">📡</span> Live Telemetry
         </a>
         <a href="{{ url_for('models.index') }}" class="nav-item{{ ' active' if ep.startswith('models.') else '' }}">
           <span class="nav-icon">🧪</span> FB Models &amp; Backtest

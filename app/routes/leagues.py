@@ -76,27 +76,69 @@ def index():
     blocked |= store.ensure_picks(con, [g["event_id"] for g in listed])
     listed = reasoning.dedupe_by_game([g for g in listed if g["event_id"] not in blocked])
     cal_adj = _settled_calibration(con)
-    priced_by_game = store.load_picks(con, [g["event_id"] for g in listed], fams, f["minp"] / 100, f["maxp"] / 100,
-                                      lo, hi)
+    listed_ids = [g["event_id"] for g in listed]
+    priced_by_game = store.load_picks(con, listed_ids, fams, f["minp"] / 100, f["maxp"] / 100, lo, hi)
+    all_by_game = priced_by_game if set(fams) >= set(markets.MAIN_FAMILIES) else store.load_picks(con, listed_ids, markets.MAIN_FAMILIES)
+    steam = store.steam_map(con, listed_ids)
+    consensus = store.consensus_counts(con, listed_ids)
     for g in listed:
         scanned += 1
-        priced = priced_by_game[g["event_id"]]
+        eid = g["event_id"]
+        priced = priced_by_game[eid]
         if dir_filter == "no_unders":
             priced = {k: v for k, v in priced.items() if "Under" not in k}
         elif dir_filter == "no_extreme_under":
             priced = {k: v for k, v in priced.items() if not any(x in k for x in ("Under 4", "Under 5", "Under 6"))}
         elif dir_filter == "over":
             priced = {k: v for k, v in priced.items() if "Over" in k or "Under" not in k}
+        sr_ctx = features.sportradar_match_context(con, g["home"], g["away"], sport_id="sr:sport:1", event_id=eid)
+        ev_steam = {lbl: pct for (seid, lbl), pct in steam.items() if seid == eid}
+        ev_cons = {pck: n for (ceid, _mkt, pck), n in consensus.items() if ceid == eid}
+        ev_age = (((now / 1000.0) - g["saved_at"]) / 3600.0) if g.get("saved_at") else None
+        mr = reasoning.reason_match(
+            all_by_game.get(eid) or priced,
+            sr_ctx=sr_ctx, start_ms=g.get("start_ms"), sport_id="sr:sport:1",
+            steam_map=ev_steam, cal_adj=cal_adj, consensus_map=ev_cons,
+            odds_age_hours=ev_age, event_id=eid, tournament=g.get("tournament"),
+        )
+        # Filter AVOID picks (blowout/pricing traps) BEFORE selecting best pick or building Target Odds
+        safe_priced = {
+            k: v for k, v in priced.items()
+            if not v.get("cond") and (mr["by_label"].get(k) or {}).get("verdict") != "AVOID"
+        }
+        if not safe_priced:
+            no_pick += 1
+            continue
         if goal:
-            games.append(reach.from_priced(g["event_id"], f'{g["home"]} v {g["away"]}', priced,
-                                           f["minp"] / 100, f["maxp"] / 100, lo, hi))
-            for c in games[-1]:
-                c.update(start_ms=g["start_ms"], tournament=g["tournament"])
-        bp_ = picks.best_pick(None, fams, f["minp"] / 100, f["maxp"] / 100, lo, hi, f["by"], priced=priced, cal_adj=cal_adj)
+            cands = reach.from_priced(eid, f'{g["home"]} v {g["away"]}', safe_priced,
+                                      f["minp"] / 100, f["maxp"] / 100, lo, hi)
+            for c in cands:
+                r_obj = mr["by_label"].get(c["label"])
+                c.update(start_ms=g["start_ms"], tournament=g["tournament"],
+                         rank_prob=r_obj["reasoned_prob"] if r_obj else c.get("prob"), reason=r_obj)
+            games.append(cands)
+        if f["by"] == "prob":
+            best_lbl = max(
+                safe_priced,
+                key=lambda k: (
+                    (mr["by_label"].get(k) or {}).get("reasoned_prob", safe_priced[k].get("prob") or 0),
+                    (mr["by_label"].get(k) or {}).get("reasoned_score", safe_priced[k].get("ret") or 0),
+                ),
+            )
+        else:
+            best_lbl = max(
+                safe_priced,
+                key=lambda k: (
+                    (mr["by_label"].get(k) or {}).get("reasoned_score", safe_priced[k].get("ret") or 0),
+                    safe_priced[k].get("ret") or 0,
+                ),
+            )
+        bp_ = picks.best_pick(None, fams, f["minp"] / 100, f["maxp"] / 100, lo, hi, f["by"],
+                              priced={best_lbl: safe_priced[best_lbl]}, cal_adj=cal_adj)
         if not bp_:
             no_pick += 1
             continue
-        sr_ctx = features.sportradar_match_context(con, g["home"], g["away"], sport_id="sr:sport:1")
+        bp_["reason"] = mr["by_label"].get(bp_["pick"])
         rows.append({**{k: g[k] for k in ("event_id", "home", "away", "tournament", "start_ms", "saved_at",
                                          "n_markets")}, **bp_, "sr": sr_ctx})
     # with a target, the code is built most likely first (that fits the most picks); otherwise rank as asked
@@ -323,7 +365,7 @@ def singles():
     cfg = store.settings(con)
     bankroll = cfg.get("bankroll")
     # Load all eligible candidates across games first so all analyses collaborate BEFORE choosing 1 pick per game
-    cand_limit = 2500 if (one or by in ("reasoned", "sharp")) else 200
+    cand_limit = 5000 if (one or by in ("reasoned", "sharp")) else 200
     rows = store.value_singles(con, ids, mino=mino, maxo=maxo, minp=minp, min_ret=min_ret,
                                family=fam or None, order_by="ret" if by in ("sharp", "reasoned") else by,
                                direction=dir_filter, one_per_game=False, limit=cand_limit)
@@ -374,7 +416,7 @@ def singles():
         r["consensus_n"] = _match_consensus(consensus, r)
         eid = r["event_id"]
         if eid not in sr_cache:
-            sr_cache[eid] = features.sportradar_match_context(con, r["home"], r["away"], sport_id="sr:sport:1")
+            sr_cache[eid] = features.sportradar_match_context(con, r["home"], r["away"], sport_id="sr:sport:1", event_id=eid)
         sr_ctx = sr_cache[eid]
         r["sr"] = sr_ctx
         r["sr_signal"] = _sr_singles_signal(sr_ctx, r["label"])
@@ -404,6 +446,13 @@ def singles():
                 consensus_n=r["consensus_n"],
                 odds_age_hours=(((now / 1000.0) - r["saved_at"]) / 3600.0) if r.get("saved_at") else None,
             )
+        if r_obj is not None and r["poisson_edge"] is None:
+            low_l = (r["label"] or "").lower()
+            c_fit = (mr["ctx"].get("corners_fit") or {}).get("reasoned") if "corner" in low_l else ((mr["ctx"].get("bookings_fit") or {}).get("reasoned") if "booking" in low_l else None)
+            if c_fit is not None:
+                c_mp = poisson.count_market_prob(c_fit, r["label"])
+                if c_mp is not None:
+                    r["poisson_edge"] = round(c_mp - p, 4)
         r["reason"] = r_obj
 
         score = (r.get("ret") or 0.9) * 0.85 + (r_obj["reasoned_ev"] * 1.2 if r_obj else 0.0)
@@ -479,7 +528,7 @@ def parlay():
         priced = priced_by_game.get(eid, {})
         if priced:
             fit = poisson.fit_event([{"label": k, "prob": v.get("prob"), "odds": v.get("odds")} for k, v in priced.items()])
-            sr_ctx = features.sportradar_match_context(con, g["home"], g["away"], sport_id="sr:sport:1")
+            sr_ctx = features.sportradar_match_context(con, g["home"], g["away"], sport_id="sr:sport:1", event_id=eid)
             ev_steam = {lbl: pct for (seid, lbl), pct in steam.items() if seid == eid}
             ev_cons = {pck: n for (ceid, _mkt, pck), n in consensus.items() if ceid == eid}
             ev_age = (((now / 1000.0) - g["saved_at"]) / 3600.0) if g.get("saved_at") else None

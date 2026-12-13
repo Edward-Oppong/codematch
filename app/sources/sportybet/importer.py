@@ -141,6 +141,28 @@ def _store_standings(con, rows: list):
     con.commit()
 
 
+def _upsert_match_intel(con, match_id: int, col: str, val_json: str, fetched_at: int, ref_name: str | None = None):
+    """Upsert a single JSON column into `match_intel_cache` without overwriting sibling columns."""
+    row = con.execute("SELECT 1 FROM match_intel_cache WHERE match_id=? LIMIT 1", (int(match_id),)).fetchone()
+    if row:
+        if ref_name is not None:
+            con.execute(
+                f"UPDATE match_intel_cache SET {col}=?, referee_name=?, fetched_at=? WHERE match_id=?",
+                (val_json, ref_name, fetched_at, int(match_id)),
+            )
+        else:
+            con.execute(
+                f"UPDATE match_intel_cache SET {col}=?, fetched_at=? WHERE match_id=?",
+                (val_json, fetched_at, int(match_id)),
+            )
+    else:
+        con.execute(
+            f"INSERT INTO match_intel_cache(match_id, fetched_at, referee_name, {col}) VALUES(?, ?, ?, ?)",
+            (int(match_id), fetched_at, ref_name or "", val_json),
+        )
+    con.commit()
+
+
 def _handle_sportradar(con, obj: dict, sr_kind: str):
     """Handle a Sportradar GISMO response. Returns (kind_str, [(ok, message)])."""
     try:
@@ -193,6 +215,97 @@ def _handle_sportradar(con, obj: dict, sr_kind: str):
                 return "sportradar_standings", [(False, "Could not parse Sportradar standings response")]
             _store_standings(con, rows)
             return "sportradar_standings", [(True, f"Sportradar standings: {len(rows)} teams saved")]
+        if sr_kind == "season_uniqueteamstats":
+            parsed = sr_parser.parse_season_uniqueteamstats(obj)
+            if not parsed:
+                return "sportradar_season_stats", [(False, "Could not parse Sportradar stats_season_uniqueteamstats")]
+            for t in parsed["teams"]:
+                con.execute(
+                    """INSERT OR REPLACE INTO season_team_stats
+                       (season_id, team_id, team_name, sport_id, fetched_at, stats_json)
+                       VALUES (?, ?, ?, ?, ?, ?)""",
+                    (parsed["season_id"], t["team_id"], t["team_name"], parsed["sport_id"], parsed["fetched_at"], json.dumps(t)),
+                )
+            con.commit()
+            return "sportradar_season_stats", [(True, f"Sportradar season team stats: {len(parsed['teams'])} teams saved (corners, cards, shots)")]
+        if sr_kind == "season_overunder":
+            parsed = sr_parser.parse_season_overunder(obj)
+            if not parsed:
+                return "sportradar_overunder", [(False, "Could not parse Sportradar stats_season_overunder")]
+            for tid, u in parsed["teams"].items():
+                con.execute(
+                    "INSERT OR REPLACE INTO season_overunder_cache(season_id, team_id, fetched_at, ou_json) VALUES (?, ?, ?, ?)",
+                    (parsed["season_id"], int(tid), parsed["fetched_at"], json.dumps(u)),
+                )
+            con.commit()
+            return "sportradar_overunder", [(True, f"Sportradar season O/U splits: {len(parsed['teams'])} teams saved")]
+        if sr_kind == "season_topgoals":
+            parsed = sr_parser.parse_season_topgoals(obj)
+            if not parsed:
+                return "sportradar_topgoals", [(False, "Could not parse Sportradar stats_season_topgoals")]
+            con.execute(
+                "INSERT OR REPLACE INTO season_topscorers(season_id, fetched_at, players_json) VALUES (?, ?, ?)",
+                (parsed["season_id"], parsed["fetched_at"], json.dumps(parsed["by_team"])),
+            )
+            con.commit()
+            return "sportradar_topgoals", [(True, f"Sportradar top scorers: season {parsed['season_id']} ({len(parsed['by_team'])} teams) saved")]
+        if sr_kind == "team_disciplinary":
+            parsed = sr_parser.parse_team_disciplinary(obj)
+            if not parsed:
+                return "sportradar_discipline", [(False, "Could not parse Sportradar stats_season_teamdisciplinary")]
+            con.execute(
+                "INSERT OR REPLACE INTO team_discipline_scoring(team_id, season_id, kind, fetched_at, data_json) VALUES (?, ?, 'discipline', ?, ?)",
+                (parsed["team_id"], parsed["season_id"], parsed["fetched_at"], json.dumps(parsed["stats"])),
+            )
+            con.commit()
+            return "sportradar_discipline", [(True, f"Sportradar discipline stats: team {parsed['team_id']} saved")]
+        if sr_kind == "team_scoringconceding":
+            parsed = sr_parser.parse_team_scoringconceding(obj)
+            if not parsed:
+                return "sportradar_scoring", [(False, "Could not parse Sportradar stats_season_teamscoringconceding")]
+            con.execute(
+                "INSERT OR REPLACE INTO team_discipline_scoring(team_id, season_id, kind, fetched_at, data_json) VALUES (?, ?, 'scoring_conceding', ?, ?)",
+                (parsed["team_id"], parsed["season_id"], parsed["fetched_at"], json.dumps(parsed["stats"])),
+            )
+            con.commit()
+            return "sportradar_scoring", [(True, f"Sportradar scoring/conceding profile: team {parsed['team_id']} saved")]
+        if sr_kind == "match_info":
+            parsed = sr_parser.parse_match_info(obj)
+            if not parsed:
+                return "sportradar_match_info", [(False, "Could not parse Sportradar match_info")]
+            ref_name = (parsed.get("referee") or {}).get("name") or ""
+            _upsert_match_intel(con, parsed["match_id"], "info_json", json.dumps(parsed), parsed["fetched_at"], ref_name=ref_name)
+            return "sportradar_match_info", [(True, f"Sportradar match info: match {parsed['match_id']}" + (f" (ref: {ref_name})" if ref_name else ""))]
+        if sr_kind == "match_funfacts":
+            parsed = sr_parser.parse_match_funfacts(obj)
+            if not parsed:
+                return "sportradar_funfacts", [(False, "Could not parse Sportradar match_funfacts")]
+            _upsert_match_intel(con, parsed["match_id"], "funfacts_json", json.dumps(parsed["facts"]), parsed["fetched_at"])
+            return "sportradar_funfacts", [(True, f"Sportradar fun facts: {len(parsed['facts'])} insights saved")]
+        if sr_kind == "match_squads":
+            parsed = sr_parser.parse_match_squads(obj)
+            if not parsed:
+                return "sportradar_squads", [(False, "Could not parse Sportradar match_squads")]
+            _upsert_match_intel(con, parsed["match_id"], "squads_json", json.dumps(parsed), parsed["fetched_at"])
+            return "sportradar_squads", [(True, f"Sportradar squads: match {parsed['match_id']} ({len(parsed['home_starters'])}+{len(parsed['away_starters'])} starters) saved")]
+        if sr_kind == "match_detailsextended":
+            parsed = sr_parser.parse_match_detailsextended(obj)
+            if not parsed:
+                return "sportradar_live", [(False, "Could not parse Sportradar match_detailsextended")]
+            _upsert_match_intel(con, parsed["match_id"], "live_json", json.dumps(parsed), parsed["fetched_at"])
+            return "sportradar_live", [(True, f"Sportradar live stats: match {parsed['match_id']} saved")]
+        if sr_kind == "match_timeline":
+            parsed = sr_parser.parse_match_timeline(obj)
+            if not parsed:
+                return "sportradar_timeline", [(False, "Could not parse Sportradar match_timeline")]
+            _upsert_match_intel(con, parsed["match_id"], "timeline_json", json.dumps(parsed), parsed["fetched_at"])
+            return "sportradar_timeline", [(True, f"Sportradar live timeline: {len(parsed['events'])} events saved")]
+        if sr_kind == "match_situation":
+            parsed = sr_parser.parse_match_situation(obj)
+            if not parsed:
+                return "sportradar_situation", [(False, "Could not parse Sportradar stats_match_situation")]
+            _upsert_match_intel(con, parsed["match_id"], "situation_json", json.dumps(parsed), parsed["fetched_at"])
+            return "sportradar_situation", [(True, f"Sportradar match momentum: match {parsed['match_id']} saved")]
     except Exception as e:
         return f"sportradar_{sr_kind}", [(False, f"Sportradar import error ({sr_kind}): {type(e).__name__}: {e}")]
     return f"sportradar_{sr_kind}", [(False, f"Unknown Sportradar kind: {sr_kind}")]

@@ -57,7 +57,48 @@
       <b>{{ sr_ctx.h2h_summary.home_wins }}W · {{ sr_ctx.h2h_summary.draws }}D · {{ sr_ctx.h2h_summary.away_wins }}L</b>
     </div>
     {% endif %}
+    {% if sr_ctx.home.usual_lineup or sr_ctx.away.usual_lineup %}
+    <div class="figure">
+      <span>Usual XI Value</span>
+      <b>{% if sr_ctx.home.usual_lineup and sr_ctx.home.usual_lineup.total_market_value_m %}€{{ '%.0f'|format(sr_ctx.home.usual_lineup.total_market_value_m) }}M{% else %}-{% endif %} vs {% if sr_ctx.away.usual_lineup and sr_ctx.away.usual_lineup.total_market_value_m %}€{{ '%.0f'|format(sr_ctx.away.usual_lineup.total_market_value_m) }}M{% else %}-{% endif %}</b>
+      <span class="muted small">{{ (sr_ctx.home.usual_lineup or {}).get('formation') or '-' }} vs {{ (sr_ctx.away.usual_lineup or {}).get('formation') or '-' }}</span>
+    </div>
+    {% endif %}
   </div>
+  {% set mi = sr_ctx.match_intel or {} %}
+  {% if sr_ctx.home.season_stats or sr_ctx.away.season_stats or mi.referee or mi.live or (mi.missing_stars and (mi.missing_stars.home or mi.missing_stars.away)) %}
+  <div class="figures" style="margin-top:8px;">
+    {% if sr_ctx.home.season_stats or sr_ctx.away.season_stats %}
+      {% set hss = sr_ctx.home.season_stats or {} %}{% set ass = sr_ctx.away.season_stats or {} %}
+      {% if hss.corner_kicks_avg is not none or ass.corner_kicks_avg is not none %}
+        {{ m.figure("Avg Corners", ('%.1f'|format(hss.corner_kicks_avg) if hss.corner_kicks_avg is not none else '-') ~ ' vs ' ~ ('%.1f'|format(ass.corner_kicks_avg) if ass.corner_kicks_avg is not none else '-'), 'Season corner pace') }}
+      {% endif %}
+      {% if hss.shots_on_goal_avg is not none or ass.shots_on_goal_avg is not none %}
+        {{ m.figure("Shots On Target", ('%.1f'|format(hss.shots_on_goal_avg) if hss.shots_on_goal_avg is not none else '-') ~ ' vs ' ~ ('%.1f'|format(ass.shots_on_goal_avg) if ass.shots_on_goal_avg is not none else '-'), 'Poss: ' ~ ('%.0f%%'|format(hss.ball_possession_avg) if hss.ball_possession_avg else '-') ~ ' / ' ~ ('%.0f%%'|format(ass.ball_possession_avg) if ass.ball_possession_avg else '-')) }}
+      {% endif %}
+      {% if hss.yellow_cards_avg is not none or ass.yellow_cards_avg is not none %}
+        {{ m.figure("Avg Yellows", ('%.1f'|format(hss.yellow_cards_avg) if hss.yellow_cards_avg is not none else '-') ~ ' vs ' ~ ('%.1f'|format(ass.yellow_cards_avg) if ass.yellow_cards_avg is not none else '-'), ('Ref: ' ~ mi.referee.name) if mi.referee and mi.referee.name else 'Disciplinary pace') }}
+      {% endif %}
+    {% elif mi.referee and mi.referee.name %}
+      {{ m.figure("Referee", mi.referee.name, mi.stadium or '') }}
+    {% endif %}
+    {% if mi.live %}
+      {% if mi.live.corners %}{{ m.figure("LIVE Corners", (mi.live.corners.home|int) ~ ' – ' ~ (mi.live.corners.away|int), 'Shots OT: ' ~ ((mi.live.shots_on.home|int) ~ '–' ~ (mi.live.shots_on.away|int) if mi.live.shots_on else '-')) }}{% endif %}
+      {% if mi.live.yellow_cards %}{{ m.figure("LIVE Cards", (mi.live.yellow_cards.home|int) ~ 'Y – ' ~ (mi.live.yellow_cards.away|int) ~ 'Y', 'Dangerous: ' ~ ((mi.live.dangerous_pct.home|int) ~ '%/' ~ (mi.live.dangerous_pct.away|int) ~ '%' if mi.live.dangerous_pct else '')) }}{% endif %}
+    {% endif %}
+  </div>
+  {% if mi.missing_stars and (mi.missing_stars.home or mi.missing_stars.away) %}
+  <p class="msg warn" style="margin-top:8px;"><b>Confirmed XI Alert:</b>
+    {% if mi.missing_stars.home %}{{ info.home }} missing {{ mi.missing_stars.home|map(attribute='name')|join(', ') }}. {% endif %}
+    {% if mi.missing_stars.away %}{{ info.away }} missing {{ mi.missing_stars.away|map(attribute='name')|join(', ') }}.{% endif %}
+  </p>
+  {% endif %}
+  {% if mi.funfacts %}
+  <ul class="muted small" style="margin:6px 0 0 18px;">
+    {% for f in mi.funfacts[:4] %}<li>{{ f }}</li>{% endfor %}
+  </ul>
+  {% endif %}
+  {% endif %}
 </section>
 {% endif %}
 {% if match_reasoning and (match_reasoning.top_picks or match_reasoning.ctx.reasoned_fit) %}

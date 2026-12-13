@@ -125,7 +125,7 @@ def index(msgs=()):
             odds_age_hours = (((cur_ms / 1000.0) - u["saved_at"]) / 3600.0) if u["saved_at"] else None
             eid = u["event_id"]
             if eid not in sr_cache:
-                sr_cache[eid] = features.sportradar_match_context(con, u["home"], u["away"], sport_id="sr:sport:1")
+                sr_cache[eid] = features.sportradar_match_context(con, u["home"], u["away"], sport_id="sr:sport:1", event_id=eid)
             sr_ctx = sr_cache[eid]
             h_form5 = sr_ctx["home"].get("form_5")
             a_form5 = sr_ctx["away"].get("form_5")
@@ -228,7 +228,7 @@ def index(msgs=()):
         if not priced:
             continue
         if eid not in sr_cache:
-            sr_cache[eid] = features.sportradar_match_context(con, u["home"], u["away"], sport_id="sr:sport:1")
+            sr_cache[eid] = features.sportradar_match_context(con, u["home"], u["away"], sport_id="sr:sport:1", event_id=eid)
         if eid not in mr_cache:
             odds_age_hours = (((cur_ms / 1000.0) - u["saved_at"]) / 3600.0) if u["saved_at"] else None
             ev_steam = {lbl: pct for (seid, lbl), pct in steam.items() if seid == eid}
@@ -236,7 +236,7 @@ def index(msgs=()):
             mr_cache[eid] = reasoning.reason_match(
                 priced, sr_ctx=sr_cache[eid], start_ms=u["start_ms"], sport_id="sr:sport:1",
                 steam_map=ev_steam, cal_adj=cal_adj, consensus_map=ev_cons,
-                odds_age_hours=odds_age_hours, event_id=eid,
+                odds_age_hours=odds_age_hours, event_id=eid, tournament=u["tournament"],
             )
         mr = mr_cache[eid]
         strong_or_good = [r for r in mr["top_picks"] if r["verdict"] in ("STRONG", "GOOD") and r["odds"] >= 1.25][:1]

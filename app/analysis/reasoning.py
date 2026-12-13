@@ -204,6 +204,14 @@ def _stats_football_fit(
             lh *= scale
             la *= scale
 
+        # Mild shot-on-target & possession dominance adjustment from season_uniqueteamstats
+        h_ss = h_sr.get("season_stats") or {}
+        a_ss = a_sr.get("season_stats") or {}
+        if h_ss.get("shots_on_goal_avg") and a_ss.get("shots_on_goal_avg"):
+            s_ratio = float(h_ss["shots_on_goal_avg"]) / max(1.5, float(a_ss["shots_on_goal_avg"]))
+            lh *= _clamp(s_ratio ** 0.08, 0.94, 1.06)
+            la *= _clamp((1.0 / max(0.3, s_ratio)) ** 0.08, 0.94, 1.06)
+
         # Attacking dominance bias when stats show a clear mismatch (skip for unverified cross-tier clubs)
         if not cross_tier:
             h_f5 = float(h_sr["form_5"]) if h_sr.get("form_5") is not None else 1.0
@@ -234,6 +242,84 @@ def _stats_football_fit(
         evidence = max(evidence, 0.75)
 
     return stat_fit, evidence
+
+
+def _stats_count_market_fit(sr_ctx: dict | None, picks_list: list[dict], family: str) -> dict[str, Any]:
+    """Fit independent Corners or Bookings Poisson models from Sportradar season/discipline stats + SportyBet lines."""
+    mkt_fit = poisson.fit_count_market(picks_list, family=family)
+    h_sr = (sr_ctx or {}).get("home") or {}
+    a_sr = (sr_ctx or {}).get("away") or {}
+    h_ss = h_sr.get("season_stats") or {}
+    a_ss = a_sr.get("season_stats") or {}
+    stat_fit = None
+    evidence = 0.0
+
+    if family == "corners":
+        hc = h_ss.get("corner_kicks_avg")
+        ac = a_ss.get("corner_kicks_avg")
+        if hc is not None:
+            evidence += 0.45
+        if ac is not None:
+            evidence += 0.45
+        if hc is not None or ac is not None:
+            ch = float(hc) if hc is not None else 5.0
+            ca = float(ac) if ac is not None else 4.3
+            # Adjust for home corner advantage (+0.35 / -0.25) & shots/possession pressure
+            ch += 0.35
+            ca = max(1.5, ca - 0.25)
+            h_sog = float(h_ss.get("shots_on_goal_avg") or 4.5)
+            a_sog = float(a_ss.get("shots_on_goal_avg") or 4.0)
+            ch *= _clamp((h_sog / 4.5) ** 0.12, 0.92, 1.08)
+            ca *= _clamp((a_sog / 4.2) ** 0.12, 0.92, 1.08)
+            if h_ss.get("ball_possession_avg") and a_ss.get("ball_possession_avg"):
+                poss_d = (float(h_ss["ball_possession_avg"]) - float(a_ss["ball_possession_avg"])) / 100.0
+                ch *= _clamp(1.0 + 0.15 * poss_d, 0.90, 1.10)
+                ca *= _clamp(1.0 - 0.15 * poss_d, 0.90, 1.10)
+            stat_fit = {
+                "family": "corners",
+                "lh": round(_clamp(ch, 1.2, 12.0), 3),
+                "la": round(_clamp(ca, 1.2, 12.0), 3),
+                "total": round(_clamp(ch, 1.2, 12.0) + _clamp(ca, 1.2, 12.0), 2),
+                "max_n": 26,
+            }
+            if h_ss.get("shots_on_goal_avg") and a_ss.get("shots_on_goal_avg"):
+                evidence += 0.10
+
+    elif family == "bookings":
+        h_disc = h_sr.get("discipline") or {}
+        a_disc = a_sr.get("discipline") or {}
+        hy = ((h_disc.get("yellow_avg") or {}).get("home")) or ((h_disc.get("yellow_avg") or {}).get("total")) or h_ss.get("yellow_cards_avg")
+        ay = ((a_disc.get("yellow_avg") or {}).get("away")) or ((a_disc.get("yellow_avg") or {}).get("total")) or a_ss.get("yellow_cards_avg")
+        hr = ((h_disc.get("red_avg") or {}).get("home")) or ((h_disc.get("red_avg") or {}).get("total")) or h_ss.get("red_cards_avg") or 0.0
+        ar = ((a_disc.get("red_avg") or {}).get("away")) or ((a_disc.get("red_avg") or {}).get("total")) or a_ss.get("red_cards_avg") or 0.0
+        if hy is not None:
+            evidence += 0.45
+        if ay is not None:
+            evidence += 0.45
+        if hy is not None or ay is not None:
+            # SportyBet booking points weight: yellow = 1, red = 2 (max 3 per player)
+            bh = (float(hy) if hy is not None else 1.8) + 2.0 * float(hr)
+            ba = (float(ay) if ay is not None else 2.0) + 2.0 * float(ar)
+            if h_ss.get("freekicks_avg") and a_ss.get("freekicks_avg"):
+                evidence += 0.10
+            stat_fit = {
+                "family": "bookings",
+                "lh": round(_clamp(bh, 0.5, 6.5), 3),
+                "la": round(_clamp(ba, 0.5, 6.5), 3),
+                "total": round(_clamp(bh, 0.5, 6.5) + _clamp(ba, 0.5, 6.5), 2),
+                "max_n": 16,
+            }
+
+    evidence = round(min(1.0, evidence), 3)
+    reasoned_fit = mkt_fit
+    if mkt_fit and stat_fit and evidence > 0:
+        w = min(0.40, 0.40 * evidence)
+        rlh = round((1.0 - w) * mkt_fit["lh"] + w * stat_fit["lh"], 3)
+        rla = round((1.0 - w) * mkt_fit["la"] + w * stat_fit["la"], 3)
+        reasoned_fit = {**mkt_fit, "lh": rlh, "la": rla, "total": round(rlh + rla, 2)}
+    elif stat_fit and not mkt_fit:
+        reasoned_fit = stat_fit
+    return {"mkt": mkt_fit, "stat": stat_fit, "reasoned": reasoned_fit, "evidence": evidence}
 
 
 def _stats_basketball_fit(sr_ctx: dict | None, mkt_fit: dict | None) -> tuple[dict | None, float]:
@@ -460,12 +546,14 @@ def synthesize_match_model(
 
     reasoned_fit, lineup_notes = _apply_lineup_adjustments(reasoned_fit, lineup, is_bb=False)
 
-    # Apply usual-XI signals (market value mismatch & minutes/rotation stability) from stats_team_usuallineup
+    # Apply usual-XI signals (market value mismatch & minutes/rotation) & confirmed XI missing-star penalties
     h_sr = (sr_ctx or {}).get("home") or {}
     a_sr = (sr_ctx or {}).get("away") or {}
     h_ul = h_sr.get("usual_lineup") or {}
     a_ul = a_sr.get("usual_lineup") or {}
-    if reasoned_fit and (h_ul or a_ul):
+    match_intel = (sr_ctx or {}).get("match_intel") or {}
+    missing_stars = match_intel.get("missing_stars") or {"home": [], "away": []}
+    if reasoned_fit and (h_ul or a_ul or missing_stars.get("home") or missing_stars.get("away")):
         rlh, rla = reasoned_fit["lh"], reasoned_fit["la"]
         h_mv = h_ul.get("total_market_value_m")
         a_mv = a_ul.get("total_market_value_m")
@@ -486,9 +574,19 @@ def synthesize_match_model(
                 rla *= 0.94
             elif float(a_ul["avg_minutes"]) >= 380.0 and (a_ul.get("n_starters") or 0) >= 11:
                 rla *= 1.02
+        # Confirmed matchday starting XI missing key scorers / starters from match_squads
+        hw_miss = sum(int(m.get("weight", 1)) for m in (missing_stars.get("home") or []))
+        aw_miss = sum(int(m.get("weight", 1)) for m in (missing_stars.get("away") or []))
+        if hw_miss >= 2:
+            rlh *= max(0.82, 1.0 - 0.04 * hw_miss)
+        if aw_miss >= 2:
+            rla *= max(0.82, 1.0 - 0.04 * aw_miss)
         rlh = round(_clamp(rlh, 0.20, 5.0), 4)
         rla = round(_clamp(rla, 0.20, 5.0), 4)
         reasoned_fit = {**reasoned_fit, "lh": rlh, "la": rla, "total_xg": round(rlh + rla, 2)}
+
+    corners_fit = _stats_count_market_fit(sr_ctx, picks_list, "corners")
+    bookings_fit = _stats_count_market_fit(sr_ctx, picks_list, "bookings")
 
     # Compute match dominance profile so deep underdog handicaps & high-scoring favorites are biased smartly
     p_h_mkt = poisson.model_prob(mkt_fit, "1X2: Home") if mkt_fit else None
@@ -551,6 +649,9 @@ def synthesize_match_model(
         "sr_ctx": sr_ctx or {},
         "cross_tier": cross_tier,
         "lineup_notes": lineup_notes,
+        "missing_stars": missing_stars,
+        "corners_fit": corners_fit,
+        "bookings_fit": bookings_fit,
         "dominance": dominance,
         "inversions": alternatives.consistency_check(priced) if has_masks else [],
     }
@@ -584,8 +685,50 @@ def _stat_alignment_notes(
     a_ul = a.get("usual_lineup") or {}
     h_mv = h_ul.get("total_market_value_m")
     a_mv = a_ul.get("total_market_value_m")
+    intel = sr_ctx.get("match_intel") or {}
+    miss = intel.get("missing_stars") or {}
+
+    if not is_bb and "corner" in low:
+        h_ss = h.get("season_stats") or {}
+        a_ss = a.get("season_stats") or {}
+        hc, ac = h_ss.get("corner_kicks_avg"), a_ss.get("corner_kicks_avg")
+        if hc is not None and ac is not None:
+            tot_c = float(hc) + float(ac)
+            if "over" in low and tot_c >= 10.2:
+                pros.append(f"High corner pace (H {hc:.1f} + A {ac:.1f} = {tot_c:.1f}/g)")
+                nudge += 0.012
+            elif "under" in low and tot_c <= 8.5:
+                pros.append(f"Low corner pace (H {hc:.1f} + A {ac:.1f} = {tot_c:.1f}/g)")
+                nudge += 0.012
+            elif "home" in low and float(hc) >= float(ac) + 1.5:
+                pros.append(f"Home wins corner volume ({hc:.1f} vs {ac:.1f}/g)")
+                nudge += 0.010
+        return pros, cons, _clamp(nudge, -0.025, 0.025)
+
+    if not is_bb and "booking" in low:
+        h_disc = h.get("discipline") or {}
+        a_disc = a.get("discipline") or {}
+        h_ss = h.get("season_stats") or {}
+        a_ss = a.get("season_stats") or {}
+        hy = ((h_disc.get("yellow_avg") or {}).get("home")) or h_ss.get("yellow_cards_avg")
+        ay = ((a_disc.get("yellow_avg") or {}).get("away")) or a_ss.get("yellow_cards_avg")
+        if hy is not None and ay is not None:
+            tot_y = float(hy) + float(ay)
+            ref = (intel.get("referee") or {}).get("name")
+            ref_txt = f" · Ref: {ref}" if ref else ""
+            if "over" in low and tot_y >= 4.0:
+                pros.append(f"High card tempo (H {hy:.1f} + A {ay:.1f} yellows/g{ref_txt})")
+                nudge += 0.012
+            elif "under" in low and tot_y <= 3.1:
+                pros.append(f"Clean discipline (H {hy:.1f} + A {ay:.1f} yellows/g{ref_txt})")
+                nudge += 0.012
+        return pros, cons, _clamp(nudge, -0.025, 0.025)
 
     if is_home:
+        if miss.get("home"):
+            names = ", ".join(m["name"] for m in miss["home"][:2])
+            cons.append(f"Confirmed XI alert: Home missing {names}")
+            nudge -= 0.015
         if h.get("form_5") is not None:
             f5 = float(h["form_5"])
             if f5 >= 1.10:
@@ -611,6 +754,10 @@ def _stat_alignment_notes(
             pros.append(f"H2H favors Home ({h2h['home_wins']}W-{h2h['draws']}D-{h2h['away_wins']}L)")
 
     elif is_away:
+        if miss.get("away"):
+            names = ", ".join(m["name"] for m in miss["away"][:2])
+            cons.append(f"Confirmed XI alert: Away missing {names}")
+            nudge -= 0.015
         if a.get("form_5") is not None:
             f5 = float(a["form_5"])
             if f5 >= 1.10:
@@ -703,12 +850,20 @@ def reason_pick(
     reasoned_fit = match_ctx.get("reasoned_fit")
     devig = match_ctx.get("devig") or {}
     evidence = float(match_ctx.get("evidence_depth") or 0.0)
+    low_pick_lbl = (label or "").lower()
+    c_fam = "corners" if (not is_bb and "corner" in low_pick_lbl) else ("bookings" if (not is_bb and "booking" in low_pick_lbl) else None)
+    cnt_bundle = match_ctx.get(f"{c_fam}_fit") if c_fam else None
+    if cnt_bundle:
+        evidence = float(cnt_bundle.get("evidence") or evidence)
 
     # 1. De-vigged market probability (strips SportyBet's padding)
-    mkt_model_p = (
-        basketball_model.predict_label(mkt_fit, label) if (is_bb and mkt_fit)
-        else (poisson.model_prob(mkt_fit, label) if (not is_bb and mkt_fit) else None)
-    )
+    if cnt_bundle:
+        mkt_model_p = poisson.count_market_prob(cnt_bundle.get("mkt"), label)
+    else:
+        mkt_model_p = (
+            basketball_model.predict_label(mkt_fit, label) if (is_bb and mkt_fit)
+            else (poisson.model_prob(mkt_fit, label) if (not is_bb and mkt_fit) else None)
+        )
     if label in devig:
         mkt_p = devig[label]
     elif mkt_model_p is not None:
@@ -717,10 +872,13 @@ def reason_pick(
         mkt_p = posted_p
 
     # 2. Independent stats probability (when Sportradar or DC stats exist)
-    stat_p = (
-        basketball_model.predict_label(stat_fit, label) if (is_bb and stat_fit)
-        else (poisson.model_prob(stat_fit, label) if (not is_bb and stat_fit) else None)
-    )
+    if cnt_bundle:
+        stat_p = poisson.count_market_prob(cnt_bundle.get("stat"), label)
+    else:
+        stat_p = (
+            basketball_model.predict_label(stat_fit, label) if (is_bb and stat_fit)
+            else (poisson.model_prob(stat_fit, label) if (not is_bb and stat_fit) else None)
+        )
 
     # 3. Synthesized reasoned probability
     pros: list[str] = []
@@ -733,10 +891,13 @@ def reason_pick(
     pros.extend(stat_pros)
     cons.extend(stat_cons)
 
-    raw_reasoned_p = (
-        basketball_model.predict_label(reasoned_fit, label) if (is_bb and reasoned_fit)
-        else (poisson.model_prob(reasoned_fit, label) if (not is_bb and reasoned_fit) else None)
-    )
+    if cnt_bundle:
+        raw_reasoned_p = poisson.count_market_prob(cnt_bundle.get("reasoned"), label)
+    else:
+        raw_reasoned_p = (
+            basketball_model.predict_label(reasoned_fit, label) if (is_bb and reasoned_fit)
+            else (poisson.model_prob(reasoned_fit, label) if (not is_bb and reasoned_fit) else None)
+        )
     if raw_reasoned_p is not None and 0.001 <= raw_reasoned_p <= 0.999:
         reasoned_p = raw_reasoned_p
     else:

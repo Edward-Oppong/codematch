@@ -218,14 +218,14 @@ def sportradar_auto_snippet():
     requests already loaded by SportyBet's Statistics/Standings widget via
     performance.getEntriesByType('resource'), re-fetches them cleanly, and
     downloads them as sportradar_page_stats.json for upload to CodeMatch."""
-    code = """{
+    code = r"""{
 const frame = document.body.appendChild(document.createElement("iframe"));
 frame.style.display = "none";
 const cleanFetch = frame.contentWindow.fetch.bind(window);
 const urls = [...new Set(
   performance.getEntriesByType("resource")
     .map(e => e.name)
-    .filter(u => u.includes("lmt.fn.sportradar.com") && /(stats_team_lastx|stats_team_usuallineup|stats_versus_recent|stats_season_standings|season_livetable|stats_match_stats)/.test(u))
+    .filter(u => (u.includes("lmt.fn.sportradar.com") || u.includes("widgets.fn.sportradar.com")) && /(stats_team_lastx|stats_team_usuallineup|stats_versus_recent|stats_team_versusrecent|stats_season_standings|season_livetable|stats_season_tables|stats_match_stats|stats_season_uniqueteamstats|stats_season_overunder|stats_season_topgoals|stats_season_teamdisciplinary|stats_season_teamscoringconceding|match_info|match_funfacts|match_squads|match_detailsextended|match_timeline|stats_match_situation)/.test(u))
 )];
 if (!urls.length) {
   console.log("No Sportradar stats URLs found yet. Click the Statistics / Standings tab on this match page first, then run again.");
@@ -241,7 +241,7 @@ if (!urls.length) {
   }
   if (out.length) {
     const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([out.join("\\n")], { type: "application/json" }));
+    a.href = URL.createObjectURL(new Blob([out.join("\n")], { type: "application/json" }));
     a.download = "sportradar_page_stats.json";
     a.click();
   }
@@ -269,8 +269,9 @@ if(!location.hostname.includes("sportybet.com")){say("Please click this bookmark
 const f=d.body.appendChild(d.createElement("iframe"));f.style.display="none";
 const F=f.contentWindow.fetch.bind(window),H={clientid:"web",operid:"3",platform:"web"};
 const post=(p,body)=>F(A+p+(p.includes("?")?"&":"?")+"k="+K,{method:"POST",headers:{"content-type":"text/plain"},body});
-const srRe=/lmt\.fn\.sportradar\.com.*(stats_team_lastx|stats_team_usuallineup|stats_versus_recent|stats_season_standings|season_livetable|stats_match_stats)/;
-const srUrls=performance.getEntriesByType("resource").map(e=>e.name).filter(u=>srRe.test(u));
+const srUrlRe=/(stats_team_lastx|stats_team_usuallineup|stats_versus_recent|stats_team_versusrecent|stats_season_standings|season_livetable|stats_season_tables|stats_match_stats|stats_season_uniqueteamstats|stats_season_overunder|stats_season_topgoals|stats_season_teamdisciplinary|stats_season_teamscoringconceding|match_info|match_funfacts|match_squads|match_detailsextended|match_timeline|stats_match_situation)/;
+const isSrHost=u=>u.includes("lmt.fn.sportradar.com")||u.includes("widgets.fn.sportradar.com");
+const srUrls=performance.getEntriesByType("resource").map(e=>e.name).filter(u=>isSrHost(u)&&srUrlRe.test(u));
 const sr=srUrls.length?[...new Set(srUrls)].map(u=>({label:"stats: "+(u.split("/gismo/")[1]||"sr").split("?")[0],url:u,sr_gismo:true})):[];
 const srToken=(()=>{const u=srUrls.find(u=>u.includes("?T="));return u?(new URL(u)).searchParams.get("T")||"":""})();
 let keep=12000;
@@ -286,7 +287,7 @@ say(q.sr_gismo?("stats "+(++srDone)+"/"+(R.length-mainTotal)+": "+q.label):((++m
 try{
 let url=q.url;
 if(q.sr_gismo&&tok&&!url.includes("?T="))url=url+(url.includes("?")?"&":"?")+"T="+tok;
-const isSr=url.includes("lmt.fn.sportradar.com");
+const isSr=isSrHost(url);
 if(q.sr_gismo&&!tok){srSkipped++;if(idx<R.length)await new Promise(s=>setTimeout(s,P));continue}
 const r=await F(url,isSr?{}:(q.body?{method:"POST",credentials:"include",headers:{...H,"content-type":"application/json"},body:q.body}:{credentials:"include",headers:H}));
 const t=await r.text();

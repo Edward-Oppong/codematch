@@ -453,15 +453,181 @@ def sportradar_usual_lineup(con, team_id: int | None = None, team_name: str = ""
         return None
 
 
-def sportradar_match_context(con, home_team: str, away_team: str, sport_id: str | None = None) -> dict:
-    """Convenience wrapper: return Sportradar form + league position/splits for both teams.
+def _enrich_team_extras(con, side_sr: dict, team_name: str, sport_id: str | None) -> None:
+    """Attach season_stats (corners/cards/shots), discipline, scoring profile, O/U, and top scorers."""
+    import json as _json
+    tid = side_sr.get("team_id")
+    season_id = None
 
-    Returns:
-        {
-            "home": {form_5, form_3, form_7, recent_wdl, league_pos, standing, found, age_hours},
-            "away": {same},
-            "h2h_summary": {"home_wins": int, "draws": int, "away_wins": int, "total": int} | None,
+    # 1. season_team_stats (corners, shots, cards, possession)
+    try:
+        row = None
+        if tid:
+            row = con.execute(
+                "SELECT season_id, stats_json FROM season_team_stats WHERE team_id=? ORDER BY fetched_at DESC LIMIT 1",
+                (int(tid),),
+            ).fetchone()
+        if row is None and team_name:
+            row = _lookup_team_row(con, "season_team_stats", team_name, sport_id=sport_id, order_clause=" ORDER BY fetched_at DESC")
+        if row:
+            season_id = row["season_id"]
+            st = _json.loads(row["stats_json"]) if row["stats_json"] else None
+            side_sr["season_stats"] = st
+            if tid is None and st and st.get("team_id"):
+                tid = st["team_id"]
+                side_sr["team_id"] = tid
+        else:
+            side_sr["season_stats"] = None
+    except Exception:
+        side_sr["season_stats"] = None
+
+    # 2. team_discipline_scoring (home/away cards, penalties, 15-min goal scoring, FTS, CS)
+    side_sr["discipline"] = None
+    side_sr["scoring"] = None
+    if tid:
+        try:
+            for kind, key in (("discipline", "discipline"), ("scoring_conceding", "scoring")):
+                r = con.execute(
+                    "SELECT season_id, data_json FROM team_discipline_scoring WHERE team_id=? AND kind=? ORDER BY fetched_at DESC LIMIT 1",
+                    (int(tid), kind),
+                ).fetchone()
+                if r:
+                    season_id = season_id or r["season_id"]
+                    side_sr[key] = _json.loads(r["data_json"]) if r["data_json"] else None
+        except Exception:
+            pass
+
+    # 3. season_overunder_cache & season_topscorers
+    side_sr["over_under"] = None
+    side_sr["top_scorers"] = []
+    if tid:
+        try:
+            ou_r = con.execute(
+                "SELECT season_id, ou_json FROM season_overunder_cache WHERE team_id=? ORDER BY fetched_at DESC LIMIT 1",
+                (int(tid),),
+            ).fetchone()
+            if ou_r:
+                season_id = season_id or ou_r["season_id"]
+                side_sr["over_under"] = _json.loads(ou_r["ou_json"]) if ou_r["ou_json"] else None
+        except Exception:
+            pass
+        try:
+            ts_r = (
+                con.execute("SELECT players_json FROM season_topscorers WHERE season_id=? LIMIT 1", (str(season_id),)).fetchone()
+                if season_id else
+                con.execute("SELECT players_json FROM season_topscorers ORDER BY fetched_at DESC LIMIT 1").fetchone()
+            )
+            if ts_r and ts_r["players_json"]:
+                by_t = _json.loads(ts_r["players_json"])
+                side_sr["top_scorers"] = by_t.get(str(tid), [])
+        except Exception:
+            pass
+
+
+def _missing_stars_for_side(starters: list[dict], usual_lu: dict | None, top_scorers: list[dict]) -> list[dict]:
+    """Compare confirmed matchday starters against usual XI (320'+) and top goalscorers."""
+    if not starters or len(starters) < 9:
+        return []
+    starter_ids = {str(s["id"]) for s in starters if s.get("id") is not None}
+    starter_names = {" ".join(reversed((s.get("name") or "").lower().split(", "))).strip() for s in starters if s.get("name")}
+    starter_raw = {(s.get("name") or "").lower() for s in starters if s.get("name")}
+
+    def _in_xi(pid, name):
+        if pid is not None and str(pid) in starter_ids:
+            return True
+        low = (name or "").lower()
+        if not low:
+            return False
+        if low in starter_raw:
+            return True
+        last = low.split(",")[0].strip() if "," in low else low.split()[-1]
+        return bool(len(last) >= 4 and any(last in sn for sn in starter_names | starter_raw))
+
+    missing: list[dict] = []
+    seen = set()
+    for sc in (top_scorers or [])[:3]:
+        if (sc.get("goals") or 0) >= 3 and not _in_xi(sc.get("id"), sc.get("name")):
+            nm = sc.get("name") or str(sc.get("id"))
+            if nm not in seen:
+                seen.add(nm)
+                missing.append({"name": nm, "reason": f"top scorer ({sc['goals']}g)", "weight": 2})
+    if usual_lu and usual_lu.get("players"):
+        for up in usual_lu["players"]:
+            if (up.get("minutes") or 0) >= 340 and not _in_xi(up.get("id"), up.get("name")):
+                nm = up.get("name") or str(up.get("id"))
+                if nm not in seen:
+                    seen.add(nm)
+                    missing.append({"name": nm, "reason": f"regular starter ({up['minutes']}' / 450')", "weight": 1})
+    return missing
+
+
+def _load_match_intel(con, event_id: str | None, home_sr: dict, away_sr: dict) -> dict | None:
+    """Load referee, funfacts, confirmed squads, missing stars, and live telemetry for one match."""
+    import json as _json
+    mid = None
+    if event_id and str(event_id).startswith("sr:match:"):
+        tail = str(event_id).split(":")[-1]
+        if tail.isdigit():
+            mid = int(tail)
+    if mid is None and home_sr.get("team_id") and away_sr.get("team_id"):
+        try:
+            hid, aid = int(home_sr["team_id"]), int(away_sr["team_id"])
+            for r in con.execute("SELECT key, body FROM blobs WHERE key LIKE 'sr_match:%' ORDER BY saved_at DESC LIMIT 50").fetchall():
+                b = _json.loads(r["body"])
+                bh = ((b.get("home") or {}).get("team_id"))
+                ba = ((b.get("away") or {}).get("team_id"))
+                if bh == hid and ba == aid:
+                    mid = int(b["match_id"])
+                    break
+        except Exception:
+            pass
+    if not mid:
+        return None
+    try:
+        row = con.execute("SELECT * FROM match_intel_cache WHERE match_id=? LIMIT 1", (mid,)).fetchone()
+        if not row:
+            return None
+        info = _json.loads(row["info_json"]) if row["info_json"] else {}
+        funfacts = _json.loads(row["funfacts_json"]) if row["funfacts_json"] else []
+        squads = _json.loads(row["squads_json"]) if row["squads_json"] else None
+        live = _json.loads(row["live_json"]) if row["live_json"] else None
+        timeline = _json.loads(row["timeline_json"]) if row["timeline_json"] else None
+        situation = _json.loads(row["situation_json"]) if row["situation_json"] else None
+
+        missing_home = _missing_stars_for_side(
+            squads.get("home_starters", []), home_sr.get("usual_lineup"), home_sr.get("top_scorers", [])
+        ) if squads else []
+        missing_away = _missing_stars_for_side(
+            squads.get("away_starters", []), away_sr.get("usual_lineup"), away_sr.get("top_scorers", [])
+        ) if squads else []
+
+        return {
+            "match_id": mid,
+            "referee": info.get("referee") or ({"name": row["referee_name"]} if row["referee_name"] else None),
+            "managers": info.get("managers") or {},
+            "stadium": info.get("stadium") or "",
+            "coverage": info.get("coverage") or {},
+            "funfacts": funfacts,
+            "squads": squads,
+            "missing_stars": {"home": missing_home, "away": missing_away},
+            "live": (live or {}).get("stats") if isinstance(live, dict) else None,
+            "live_at": (live or {}).get("fetched_at") if isinstance(live, dict) else None,
+            "timeline": timeline,
+            "situation": situation,
         }
+    except Exception:
+        return None
+
+
+def sportradar_match_context(
+    con,
+    home_team: str,
+    away_team: str,
+    sport_id: str | None = None,
+    event_id: str | None = None,
+) -> dict:
+    """Convenience wrapper: return Sportradar form, standings, usual XI, season corners/cards/shots,
+    discipline/scoring splits, top scorers, referee, funfacts, confirmed squads & live telemetry.
     """
     home_sr = sportradar_form(con, home_team, sport_id=sport_id)
     away_sr = sportradar_form(con, away_team, sport_id=sport_id)
@@ -473,6 +639,8 @@ def sportradar_match_context(con, home_team: str, away_team: str, sport_id: str 
     away_sr["standing"] = away_st
     home_sr["usual_lineup"] = sportradar_usual_lineup(con, team_id=home_sr.get("team_id"), team_name=home_team, sport_id=sport_id)
     away_sr["usual_lineup"] = sportradar_usual_lineup(con, team_id=away_sr.get("team_id"), team_name=away_team, sport_id=sport_id)
+    _enrich_team_extras(con, home_sr, home_team, sport_id)
+    _enrich_team_extras(con, away_sr, away_team, sport_id)
 
     # H2H from cache
     h2h_summary = None
@@ -533,4 +701,11 @@ def sportradar_match_context(con, home_team: str, away_team: str, sport_id: str 
     except Exception:
         pass
 
-    return {"home": home_sr, "away": away_sr, "h2h_summary": h2h_summary, "h2h_rates": h2h_rates}
+    match_intel = _load_match_intel(con, event_id, home_sr, away_sr)
+    return {
+        "home": home_sr,
+        "away": away_sr,
+        "h2h_summary": h2h_summary,
+        "h2h_rates": h2h_rates,
+        "match_intel": match_intel,
+    }

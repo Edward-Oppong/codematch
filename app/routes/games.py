@@ -72,6 +72,72 @@ def steam():
     )
 
 
+@bp.get("/live")
+def live():
+    """Live In-Play Telemetry & Pacing Scanner (corners, cards, shots, dangerous attacks, confirmed XIs)."""
+    import json as _json
+    con = get_db()
+    now = now_ms()
+    win_start = now - 3 * 3600 * 1000
+    win_end = now + 2 * 3600 * 1000
+
+    from ..analysis import features
+    rows = []
+    seen = set()
+    intel_rows = con.execute(
+        """SELECT match_id, fetched_at, referee_name, squads_json, live_json, timeline_json, situation_json
+           FROM match_intel_cache
+           WHERE live_json IS NOT NULL OR squads_json IS NOT NULL
+           ORDER BY fetched_at DESC LIMIT 60"""
+    ).fetchall()
+    intel_by_mid = {int(r["match_id"]): r for r in intel_rows}
+
+    all_recent = store.list_events(con, win_start, win_end, sport_id="sr:sport:1")
+    for ir in intel_rows:
+        eid = f"sr:match:{ir['match_id']}"
+        if all(g["event_id"] != eid for g in all_recent):
+            ev_r = con.execute("SELECT event_id, tournament, home, away, start_ms, n_markets, saved_at FROM events WHERE event_id=? LIMIT 1", (eid,)).fetchone()
+            if ev_r:
+                all_recent.append(dict(ev_r))
+
+    live_reqs = []
+    for g in all_recent:
+        eid = g["event_id"]
+        if eid in seen:
+            continue
+        seen.add(eid)
+        mid_num = eid.split(":")[-1] if eid.startswith("sr:match:") else ""
+        sr_ctx = features.sportradar_match_context(con, g["home"], g["away"], sport_id="sr:sport:1", event_id=eid)
+        intel = sr_ctx.get("match_intel") or {}
+        live_stats = intel.get("live")
+        sit = (intel.get("situation") or {}).get("recent_15m") if intel.get("situation") else None
+        tl = intel.get("timeline") or {}
+        elapsed = tl.get("time_min") or (int((now - (g["start_ms"] or now)) // 60000) if (g["start_ms"] or 0) <= now else None)
+        if elapsed is not None and (elapsed < 0 or elapsed > 125):
+            elapsed = None
+        if mid_num.isdigit():
+            live_reqs.append({"label": f"live stats: {g['home']} v {g['away']}", "url": f"https://lmt.fn.sportradar.com/common/en/Etc:UTC/gismo/match_detailsextended/{mid_num}", "sr_gismo": True})
+            live_reqs.append({"label": f"live momentum: {g['home']} v {g['away']}", "url": f"https://lmt.fn.sportradar.com/common/en/Etc:UTC/gismo/stats_match_situation/{mid_num}", "sr_gismo": True})
+            live_reqs.append({"label": f"confirmed XI: {g['home']} v {g['away']}", "url": f"https://lmt.fn.sportradar.com/common/en/Etc:UTC/gismo/match_squads/{mid_num}", "sr_gismo": True})
+        h_ss = (sr_ctx.get("home") or {}).get("season_stats") or {}
+        a_ss = (sr_ctx.get("away") or {}).get("season_stats") or {}
+        rows.append({
+            **g,
+            "started": (g["start_ms"] or 0) <= now,
+            "elapsed": elapsed,
+            "live": live_stats,
+            "momentum": sit,
+            "timeline": tl.get("events") or [],
+            "referee": (intel.get("referee") or {}).get("name") or (intel_by_mid.get(int(mid_num))["referee_name"] if mid_num.isdigit() and int(mid_num) in intel_by_mid else ""),
+            "missing_stars": intel.get("missing_stars") or {"home": [], "away": []},
+            "has_squads": bool(intel.get("squads")),
+            "proj_corners": round(float(h_ss.get("corner_kicks_avg") or 0) + float(a_ss.get("corner_kicks_avg") or 0), 1) if (h_ss.get("corner_kicks_avg") is not None and a_ss.get("corner_kicks_avg") is not None) else None,
+        })
+
+    rows.sort(key=lambda r: (not bool(r["live"]), not r["started"], r.get("start_ms") or 0))
+    return render_template("games/live.html", rows=rows, live_reqs=live_reqs)
+
+
 @bp.post("/delete")
 def delete():
     store.delete_event(get_db(), request.form.get("event_id", ""))
@@ -120,7 +186,7 @@ def game(event_id):
     result = store.results(con).get(event_id)
     periods = store.result_periods(con).get(event_id)
     sport_id = "sr:sport:2" if is_bb else "sr:sport:1"
-    sr_ctx = features.sportradar_match_context(con, info["home"], info["away"], sport_id=sport_id)
+    sr_ctx = features.sportradar_match_context(con, info["home"], info["away"], sport_id=sport_id, event_id=event_id)
     all_priced = basketball.priced_all(ev) if is_bb else markets.priced_all(ev)
     bb_fit = None
     if is_bb:
