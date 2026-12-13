@@ -9,7 +9,7 @@ import math
 import re
 from functools import lru_cache
 
-MAX_GOALS = 8
+MAX_GOALS = 12
 _FACTORIALS = [math.factorial(k) for k in range(MAX_GOALS + 1)]
 DC_RHO = -0.11  # Dixon-Coles low-score correlation (raises 0-0 / 1-1 draw mass, trims 1-0 / 0-1)
 
@@ -105,35 +105,71 @@ def _extract_anchor_probs(picks_list: list[dict]) -> tuple[float, float, float, 
     return th, td, ta, min(max(to25, 0.05), 0.95)
 
 
+def _extract_extra_total_anchors(picks_list: list[dict]) -> dict[float, float]:
+    """Extract de-vigged Over 3.5 / 4.5 probabilities to pin blowout tails on lopsided matches."""
+    pairs: dict[float, dict[str, tuple[float | None, float | None]]] = {}
+    for p in picks_list:
+        lbl = (p.get("label") or "").lower().strip()
+        if any(x in lbl for x in ("1st", "2nd", "1h ", "2h ", "corner", "card", "booking", "home total", "away total")):
+            continue
+        for line in (3.5, 4.5):
+            if f"over {line}" in lbl:
+                pairs.setdefault(line, {})["over"] = (p.get("odds"), p.get("prob"))
+            elif f"under {line}" in lbl:
+                pairs.setdefault(line, {})["under"] = (p.get("odds"), p.get("prob"))
+    out: dict[float, float] = {}
+    for line, side in pairs.items():
+        if "over" in side and "under" in side:
+            oo, po = side["over"]
+            ou, pu = side["under"]
+            if oo and oo > 1.0 and ou and ou > 1.0:
+                io, iu = 1.0 / oo, 1.0 / ou
+                out[line] = min(max(io / (io + iu), 0.02), 0.98)
+            elif po is not None and pu is not None and (po + pu) > 0:
+                out[line] = min(max(po / (po + pu), 0.02), 0.98)
+    return out
+
+
 def fit_event(picks_list: list[dict]) -> dict | None:
-    """Fit implied (lh, la) Poisson rates from a match's 1X2 + Over/Under 2.5 picks."""
+    """Fit implied (lh, la) Poisson rates from a match's 1X2 + Over/Under 2.5 (and 3.5/4.5) picks."""
     anchors = _extract_anchor_probs(picks_list)
     if anchors is None:
         return None
     th, td, ta, to25 = anchors
+    extra_totals = _extract_extra_total_anchors(picks_list)
+    to35 = extra_totals.get(3.5)
+    to45 = extra_totals.get(4.5)
 
     def loss(lh: float, la: float) -> float:
-        ph, pd, pa, po25 = _match_probs(lh, la)
-        return (ph - th) ** 2 + (pd - td) ** 2 + (pa - ta) ** 2 + 1.5 * (po25 - to25) ** 2
+        mat = _score_matrix(lh, la)
+        ph, pd, pa, po25 = _match_probs(lh, la, mat=mat)
+        err = (ph - th) ** 2 + (pd - td) ** 2 + (pa - ta) ** 2 + 1.5 * (po25 - to25) ** 2
+        if to35 is not None:
+            po35 = sum(mat[i][j] for i in range(MAX_GOALS + 1) for j in range(MAX_GOALS + 1) if i + j > 3)
+            err += 0.9 * (po35 - to35) ** 2
+        if to45 is not None:
+            po45 = sum(mat[i][j] for i in range(MAX_GOALS + 1) for j in range(MAX_GOALS + 1) if i + j > 4)
+            err += 0.7 * (po45 - to45) ** 2
+        return err
 
-    # Coarse grid search
+    # Coarse grid search (covers heavy mismatches up to 5.2 expected goals)
     best_lh, best_la, best_err = 1.3, 1.1, 1e9
-    for ih in range(2, 38, 2):
+    for ih in range(2, 54, 4):
         lh = ih / 10.0
-        for ia in range(2, 38, 2):
+        for ia in range(2, 54, 4):
             la = ia / 10.0
             err = loss(lh, la)
             if err < best_err:
                 best_lh, best_la, best_err = lh, la, err
 
     # Coordinate refinement
-    for step in (0.1, 0.03, 0.01):
+    for step in (0.15, 0.04, 0.01):
         improved = True
         while improved:
             improved = False
             for dlh, dla in ((step, 0), (-step, 0), (0, step), (0, -step)):
-                nh = min(max(best_lh + dlh, 0.15), 4.5)
-                na = min(max(best_la + dla, 0.15), 4.5)
+                nh = min(max(best_lh + dlh, 0.15), 5.5)
+                na = min(max(best_la + dla, 0.15), 5.5)
                 err = loss(nh, na)
                 if err < best_err - 1e-9:
                     best_lh, best_la, best_err = nh, na, err

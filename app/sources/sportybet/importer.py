@@ -66,6 +66,26 @@ def _store_team_form(con, parsed: dict):
     con.commit()
 
 
+def _store_usual_lineup(con, parsed: dict):
+    """Upsert parsed stats_team_usuallineup into team_lineup_cache."""
+    tid = parsed["team_id"]
+    row = con.execute("SELECT team_name FROM team_form_cache WHERE team_id=? LIMIT 1", (tid,)).fetchone()
+    team_name = row["team_name"] if row else ""
+    con.execute(
+        """INSERT OR REPLACE INTO team_lineup_cache
+           (team_id, season_id, sport_id, team_name, formation, n_starters,
+            avg_minutes, total_market_value, players_json, fetched_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            tid, parsed.get("season_id") or "", parsed.get("sport_id") or "sr:sport:1",
+            team_name, parsed.get("formation") or "", parsed.get("n_starters") or 0,
+            parsed.get("avg_minutes"), parsed.get("total_market_value"),
+            json.dumps(parsed.get("players", [])), parsed["fetched_at"],
+        ),
+    )
+    con.commit()
+
+
 def _store_h2h(con, parsed: dict):
     """Upsert parsed h2h result into h2h_cache."""
     pair = f"{parsed['team1_id']}_{parsed['team2_id']}"
@@ -144,6 +164,13 @@ def _handle_sportradar(con, obj: dict, sr_kind: str):
                         )
             con.commit()
             return "sportradar_match_stats", [(True, f"Sportradar match stats: {parsed['home']['mediumname']} vs {parsed['away']['mediumname']}")]
+        if sr_kind == "usual_lineup":
+            parsed = sr_parser.parse_usual_lineup(obj)
+            if not parsed:
+                return "sportradar_lineup", [(False, "Could not parse Sportradar stats_team_usuallineup response")]
+            _store_usual_lineup(con, parsed)
+            fm = f" ({parsed['formation']})" if parsed.get("formation") else ""
+            return "sportradar_lineup", [(True, f"Sportradar usual lineup: team {parsed['team_id']}{fm} — {parsed['n_starters']} starters saved")]
         if sr_kind == "team_lastx":
             parsed = sr_parser.parse_team_lastx(obj)
             if not parsed:

@@ -160,6 +160,20 @@ CREATE TABLE IF NOT EXISTS h2h_cache(
     matches_json TEXT
 );
 
+CREATE TABLE IF NOT EXISTS team_lineup_cache(
+    team_id INTEGER NOT NULL,
+    season_id TEXT NOT NULL DEFAULT '',
+    sport_id TEXT DEFAULT 'sr:sport:1',
+    team_name TEXT DEFAULT '',
+    formation TEXT DEFAULT '',
+    n_starters INTEGER DEFAULT 0,
+    avg_minutes REAL,
+    total_market_value REAL,
+    players_json TEXT,
+    fetched_at INTEGER NOT NULL,
+    PRIMARY KEY(team_id, season_id)
+);
+
 CREATE TABLE IF NOT EXISTS league_standings(
     tournament_id TEXT NOT NULL,
     team_name TEXT NOT NULL,
@@ -270,7 +284,21 @@ def _upgrade(con):
         """CREATE TABLE IF NOT EXISTS h2h_cache(
             pair_key TEXT PRIMARY KEY, team1_id TEXT, team2_id TEXT,
             fetched_at INTEGER NOT NULL, matches_json TEXT, sport_id TEXT DEFAULT 'sr:sport:1')""",
-        """CREATE TABLE IF NOT EXISTS league_standings(
+        """CREATE TABLE IF NOT EXISTS team_lineup_cache(
+    team_id INTEGER NOT NULL,
+    season_id TEXT NOT NULL DEFAULT '',
+    sport_id TEXT DEFAULT 'sr:sport:1',
+    team_name TEXT DEFAULT '',
+    formation TEXT DEFAULT '',
+    n_starters INTEGER DEFAULT 0,
+    avg_minutes REAL,
+    total_market_value REAL,
+    players_json TEXT,
+    fetched_at INTEGER NOT NULL,
+    PRIMARY KEY(team_id, season_id)
+);
+
+CREATE TABLE IF NOT EXISTS league_standings(
             tournament_id TEXT NOT NULL, team_name TEXT NOT NULL,
             pos INTEGER, played INTEGER, won INTEGER, drawn INTEGER, lost INTEGER,
             gf INTEGER, ga INTEGER, gd INTEGER, points INTEGER,
@@ -282,6 +310,18 @@ def _upgrade(con):
             fetched_at INTEGER,
             sport_id TEXT DEFAULT 'sr:sport:1',
             PRIMARY KEY(tournament_id, team_name))""",
+        """CREATE TABLE IF NOT EXISTS team_lineup_cache(
+            team_id INTEGER NOT NULL,
+            season_id TEXT NOT NULL DEFAULT '',
+            sport_id TEXT DEFAULT 'sr:sport:1',
+            team_name TEXT DEFAULT '',
+            formation TEXT DEFAULT '',
+            n_starters INTEGER DEFAULT 0,
+            avg_minutes REAL,
+            total_market_value REAL,
+            players_json TEXT,
+            fetched_at INTEGER NOT NULL,
+            PRIMARY KEY(team_id, season_id))""",
     ):
         try:
             con.execute(ddl)

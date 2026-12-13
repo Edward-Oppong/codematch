@@ -12,9 +12,63 @@ from __future__ import annotations
 
 import datetime
 import math
+import re
 from typing import Any
 
 from . import alternatives, basketball_model, calibrate, markets, picks, poisson
+
+_AH_HCP_RE = re.compile(r"^(home|away)\s*[\(]?\s*([+-]?\d+(?:\.\d+)?)\s*[\)]?$", re.I)
+_EH_HCP_RE = re.compile(r"^(home|draw|away)\s*\(\s*(\d+)\s*:\s*(\d+)\s*\)$", re.I)
+_CUP_TOURNAMENT_WORDS = (
+    "cup", "copa", "pokal", "coupe", "coppa", "trophy", "shield",
+    "champions", "europa", "conference", "libertadores", "sudamericana",
+    "qualif", "friendly", "club world",
+)
+
+
+def _detect_cross_tier(h_sr: dict, a_sr: dict, tournament: str | None = None) -> bool:
+    """Detect cup or cross-division fixtures where domestic stats aren't directly comparable."""
+    h_st = h_sr.get("standing") or {}
+    a_st = a_sr.get("standing") or {}
+    h_tid = h_st.get("tournament_id")
+    a_tid = a_st.get("tournament_id")
+    if h_tid and a_tid and h_tid != a_tid:
+        return True
+    t_low = (tournament or "").lower()
+    if t_low and any(w in t_low for w in _CUP_TOURNAMENT_WORDS) and not (h_tid and a_tid and h_tid == a_tid):
+        return True
+    return False
+
+
+def _parse_handicap_side_and_line(label: str, is_bb: bool = False) -> tuple[str | None, float | None]:
+    """Return (side: 'home'|'away'|None, handicap_line: float|None) for Football or Basketball handicaps."""
+    if not label or ": " not in label:
+        return None, None
+    pfx, out = label.split(": ", 1)
+    plow = pfx.lower().strip()
+    if is_bb:
+        if "handicap" in plow:
+            m = _AH_HCP_RE.match(out.strip())
+            if m:
+                return m.group(1).lower(), float(m.group(2))
+        return None, None
+    if plow.startswith(("1h ", "2h ")):
+        plow = plow.split(" ", 1)[1].strip()
+    out_s = out.strip()
+    if plow == "asian handicap":
+        m = _AH_HCP_RE.match(out_s)
+        if m:
+            return m.group(1).lower(), float(m.group(2))
+    elif plow == "handicap":
+        m = _EH_HCP_RE.match(out_s)
+        if m:
+            side = m.group(1).lower()
+            hh, aa = int(m.group(2)), int(m.group(3))
+            if side == "home":
+                return "home", float(hh - aa)
+            if side == "away":
+                return "away", float(aa - hh)
+    return None, None
 
 # Neutral European football baseline rates (goals per side) used when
 # converting team GF/GA rates from Sportradar into attack/defense multipliers.
@@ -87,6 +141,7 @@ def _stats_football_fit(
     sr_ctx: dict | None,
     start_ms: int | None = None,
     dc_fit: dict | None = None,
+    cross_tier: bool = False,
 ) -> tuple[dict | None, float]:
     """Build an independent (lh, la) fit purely from SportyBet's Sportradar stats (and optional DC fit)."""
     h_sr = (sr_ctx or {}).get("home") or {}
@@ -117,6 +172,13 @@ def _stats_football_fit(
         eff_a_gf = a_gf if a_gf is not None else _LEAGUE_AVG_A
         eff_a_ga = a_ga if a_ga is not None else _LEAGUE_AVG_H
 
+        if cross_tier:
+            # Cross-division / cup games: regress raw scoring rates 35% toward league baseline
+            eff_h_gf = 0.65 * eff_h_gf + 0.35 * _LEAGUE_AVG_H
+            eff_h_ga = 0.65 * eff_h_ga + 0.35 * _LEAGUE_AVG_A
+            eff_a_gf = 0.65 * eff_a_gf + 0.35 * _LEAGUE_AVG_A
+            eff_a_ga = 0.65 * eff_a_ga + 0.35 * _LEAGUE_AVG_H
+
         # Attack vs opponent defense normalized around league average
         lh = (eff_h_gf * eff_a_ga) / _LEAGUE_AVG_H
         la = (eff_a_gf * eff_h_ga) / _LEAGUE_AVG_A
@@ -142,8 +204,19 @@ def _stats_football_fit(
             lh *= scale
             la *= scale
 
-        lh = round(_clamp(lh, 0.25, 4.0), 4)
-        la = round(_clamp(la, 0.25, 4.0), 4)
+        # Attacking dominance bias when stats show a clear mismatch (skip for unverified cross-tier clubs)
+        if not cross_tier:
+            h_f5 = float(h_sr["form_5"]) if h_sr.get("form_5") is not None else 1.0
+            a_f5 = float(a_sr["form_5"]) if a_sr.get("form_5") is not None else 1.0
+            if lh / max(0.3, la) >= 2.0 and (eff_h_gf >= 1.9 or h_f5 >= 1.10) and (eff_a_ga >= 1.35 or a_f5 <= 0.92):
+                lh *= 1.08
+                la *= 0.94
+            elif la / max(0.3, lh) >= 2.0 and (eff_a_gf >= 1.8 or a_f5 >= 1.10) and (eff_h_ga >= 1.35 or h_f5 <= 0.92):
+                la *= 1.08
+                lh *= 0.94
+
+        lh = round(_clamp(lh, 0.20, 5.0), 4)
+        la = round(_clamp(la, 0.20, 5.0), 4)
         stat_fit = {
             "lh": lh,
             "la": la,
@@ -152,8 +225,8 @@ def _stats_football_fit(
         }
 
     if dc_fit and stat_fit:
-        lh = round(_clamp(0.65 * dc_fit["lh"] + 0.35 * stat_fit["lh"], 0.25, 4.0), 4)
-        la = round(_clamp(0.65 * dc_fit["la"] + 0.35 * stat_fit["la"], 0.25, 4.0), 4)
+        lh = round(_clamp(0.65 * dc_fit["lh"] + 0.35 * stat_fit["lh"], 0.20, 5.0), 4)
+        la = round(_clamp(0.65 * dc_fit["la"] + 0.35 * stat_fit["la"], 0.20, 5.0), 4)
         stat_fit = {"lh": lh, "la": la, "total_xg": round(lh + la, 2), "strength": 1.0}
         evidence = max(evidence, 0.85)
     elif dc_fit and not stat_fit:
@@ -163,12 +236,124 @@ def _stats_football_fit(
     return stat_fit, evidence
 
 
+def _stats_basketball_fit(sr_ctx: dict | None, mkt_fit: dict | None) -> tuple[dict | None, float]:
+    """Build a Gaussian basketball stat fit from Sportradar scoring/conceded averages and form."""
+    h_sr = (sr_ctx or {}).get("home") or {}
+    a_sr = (sr_ctx or {}).get("away") or {}
+    evidence = 0.0
+    if h_sr.get("found") and (h_sr.get("n_recent") or 0) >= 3:
+        evidence += 0.30
+    elif h_sr.get("found"):
+        evidence += 0.15
+    if a_sr.get("found") and (a_sr.get("n_recent") or 0) >= 3:
+        evidence += 0.30
+    elif a_sr.get("found"):
+        evidence += 0.15
+    if h_sr.get("standing"):
+        evidence += 0.20
+    if a_sr.get("standing"):
+        evidence += 0.20
+    evidence = round(min(1.0, evidence), 3)
+
+    h_gf = h_sr.get("home_avg_gf") if (h_sr.get("home_n") or 0) >= 3 and h_sr.get("home_avg_gf") is not None else h_sr.get("avg_gf")
+    h_ga = h_sr.get("home_avg_ga") if (h_sr.get("home_n") or 0) >= 3 and h_sr.get("home_avg_ga") is not None else h_sr.get("avg_ga")
+    a_gf = a_sr.get("away_avg_gf") if (a_sr.get("away_n") or 0) >= 3 and a_sr.get("away_avg_gf") is not None else a_sr.get("avg_gf")
+    a_ga = a_sr.get("away_avg_ga") if (a_sr.get("away_n") or 0) >= 3 and a_sr.get("away_avg_ga") is not None else a_sr.get("avg_ga")
+
+    if h_gf is None and a_gf is None and h_sr.get("form_5") is None and a_sr.get("form_5") is None:
+        return None, evidence
+
+    sig_diff = mkt_fit["sigma_diff"] if mkt_fit else basketball_model.DEFAULT_SIGMA_DIFF
+    sig_total = mkt_fit["sigma_total"] if mkt_fit else basketball_model.DEFAULT_SIGMA_TOTAL
+    base_tot = mkt_fit["mu_total"] if (mkt_fit and mkt_fit.get("has_total") and mkt_fit.get("mu_total")) else None
+
+    if h_gf is not None and h_ga is not None and a_gf is not None and a_ga is not None:
+        proj_h = 0.5 * (float(h_gf) + float(a_ga))
+        proj_a = 0.5 * (float(a_gf) + float(h_ga))
+        stat_tot = proj_h + proj_a
+        stat_diff = (proj_h - proj_a) + 2.2
+    else:
+        stat_tot = base_tot if base_tot is not None else 210.0
+        stat_diff = mkt_fit["mu_diff"] if (mkt_fit and mkt_fit.get("has_margin")) else 2.2
+
+    h_st = h_sr.get("standing") or {}
+    a_st = a_sr.get("standing") or {}
+    if h_st.get("played") and a_st.get("played") and h_st.get("gd") is not None and a_st.get("gd") is not None:
+        h_net = float(h_st["gd"]) / max(1, int(h_st["played"]))
+        a_net = float(a_st["gd"]) / max(1, int(a_st["played"]))
+        stat_diff = 0.65 * stat_diff + 0.35 * ((h_net - a_net) + 2.2)
+
+    h_f5 = float(h_sr["form_5"]) if h_sr.get("form_5") is not None else 1.0
+    a_f5 = float(a_sr["form_5"]) if a_sr.get("form_5") is not None else 1.0
+    stat_diff += _clamp((h_f5 - a_f5) * 14.0, -4.5, 4.5)
+    stat_diff = _clamp(stat_diff, -28.0, 28.0)
+
+    if base_tot is not None:
+        # Anchor stat_tot toward the league market total to avoid pace/tier drift
+        stat_tot = 0.45 * stat_tot + 0.55 * base_tot
+
+    mu_home = 0.5 * (stat_tot + stat_diff)
+    mu_away = 0.5 * (stat_tot - stat_diff)
+    sig_team = 0.5 * math.sqrt(sig_total ** 2 + sig_diff ** 2)
+    p_home = basketball_model.norm_cdf(stat_diff / sig_diff)
+    stat_fit = {
+        "has_margin": True,
+        "has_total": bool(base_tot is not None or (h_gf is not None and a_gf is not None)),
+        "mu_diff": round(stat_diff, 2),
+        "sigma_diff": sig_diff,
+        "mu_total": round(stat_tot, 2),
+        "sigma_total": sig_total,
+        "mu_home": round(mu_home, 2),
+        "mu_away": round(mu_away, 2),
+        "sigma_team": round(sig_team, 2),
+        "p_home": round(p_home, 4),
+        "p_away": round(1.0 - p_home, 4),
+        "fair_spread_home": round(-stat_diff, 1),
+    }
+    return stat_fit, evidence
+
+
+def _apply_lineup_adjustments(
+    fit: dict | None,
+    lineup_ctx: dict | None,
+    is_bb: bool = False,
+) -> tuple[dict | None, list[str]]:
+    """Hook for Sportradar starting-lineup / absence impact once lineup data is supplied."""
+    if not fit or not lineup_ctx:
+        return fit, []
+    notes: list[str] = []
+    h_mult = float(lineup_ctx.get("home_mult", 1.0) or 1.0)
+    a_mult = float(lineup_ctx.get("away_mult", 1.0) or 1.0)
+    if h_mult == 1.0 and a_mult == 1.0:
+        return fit, notes
+    out = dict(fit)
+    if is_bb:
+        h_adj = float(lineup_ctx.get("home_pts_adj", 0.0) or 0.0)
+        a_adj = float(lineup_ctx.get("away_pts_adj", 0.0) or 0.0)
+        if out.get("mu_diff") is not None:
+            out["mu_diff"] = round(out["mu_diff"] + h_adj - a_adj, 2)
+            out["fair_spread_home"] = round(-out["mu_diff"], 1)
+            out["p_home"] = round(basketball_model.norm_cdf(out["mu_diff"] / out["sigma_diff"]), 4)
+            out["p_away"] = round(1.0 - out["p_home"], 4)
+        if out.get("mu_total") is not None:
+            out["mu_total"] = round(out["mu_total"] + h_adj + a_adj, 2)
+    else:
+        out["lh"] = round(_clamp(out["lh"] * h_mult, 0.20, 5.0), 4)
+        out["la"] = round(_clamp(out["la"] * a_mult, 0.20, 5.0), 4)
+        out["total_xg"] = round(out["lh"] + out["la"], 2)
+    if lineup_ctx.get("warning"):
+        notes.append(str(lineup_ctx["warning"]))
+    return out, notes
+
+
 def synthesize_match_model(
     priced: dict[str, dict[str, Any]],
     sr_ctx: dict | None = None,
     start_ms: int | None = None,
     sport_id: str = "sr:sport:1",
     dc_fit: dict | None = None,
+    tournament: str | None = None,
+    lineup_ctx: dict | None = None,
 ) -> dict[str, Any]:
     """Build the unified match model from SportyBet odds + Sportradar stats."""
     picks_list = [
@@ -177,33 +362,76 @@ def synthesize_match_model(
         if v.get("prob") is not None or v.get("odds") is not None
     ]
     is_bb = sport_id == "sr:sport:2"
+    lineup = lineup_ctx or (sr_ctx or {}).get("lineup")
 
     has_masks = bool(priced) and all("win" in v for v in priced.values() if not v.get("cond"))
     if is_bb:
         mkt_fit = basketball_model.fit_event(picks_list)
         devig = basketball_model._devig_by_market(priced) if hasattr(basketball_model, "_devig_by_market") else {}
+        stat_fit, evidence = _stats_basketball_fit(sr_ctx, mkt_fit)
+        reasoned_fit = mkt_fit
+        if mkt_fit and stat_fit and evidence > 0:
+            w_stat = min(0.25, 0.25 * evidence)
+            mu_diff = round((1.0 - w_stat) * (mkt_fit["mu_diff"] or 0.0) + w_stat * (stat_fit["mu_diff"] or 0.0), 2)
+            mu_tot = round((1.0 - w_stat) * (mkt_fit["mu_total"] or stat_fit["mu_total"]) + w_stat * stat_fit["mu_total"], 2)
+            sig_diff, sig_tot = mkt_fit["sigma_diff"], mkt_fit["sigma_total"]
+            mu_home = round(0.5 * (mu_tot + mu_diff), 2) if mkt_fit.get("has_total") else None
+            mu_away = round(0.5 * (mu_tot - mu_diff), 2) if mkt_fit.get("has_total") else None
+            p_home = basketball_model.norm_cdf(mu_diff / sig_diff) if mkt_fit.get("has_margin") else stat_fit["p_home"]
+            reasoned_fit = {
+                **mkt_fit,
+                "mu_diff": mu_diff if mkt_fit.get("has_margin") else stat_fit["mu_diff"],
+                "mu_total": mu_tot if mkt_fit.get("has_total") else stat_fit["mu_total"],
+                "mu_home": mu_home,
+                "mu_away": mu_away,
+                "p_home": round(p_home, 4),
+                "p_away": round(1.0 - p_home, 4),
+                "fair_spread_home": round(-mu_diff, 1) if mkt_fit.get("has_margin") else stat_fit["fair_spread_home"],
+            }
+        elif stat_fit and not mkt_fit:
+            reasoned_fit = stat_fit
+
+        reasoned_fit, lineup_notes = _apply_lineup_adjustments(reasoned_fit, lineup, is_bb=True)
         h_sr = (sr_ctx or {}).get("home") or {}
         a_sr = (sr_ctx or {}).get("away") or {}
-        evidence = 0.0
-        if h_sr.get("found"):
-            evidence += 0.30
-        if a_sr.get("found"):
-            evidence += 0.30
-        if h_sr.get("standing"):
-            evidence += 0.20
-        if a_sr.get("standing"):
-            evidence += 0.20
+        ref = reasoned_fit or mkt_fit or stat_fit
+        fav_side = None
+        fav_prob = None
+        fav_diff = None
+        if ref and ref.get("p_home") is not None:
+            fav_side = "home" if ref["p_home"] >= 0.5 else "away"
+            fav_prob = max(ref["p_home"], 1.0 - ref["p_home"])
+            fav_diff = abs(ref.get("mu_diff") or 0.0)
+        fav_sr = (h_sr if fav_side == "home" else a_sr) if fav_side else {}
+        fav_f5 = fav_sr.get("form_5")
+        is_heavy_fav = bool(
+            (fav_prob is not None and fav_prob >= 0.72)
+            or (fav_diff is not None and fav_diff >= 8.5)
+            or (fav_prob is not None and fav_prob >= 0.64 and fav_f5 is not None and float(fav_f5) >= 1.12)
+        )
         return {
             "sport_id": sport_id,
             "is_bb": True,
             "mkt_fit": mkt_fit,
-            "stat_fit": None,
-            "reasoned_fit": mkt_fit,
+            "stat_fit": stat_fit,
+            "reasoned_fit": reasoned_fit,
             "devig": devig,
-            "evidence_depth": round(min(1.0, evidence), 3),
+            "evidence_depth": evidence,
             "sr_ctx": sr_ctx or {},
+            "lineup_notes": lineup_notes,
+            "dominance": {
+                "fav_side": fav_side,
+                "fav_prob": round(fav_prob, 4) if fav_prob is not None else None,
+                "fav_diff": round(fav_diff, 2) if fav_diff is not None else None,
+                "fav_form5": fav_f5,
+                "is_heavy_fav": is_heavy_fav,
+            },
             "inversions": alternatives.consistency_check(priced) if has_masks else [],
         }
+
+    h_sr = (sr_ctx or {}).get("home") or {}
+    a_sr = (sr_ctx or {}).get("away") or {}
+    cross_tier = _detect_cross_tier(h_sr, a_sr, tournament=tournament)
 
     mkt_fit = poisson.fit_event(picks_list)
     if mkt_fit is not None:
@@ -211,13 +439,17 @@ def synthesize_match_model(
         if h1 is not None:
             mkt_fit = {**mkt_fit, "half_1h": h1}
     devig = poisson._devig_by_market(priced)
-    stat_fit, evidence = _stats_football_fit(sr_ctx, start_ms=start_ms, dc_fit=dc_fit)
+    stat_fit, evidence = _stats_football_fit(sr_ctx, start_ms=start_ms, dc_fit=dc_fit, cross_tier=cross_tier)
 
     reasoned_fit = None
     if mkt_fit and stat_fit and evidence > 0:
-        w_stat = min(0.38, 0.38 * evidence)
-        lh = round(_clamp((1.0 - w_stat) * mkt_fit["lh"] + w_stat * stat_fit["lh"], 0.20, 4.2), 4)
-        la = round(_clamp((1.0 - w_stat) * mkt_fit["la"] + w_stat * stat_fit["la"], 0.20, 4.2), 4)
+        # Shrink stats weight on cross-tier cup ties when market odds diverge sharply from raw stats
+        div_cup = cross_tier and abs((mkt_fit["lh"] - mkt_fit["la"]) - (stat_fit["lh"] - stat_fit["la"])) >= 0.8
+        mismatch = (not cross_tier) and abs(stat_fit["lh"] - stat_fit["la"]) >= 1.0 and evidence >= 0.7
+        cap_w = 0.22 if div_cup else (0.45 if mismatch else 0.38)
+        w_stat = min(cap_w, cap_w * evidence)
+        lh = round(_clamp((1.0 - w_stat) * mkt_fit["lh"] + w_stat * stat_fit["lh"], 0.20, 5.0), 4)
+        la = round(_clamp((1.0 - w_stat) * mkt_fit["la"] + w_stat * stat_fit["la"], 0.20, 5.0), 4)
         reasoned_fit = {"lh": lh, "la": la, "total_xg": round(lh + la, 2)}
         if "half_1h" in mkt_fit:
             reasoned_fit["half_1h"] = mkt_fit["half_1h"]
@@ -225,6 +457,87 @@ def synthesize_match_model(
         reasoned_fit = mkt_fit
     elif stat_fit:
         reasoned_fit = stat_fit
+
+    reasoned_fit, lineup_notes = _apply_lineup_adjustments(reasoned_fit, lineup, is_bb=False)
+
+    # Apply usual-XI signals (market value mismatch & minutes/rotation stability) from stats_team_usuallineup
+    h_sr = (sr_ctx or {}).get("home") or {}
+    a_sr = (sr_ctx or {}).get("away") or {}
+    h_ul = h_sr.get("usual_lineup") or {}
+    a_ul = a_sr.get("usual_lineup") or {}
+    if reasoned_fit and (h_ul or a_ul):
+        rlh, rla = reasoned_fit["lh"], reasoned_fit["la"]
+        h_mv = h_ul.get("total_market_value_m")
+        a_mv = a_ul.get("total_market_value_m")
+        if h_mv and a_mv and h_mv > 0 and a_mv > 0:
+            if h_mv / a_mv >= 3.0:
+                rlh *= min(1.09, 1.0 + 0.03 * math.log10(h_mv / a_mv))
+                rla *= 0.94
+            elif a_mv / h_mv >= 3.0:
+                rla *= min(1.09, 1.0 + 0.03 * math.log10(a_mv / h_mv))
+                rlh *= 0.94
+        if h_ul.get("avg_minutes") is not None:
+            if float(h_ul["avg_minutes"]) < 220.0:
+                rlh *= 0.94
+            elif float(h_ul["avg_minutes"]) >= 380.0 and (h_ul.get("n_starters") or 0) >= 11:
+                rlh *= 1.02
+        if a_ul.get("avg_minutes") is not None:
+            if float(a_ul["avg_minutes"]) < 220.0:
+                rla *= 0.94
+            elif float(a_ul["avg_minutes"]) >= 380.0 and (a_ul.get("n_starters") or 0) >= 11:
+                rla *= 1.02
+        rlh = round(_clamp(rlh, 0.20, 5.0), 4)
+        rla = round(_clamp(rla, 0.20, 5.0), 4)
+        reasoned_fit = {**reasoned_fit, "lh": rlh, "la": rla, "total_xg": round(rlh + rla, 2)}
+
+    # Compute match dominance profile so deep underdog handicaps & high-scoring favorites are biased smartly
+    p_h_mkt = poisson.model_prob(mkt_fit, "1X2: Home") if mkt_fit else None
+    p_a_mkt = poisson.model_prob(mkt_fit, "1X2: Away") if mkt_fit else None
+    if p_h_mkt is None and "1X2: Home" in priced and "1X2: Away" in priced and "1X2: Draw" in priced:
+        invs = [1.0 / priced[x]["odds"] for x in ("1X2: Home", "1X2: Draw", "1X2: Away") if priced[x].get("odds", 0) > 1.0]
+        if len(invs) == 3:
+            s_inv = sum(invs)
+            p_h_mkt, p_a_mkt = invs[0] / s_inv, invs[2] / s_inv
+
+    ref_fit = reasoned_fit or mkt_fit or stat_fit
+    fav_side = None
+    fav_prob = None
+    fav_xg = None
+    if ref_fit:
+        fav_side = "home" if ref_fit["lh"] >= ref_fit["la"] else "away"
+        fav_xg = ref_fit["lh"] if fav_side == "home" else ref_fit["la"]
+    if p_h_mkt is not None and p_a_mkt is not None:
+        fav_side = "home" if p_h_mkt >= p_a_mkt else "away"
+        fav_prob = max(p_h_mkt, p_a_mkt)
+
+    fav_sr = (h_sr if fav_side == "home" else a_sr) if fav_side else {}
+    dog_sr = (a_sr if fav_side == "home" else h_sr) if fav_side else {}
+    fav_ul = (fav_sr.get("usual_lineup") or {}) if fav_sr else {}
+    dog_ul = (dog_sr.get("usual_lineup") or {}) if dog_sr else {}
+    fav_xi_m = fav_ul.get("total_market_value_m")
+    dog_xi_m = dog_ul.get("total_market_value_m")
+    xi_dominance = bool(fav_xi_m and dog_xi_m and dog_xi_m > 0 and (fav_xi_m / dog_xi_m) >= 3.0)
+    fav_gf = fav_sr.get("avg_gf")
+    fav_f5 = fav_sr.get("form_5")
+    dog_ga = dog_sr.get("avg_ga")
+    is_heavy_fav = bool(
+        (fav_prob is not None and fav_prob >= 0.68)
+        or (fav_xg is not None and fav_xg >= 2.15)
+        or (fav_gf is not None and float(fav_gf) >= 2.0 and fav_f5 is not None and float(fav_f5) >= 1.10)
+        or (xi_dominance and fav_prob is not None and fav_prob >= 0.60)
+    )
+    dominance = {
+        "fav_side": fav_side,
+        "fav_prob": round(fav_prob, 4) if fav_prob is not None else None,
+        "fav_xg": round(fav_xg, 3) if fav_xg is not None else None,
+        "fav_gf": fav_gf,
+        "fav_form5": fav_f5,
+        "dog_ga": dog_ga,
+        "fav_xi_m": fav_xi_m,
+        "dog_xi_m": dog_xi_m,
+        "fav_formation": fav_ul.get("formation") or "",
+        "is_heavy_fav": is_heavy_fav,
+    }
 
     has_masks = bool(priced) and all("win" in v for v in priced.values() if not v.get("cond"))
     return {
@@ -236,6 +549,9 @@ def synthesize_match_model(
         "devig": devig,
         "evidence_depth": evidence,
         "sr_ctx": sr_ctx or {},
+        "cross_tier": cross_tier,
+        "lineup_notes": lineup_notes,
+        "dominance": dominance,
         "inversions": alternatives.consistency_check(priced) if has_masks else [],
     }
 
@@ -264,6 +580,11 @@ def _stat_alignment_notes(
     is_over = "over " in low or "btts: yes" in low
     is_under = "under " in low or "btts: no" in low
 
+    h_ul = h.get("usual_lineup") or {}
+    a_ul = a.get("usual_lineup") or {}
+    h_mv = h_ul.get("total_market_value_m")
+    a_mv = a_ul.get("total_market_value_m")
+
     if is_home:
         if h.get("form_5") is not None:
             f5 = float(h["form_5"])
@@ -273,6 +594,12 @@ def _stat_alignment_notes(
             elif f5 <= 0.88:
                 cons.append(f"Home recent form weak ({f5:.2f})")
                 nudge -= 0.012
+        if h_mv and a_mv and h_mv > 0 and a_mv > 0 and h_mv / a_mv >= 3.0:
+            pros.append(f"Usual XI quality edge (€{h_mv:.0f}M vs €{a_mv:.0f}M)")
+            nudge += 0.010
+        if h_ul.get("avg_minutes") is not None and float(h_ul["avg_minutes"]) < 220.0:
+            cons.append(f"Home usual XI rotated/unsettled (avg {h_ul['avg_minutes']:.0f}' / 450')")
+            nudge -= 0.010
         if h_st.get("pos_home") and a_st.get("pos_away"):
             if h_st["pos_home"] <= a_st["pos_away"] - 4:
                 pros.append(f"Venue edge: Home #{h_st['pos_home']} at home vs Away #{a_st['pos_away']} away")
@@ -292,6 +619,12 @@ def _stat_alignment_notes(
             elif f5 <= 0.88:
                 cons.append(f"Away recent form weak ({f5:.2f})")
                 nudge -= 0.012
+        if h_mv and a_mv and h_mv > 0 and a_mv > 0 and a_mv / h_mv >= 3.0:
+            pros.append(f"Usual XI quality edge (€{a_mv:.0f}M vs €{h_mv:.0f}M)")
+            nudge += 0.010
+        if a_ul.get("avg_minutes") is not None and float(a_ul["avg_minutes"]) < 220.0:
+            cons.append(f"Away usual XI rotated/unsettled (avg {a_ul['avg_minutes']:.0f}' / 450')")
+            nudge -= 0.010
         if a_st.get("pos_away") and h_st.get("pos_home"):
             if a_st["pos_away"] <= h_st["pos_home"] - 4:
                 pros.append(f"Venue edge: Away #{a_st['pos_away']} away vs Home #{h_st['pos_home']} at home")
@@ -384,11 +717,16 @@ def reason_pick(
         mkt_p = posted_p
 
     # 2. Independent stats probability (when Sportradar or DC stats exist)
-    stat_p = poisson.model_prob(stat_fit, label) if (not is_bb and stat_fit) else None
+    stat_p = (
+        basketball_model.predict_label(stat_fit, label) if (is_bb and stat_fit)
+        else (poisson.model_prob(stat_fit, label) if (not is_bb and stat_fit) else None)
+    )
 
     # 3. Synthesized reasoned probability
     pros: list[str] = []
     cons: list[str] = []
+    for ln in match_ctx.get("lineup_notes") or ():
+        cons.append(ln)
     stat_pros, stat_cons, stat_nudge = _stat_alignment_notes(
         label, match_ctx.get("sr_ctx") or {}, stat_fit, mkt_fit, is_bb=is_bb
     )
@@ -405,8 +743,83 @@ def reason_pick(
         # Non-goal / unmodeled lines: start from de-vigged prob + small bounded stat alignment
         reasoned_p = _clamp(mkt_p + stat_nudge * 0.5, 0.005, 0.995)
 
+    # Guard against Poisson/Gaussian tail distortion on extreme handicap lines & blowout underdog traps
+    dom = match_ctx.get("dominance") or {}
+    fav_side = dom.get("fav_side")
+    is_heavy_fav = bool(dom.get("is_heavy_fav"))
+    hcp_side, hcp_line = _parse_handicap_side_and_line(label, is_bb=is_bb)
+    blowout_trap = False
+    deep_blowout_veto = False
+    winning_bias = 0.0
+
+    if not is_bb and hcp_side and hcp_line is not None:
+        # Extreme lines (|line| >= 2.5): shrink strongly toward de-vigged market so Poisson tails don't invent fake EV
+        if abs(hcp_line) >= 2.5:
+            reasoned_p = _clamp(0.75 * mkt_p + 0.25 * reasoned_p, 0.005, 0.995)
+        # Backing the underdog with a big positive handicap (+2.0 to +5.0+) against a heavy/high-scoring favorite
+        if fav_side and hcp_side != fav_side and hcp_line >= 2.0 and is_heavy_fav:
+            blowout_trap = True
+            opp_xg = dom.get("fav_xg") or 2.2
+            cons.append(f"Blowout risk: backing underdog +{hcp_line:g} against high-scoring favorite ({opp_xg:.2f} xG)")
+            # Overdispersion tail dampening: never claim positive EV on passive underdog deep handicaps
+            reasoned_p = min(reasoned_p, max(0.005, mkt_p * 0.96))
+            if hcp_line >= 2.5 or (dom.get("fav_prob") or 0) >= 0.74 or opp_xg >= 2.4:
+                deep_blowout_veto = True
+
+    elif is_bb and hcp_side and hcp_line is not None:
+        if abs(hcp_line) >= 12.5:
+            reasoned_p = _clamp(0.75 * mkt_p + 0.25 * reasoned_p, 0.005, 0.995)
+        if fav_side and hcp_side != fav_side and hcp_line >= 10.5 and is_heavy_fav:
+            blowout_trap = True
+            fav_diff = dom.get("fav_diff") or 9.0
+            cons.append(f"Blowout risk: backing underdog +{hcp_line:g} against heavy favorite (-{fav_diff:.1f} projected margin)")
+            reasoned_p = min(reasoned_p, max(0.005, mkt_p * 0.96))
+            if hcp_line >= 12.5 or (dom.get("fav_prob") or 0) >= 0.78 or fav_diff >= 11.5:
+                deep_blowout_veto = True
+
+    # Good winning bias: reward proven dominant favorites
+    if not is_bb and fav_side and is_heavy_fav:
+        low_lbl = (label or "").lower()
+        fav_prefix = "home" if fav_side == "home" else "away"
+        opp_prefix = "away" if fav_side == "home" else "home"
+        backs_fav_win = low_lbl.startswith((f"1x2: {fav_prefix}", f"dnb: {fav_prefix}", f"draw no bet: {fav_prefix}", f"double chance: {fav_prefix}"))
+        backs_fav_goals = low_lbl.startswith(f"{fav_prefix} total: over")
+        backs_fav_hcp = (hcp_side == fav_side and hcp_line is not None and hcp_line <= -0.5)
+        backs_match_over = low_lbl.startswith("total: over")
+        has_attack_stats = (
+            (dom.get("fav_gf") is not None and float(dom["fav_gf"]) >= 1.8)
+            or (dom.get("fav_xg") is not None and float(dom["fav_xg"]) >= 2.1)
+        )
+        if has_attack_stats and (backs_fav_win or backs_fav_goals or backs_fav_hcp or backs_match_over):
+            # Never apply positive bias to extreme negative handicaps like -4.5 unless odds/market already support
+            if backs_fav_hcp and hcp_line is not None and hcp_line <= -3.5:
+                winning_bias += 0.01
+            else:
+                winning_bias += 0.028
+                if dom.get("fav_form5") is not None and float(dom["fav_form5"]) >= 1.10:
+                    winning_bias += 0.012
+                if dom.get("dog_ga") is not None and float(dom["dog_ga"]) >= 1.4:
+                    winning_bias += 0.010
+                if not any("attacking favorite" in p.lower() for p in pros):
+                    pros.append(f"Dominant attacker edge ({dom.get('fav_xg') or 0:.2f} xG)")
+        elif low_lbl.startswith((f"1x2: {opp_prefix}", f"{opp_prefix} total: over")):
+            winning_bias -= 0.015
+    elif is_bb and fav_side and is_heavy_fav:
+        low_lbl = (label or "").lower()
+        fav_prefix = "home" if fav_side == "home" else "away"
+        opp_prefix = "away" if fav_side == "home" else "home"
+        backs_fav_win = low_lbl.startswith((f"winner (incl. ot): {fav_prefix}", f"winner: {fav_prefix}", f"1h winner: {fav_prefix}", f"draw no bet: {fav_prefix}"))
+        backs_fav_spread = (hcp_side == fav_side and hcp_line is not None and -10.5 <= hcp_line <= -1.5)
+        if backs_fav_win or backs_fav_spread:
+            winning_bias += 0.020
+            if dom.get("fav_form5") is not None and float(dom["fav_form5"]) >= 1.10:
+                winning_bias += 0.010
+            pros.append(f"Dominant basketball favorite ({(dom.get('fav_prob') or 0) * 100:.0f}% implied)")
+        elif low_lbl.startswith((f"winner (incl. ot): {opp_prefix}", f"winner: {opp_prefix}")):
+            winning_bias -= 0.015
+
     # Guard against unmodeled extreme divergence when stats are weak
-    if stat_p is not None and mkt_p > 0:
+    if stat_p is not None and mkt_p > 0 and not blowout_trap:
         gap = reasoned_p - mkt_p
         if gap > 0.16:
             cons.append(f"Extreme gap vs market ({gap * 100:+.1f}%) — check lineup/injury news")
@@ -469,13 +882,14 @@ def reason_pick(
     confidence = int(round(_clamp(conf, 5.0, 98.0)))
 
     severe_trap = (
-        (mkt_model_p is not None and (mkt_model_p - posted_p) <= -0.05)
+        deep_blowout_veto
+        or (mkt_model_p is not None and (mkt_model_p - posted_p) <= -0.05)
         or (steam_pct is not None and steam_pct >= 4.0)
         or (reasoned_ev <= -0.08 and margin_pct >= 9.0)
     )
     if severe_trap:
         verdict = "AVOID"
-    elif is_stale or reasoned_ev < -0.04 or margin_pct >= 9.0 or (len(cons) >= 2 and len(cons) > len(pros)):
+    elif blowout_trap or is_stale or reasoned_ev < -0.04 or margin_pct >= 9.0 or (len(cons) >= 2 and len(cons) > len(pros)):
         verdict = "CAUTION"
     elif reasoned_ev >= 0.015 and confidence >= 55 and not cons:
         verdict = "STRONG"
@@ -484,14 +898,15 @@ def reason_pick(
     else:
         verdict = "NEUTRAL"
 
-    # Odds-neutral ranking score: driven by EV, house return, confidence, and evidence — not biased toward 1.15 odds
+    # Odds-neutral ranking score: driven by EV, house return, confidence, evidence & smart attacking bias
     score = (
         reasoned_ev * 2.2
         + (ret - 0.90) * 1.2
         + (confidence / 100.0) * 0.12
         + 0.03 * evidence
+        + winning_bias
         + (0.03 if (steam_pct is not None and steam_pct <= -2.0) else 0.0)
-        - (0.14 if verdict == "AVOID" else 0.05 if verdict == "CAUTION" else 0.0)
+        - (0.18 if verdict == "AVOID" else 0.06 if verdict == "CAUTION" else 0.0)
     )
 
     return {
@@ -618,10 +1033,13 @@ def reason_match(
     odds_age_hours: float | None = None,
     dc_fit: dict | None = None,
     event_id: str | None = None,
+    tournament: str | None = None,
+    lineup_ctx: dict | None = None,
 ) -> dict[str, Any]:
     """Run full SportyBet-native reasoning across all modeled picks of one match."""
     match_ctx = synthesize_match_model(
-        priced, sr_ctx=sr_ctx, start_ms=start_ms, sport_id=sport_id, dc_fit=dc_fit
+        priced, sr_ctx=sr_ctx, start_ms=start_ms, sport_id=sport_id,
+        dc_fit=dc_fit, tournament=tournament, lineup_ctx=lineup_ctx,
     )
     steam_map = steam_map or {}
     cal_adj = cal_adj or {}

@@ -333,8 +333,9 @@
       if (s.status === "waiting") {
         renderWaiting(elapsed);
       } else if (s.status === "fetching") {
+        const srTxt = s.sr_total ? ` (+ ${s.sr_received || 0}/${s.sr_total} stats)` : "";
         out.innerHTML = `<div style="margin-top:8px; padding:10px 14px; background:var(--surface); border:1px solid var(--accent); border-radius:var(--r-md); font-weight:600; color:var(--accent);">
-          ⏳ Fetching: ${s.received} of ${s.total} items received...
+          ⏳ Fetching: ${s.received} of ${s.total} items${srTxt} received...
         </div>`;
       }
       if (s.status === "done") {

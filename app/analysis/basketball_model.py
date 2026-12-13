@@ -184,8 +184,18 @@ def fit_event(picks_list: list[dict]) -> dict | None:
     if not margin_pts and not total_pts:
         return None
 
-    mu_diff, sig_diff = _fit_1d(margin_pts, DEFAULT_SIGMA_DIFF, (7.0, 18.0))
     mu_total, sig_total = _fit_1d(total_pts, DEFAULT_SIGMA_TOTAL, (10.0, 26.0))
+    has_total = bool(total_pts)
+    prior_sig_diff = DEFAULT_SIGMA_DIFF
+    if has_total and mu_total is not None:
+        # Scale variance priors to league pace (e.g. EuroLeague ~160 pts vs high-pace NBA ~230 pts)
+        pace_scale = math.sqrt(max(135.0, min(250.0, mu_total)) / 215.0)
+        prior_sig_total = min(22.0, max(12.5, DEFAULT_SIGMA_TOTAL * pace_scale))
+        prior_sig_diff = min(15.0, max(9.5, DEFAULT_SIGMA_DIFF * pace_scale))
+        if len(total_pts) == 1:
+            mu_total, sig_total = _fit_1d(total_pts, prior_sig_total, (10.0, 26.0))
+
+    mu_diff, sig_diff = _fit_1d(margin_pts, prior_sig_diff, (7.0, 18.0))
 
     if mu_diff is None:
         mu_diff = 0.0
@@ -193,7 +203,6 @@ def fit_event(picks_list: list[dict]) -> dict | None:
         mu_total = 210.0  # neutral fallback only if no total lines exist at all (we don't use mu_total unless has_total)
 
     has_margin = bool(margin_pts)
-    has_total = bool(total_pts)
     mu_home = 0.5 * (mu_total + mu_diff) if (has_total and has_margin) else None
     mu_away = 0.5 * (mu_total - mu_diff) if (has_total and has_margin) else None
     sig_team = 0.5 * math.sqrt(sig_total ** 2 + sig_diff ** 2)

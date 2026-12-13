@@ -266,6 +266,74 @@ def _sport_filter(sport_id: str | None) -> tuple[str, list]:
     return "", []
 
 
+_GENERIC_CLUB_WORDS = {
+    "real", "city", "united", "athletic", "atletico", "sporting", "club", "inter",
+    "nacional", "santa", "deportivo", "olympic", "olympique", "union", "dynamo",
+    "dinamo", "racing", "royal", "stade", "saint", "santo", "young", "boys",
+    "wanderers", "rovers", "albion", "town", "county", "rangers",
+}
+
+
+def _distinctive_tokens(name: str) -> list[str]:
+    """Return lowercase alphanumeric tokens of length >= 4 that aren't generic club words."""
+    toks = [w.lower() for w in re.findall(r"[a-zA-Z0-9]+", name or "") if len(w) >= 4]
+    distinct = [w for w in toks if w not in _GENERIC_CLUB_WORDS]
+    return distinct
+
+
+def _lookup_team_row(con, table: str, team_name: str, sport_id: str | None = None, order_clause: str = ""):
+    """Safely look up a team in `team_form_cache` or `league_standings` without generic-token collisions."""
+    sf_sql, sf_args = _sport_filter(sport_id)
+    canon = normalize_team(team_name, con, sport_id=sport_id)
+    cleaned = " ".join(_STRIP_SUFFIX.sub("", team_name or "").split())
+    candidates: list[str] = []
+    for c in (team_name, canon, cleaned):
+        if c and c not in candidates:
+            candidates.append(c)
+
+    for cand_name in candidates:
+        row = con.execute(
+            f"SELECT * FROM {table} WHERE lower(team_name) = lower(?){sf_sql}{order_clause} LIMIT 1",
+            (cand_name, *sf_args),
+        ).fetchone()
+        if row:
+            return row
+
+    tokens = _distinctive_tokens(team_name) or _distinctive_tokens(canon)
+    if not tokens:
+        # Purely generic club words (e.g. "Real" or "City" alone): require full phrase containment
+        phrase = (cleaned or team_name or "").strip().lower()
+        if len(phrase) >= 5:
+            return con.execute(
+                f"SELECT * FROM {table} WHERE lower(team_name) LIKE ?{sf_sql}{order_clause} LIMIT 1",
+                (f"%{phrase}%", *sf_args),
+            ).fetchone()
+        return None
+
+    anchor = max(tokens, key=len)
+    cands = con.execute(
+        f"SELECT * FROM {table} WHERE lower(team_name) LIKE lower(?){sf_sql}{order_clause} LIMIT 25",
+        (f"%{anchor}%", *sf_args),
+    ).fetchall()
+    scored_hits: list[tuple[int, int, object]] = []
+    req_all = [w.lower() for w in re.findall(r"[a-zA-Z0-9]+", team_name or "") if len(w) >= 3]
+    req_dist = set(tokens)
+    for r in cands:
+        cand_name_str = r["team_name"] or ""
+        cand_toks = set(re.findall(r"[a-zA-Z0-9]+", cand_name_str.lower()))
+        cand_dist = set(_distinctive_tokens(cand_name_str))
+        req_in_cand = all(any(t == ct or (len(t) >= 5 and t in ct) for ct in cand_toks) for t in req_dist)
+        cand_in_req = bool(cand_dist) and all(any(t == rt or (len(t) >= 5 and t in rt) for rt in req_all) for t in cand_dist)
+        if not (req_in_cand or cand_in_req):
+            continue
+        overlap = sum(1 for w in req_all if any(w == ct or (len(w) >= 5 and w in ct) for ct in cand_toks))
+        scored_hits.append((-overlap, abs(len(cand_name_str) - len(team_name)), r))
+    if scored_hits:
+        scored_hits.sort(key=lambda x: (x[0], x[1]))
+        return scored_hits[0][2]
+    return None
+
+
 def sportradar_form(con, team_name: str, sport_id: str | None = None) -> dict:
     """Return cached Sportradar form-index data for `team_name` (fuzzy name match).
 
@@ -295,27 +363,7 @@ def sportradar_form(con, team_name: str, sport_id: str | None = None) -> dict:
         return empty
     try:
         import time, json as _json
-        sf_sql, sf_args = _sport_filter(sport_id)
-        canon = normalize_team(team_name, con, sport_id=sport_id)
-        candidates = [team_name] if canon == team_name else [team_name, canon]
-        row = None
-        for cand_name in candidates:
-            row = con.execute(
-                f"SELECT * FROM team_form_cache WHERE lower(team_name) = lower(?){sf_sql} LIMIT 1",
-                (cand_name, *sf_args),
-            ).fetchone()
-            if row:
-                break
-        if row is None:
-            # Fuzzy: any cached team whose name contains a word from team_name
-            words = [w for w in re.split(r"\W+", team_name) if len(w) >= 4]
-            for w in words:
-                row = con.execute(
-                    f"SELECT * FROM team_form_cache WHERE lower(team_name) LIKE lower(?){sf_sql} LIMIT 1",
-                    (f"%{w}%", *sf_args),
-                ).fetchone()
-                if row:
-                    break
+        row = _lookup_team_row(con, "team_form_cache", team_name, sport_id=sport_id)
         if row is None:
             return empty
         age_h = (time.time() - row["fetched_at"]) / 3600.0
@@ -352,6 +400,7 @@ def sportradar_form(con, team_name: str, sport_id: str | None = None) -> dict:
             "cs_rate": round(sum(1 for m in scored if float(m["ga"]) == 0) / n_s, 3) if n_s else None,
             "fts_rate": round(sum(1 for m in scored if float(m["gf"]) == 0) / n_s, 3) if n_s else None,
             "last_match_date": last_date,
+            "tournaments": sorted({str(m.get("tournament") or "").strip() for m in scored if m.get("tournament")}),
         }
     except Exception:
         return empty
@@ -360,24 +409,9 @@ def sportradar_form(con, team_name: str, sport_id: str | None = None) -> dict:
 def league_standing_row(con, team_name: str, sport_id: str | None = None) -> dict | None:
     """Return full cached standing row (including home/away splits) for `team_name`, or None."""
     try:
-        sf_sql, sf_args = _sport_filter(sport_id)
-        canon = normalize_team(team_name, con, sport_id=sport_id)
-        candidates = [team_name] if canon == team_name else [team_name, canon]
-        for cand_name in candidates:
-            row = con.execute(
-                f"SELECT * FROM league_standings WHERE lower(team_name) = lower(?){sf_sql} ORDER BY fetched_at DESC LIMIT 1",
-                (cand_name, *sf_args),
-            ).fetchone()
-            if row:
-                return dict(row)
-        words = [w for w in re.split(r"\W+", team_name) if len(w) >= 4]
-        for w in words:
-            row = con.execute(
-                f"SELECT * FROM league_standings WHERE lower(team_name) LIKE lower(?){sf_sql} ORDER BY fetched_at DESC LIMIT 1",
-                (f"%{w}%", *sf_args),
-            ).fetchone()
-            if row:
-                return dict(row)
+        row = _lookup_team_row(con, "league_standings", team_name, sport_id=sport_id, order_clause=" ORDER BY fetched_at DESC")
+        if row:
+            return dict(row)
     except Exception:
         pass
     return None
@@ -387,6 +421,36 @@ def league_position(con, team_name: str, sport_id: str | None = None) -> int | N
     """Return current league table position from league_standings cache, or None."""
     row = league_standing_row(con, team_name, sport_id=sport_id)
     return row["pos"] if row else None
+
+
+def sportradar_usual_lineup(con, team_id: int | None = None, team_name: str = "", sport_id: str | None = None) -> dict | None:
+    """Return cached Sportradar stats_team_usuallineup summary (formation, avg_minutes, XI market value)."""
+    try:
+        import json as _json
+        row = None
+        if team_id:
+            row = con.execute(
+                "SELECT * FROM team_lineup_cache WHERE team_id = ? ORDER BY fetched_at DESC LIMIT 1",
+                (int(team_id),),
+            ).fetchone()
+        if row is None and team_name:
+            row = _lookup_team_row(con, "team_lineup_cache", team_name, sport_id=sport_id, order_clause=" ORDER BY fetched_at DESC")
+        if row is None:
+            return None
+        players = _json.loads(row["players_json"]) if row["players_json"] else []
+        mv = row["total_market_value"]
+        avg_m = row["avg_minutes"]
+        return {
+            "team_id": row["team_id"],
+            "season_id": row["season_id"],
+            "formation": row["formation"] or "",
+            "n_starters": row["n_starters"] or len(players),
+            "avg_minutes": round(float(avg_m), 1) if avg_m is not None else None,
+            "total_market_value_m": round(float(mv) / 1_000_000.0, 2) if mv is not None else None,
+            "players": players,
+        }
+    except Exception:
+        return None
 
 
 def sportradar_match_context(con, home_team: str, away_team: str, sport_id: str | None = None) -> dict:
@@ -407,6 +471,8 @@ def sportradar_match_context(con, home_team: str, away_team: str, sport_id: str 
     away_sr["league_pos"] = away_st["pos"] if away_st else None
     home_sr["standing"] = home_st
     away_sr["standing"] = away_st
+    home_sr["usual_lineup"] = sportradar_usual_lineup(con, team_id=home_sr.get("team_id"), team_name=home_team, sport_id=sport_id)
+    away_sr["usual_lineup"] = sportradar_usual_lineup(con, team_id=away_sr.get("team_id"), team_name=away_team, sport_id=sport_id)
 
     # H2H from cache
     h2h_summary = None
@@ -426,16 +492,16 @@ def sportradar_match_context(con, home_team: str, away_team: str, sport_id: str 
                 if row:
                     break
         if row is None:
-            # Fallback: match by team name inside cached H2H matches
-            h_words = [w.lower() for w in re.split(r"\W+", home_team) if len(w) >= 4]
-            a_words = [w.lower() for w in re.split(r"\W+", away_team) if len(w) >= 4]
+            # Fallback: match by distinctive team tokens inside cached H2H matches
+            h_words = _distinctive_tokens(home_team) or [w.lower() for w in re.split(r"\W+", home_team) if len(w) >= 4]
+            a_words = _distinctive_tokens(away_team) or [w.lower() for w in re.split(r"\W+", away_team) if len(w) >= 4]
             if h_words and a_words:
                 for cand in con.execute(
                     f"SELECT matches_json FROM h2h_cache WHERE 1=1{sf_sql} ORDER BY fetched_at DESC",
                     sf_args,
                 ).fetchall():
                     txt = (cand["matches_json"] or "").lower()
-                    if any(w in txt for w in h_words) and any(w in txt for w in a_words):
+                    if all(w in txt for w in h_words) and all(w in txt for w in a_words):
                         row = cand
                         break
         if row:

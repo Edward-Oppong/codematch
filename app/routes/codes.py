@@ -5,7 +5,7 @@ from flask import Blueprint, redirect, render_template, request, url_for
 
 from .. import store
 from ..analysis import codes as review
-from ..analysis import compare
+from ..analysis import compare, features
 from ..analysis.picks import ZONE_LABEL, zone
 from ..db import get_db
 from ..sources.sportybet import snippets
@@ -165,10 +165,15 @@ def batch_surgeon():
         legs_with_odds, _ = review.with_game_odds(zip(legs, contexts))
 
         # Run the surgeon: swap toxic/low-return legs and trim compounded house drag to hit target_grade
+        sr_for = lambda ev, sid: cache.setdefault(
+            ("sr", ev.get("eventId"), sid),
+            features.sportradar_match_context(con, ev.get("homeTeamName", ""), ev.get("awayTeamName", ""), sport_id=sid),
+        )
         cured = review.cure_code(
             legs_with_odds, contexts, priced_for,
             get_event=get_event, min_odds=min_odds,
             target_grade=("" if target_grade == "SWAP" else target_grade),
+            sr_for=sr_for,
         )
         improved_legs = cured["legs"]
         n_swapped = cured["n_swapped"]
@@ -335,7 +340,11 @@ def review_code(code):
     priced_for = review.priced_lookup(get_event, cache)
     better = None
     if cure:
-        c_res = review.cure_code(legs, contexts, priced_for, get_event=get_event, min_odds=min_odds, target_grade=cure)
+        sr_for = lambda ev, sid: cache.setdefault(
+            ("sr", ev.get("eventId"), sid),
+            features.sportradar_match_context(con, ev.get("homeTeamName", ""), ev.get("awayTeamName", ""), sport_id=sid),
+        )
+        c_res = review.cure_code(legs, contexts, priced_for, get_event=get_event, min_odds=min_odds, target_grade=cure, sr_for=sr_for)
         better = {
             "legs": c_res["legs"], "s": c_res["summary"],
             "n_swapped": c_res["n_swapped"], "n_dropped": c_res["n_dropped"],

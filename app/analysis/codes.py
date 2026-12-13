@@ -274,20 +274,47 @@ def _all_game_picks(ev, sport_id=None):
     return markets.priced_all(ev)
 
 
-def cure_code(legs, contexts, priced_for, get_event=None, min_odds=1.12, target_grade="B"):
+def cure_code(legs, contexts, priced_for, get_event=None, min_odds=1.12, target_grade="B", sr_for=None):
     """Upgrade a booking code (especially Grade D/F) by:
-    1. Replacing toxic / low-return legs with safer or higher-return alternatives on the same match
-       (checking both safer coverage picks and low-margin modeled picks on the game).
+    1. Replacing toxic / AVOID / low-return legs with safer or higher-return alternatives on the same match
+       (checking safer coverage picks, low-margin modeled picks, and SportyBet reasoning / blowout guards).
     2. If compounded house drag still keeps the slip below `target_grade` (A >= 0.90, B >= 0.80, C >= 0.65),
-       trimming the highest-drag / weakest legs down to a clean core until the target grade is reached.
+       or AVOID legs remain, trimming the highest-drag / weakest legs down to a clean core.
 
     Returns {legs, summary, swapped, dropped, n_changes}.
     """
+    from . import reasoning
+
     target_grade = (target_grade or "B").upper()
     target_ret = _GRADE_RET.get(target_grade, 0.80)
     min_keep = 2 if target_grade == "A" else 3
 
+    mr_cache = {}
+    all_p_cache = {}
+
+    def _event_mr(leg):
+        eid = leg.get("event_id")
+        if not eid or get_event is None:
+            return None, {}
+        if eid not in mr_cache:
+            ev = get_event(eid)
+            if ev is None:
+                mr_cache[eid] = None
+                all_p_cache[eid] = {}
+            else:
+                sid = "sr:sport:2" if _is_bb_leg(leg, ev) else "sr:sport:1"
+                all_p = _all_game_picks(ev, sid)
+                all_p_cache[eid] = all_p
+                sr_ctx = sr_for(ev, sid) if sr_for else None
+                t_name = ((ev.get("sport") or {}).get("category") or {}).get("tournament", {}).get("name") or leg.get("league")
+                mr_cache[eid] = reasoning.reason_match(
+                    all_p, sr_ctx=sr_ctx, start_ms=ev.get("estimateStartTime"),
+                    sport_id=sid, event_id=eid, tournament=t_name,
+                )
+        return mr_cache[eid], all_p_cache.get(eid, {})
+
     work = []
+    leg_verdicts = {}
     swapped = []
     for l, c in zip(legs, contexts):
         orig_ret = l.get("ret")
@@ -297,37 +324,44 @@ def cure_code(legs, contexts, priced_for, get_event=None, min_odds=1.12, target_
         orig_label = f'{l.get("market", "")}: {l.get("pick", "")}'.strip(": ")
         new = {**l, "changed": False, "label": l.get("label") or orig_label}
 
+        mr, all_p = _event_mr(l)
+        by_lbl = (mr or {}).get("by_label") or {}
+        orig_r = by_lbl.get(new["label"])
+        orig_avoid = bool(orig_r and orig_r.get("verdict") == "AVOID")
+
         best_cand = None
         if c.get("has_data") and c.get("safer"):
             safer_cands = [
                 (k, v) for k, v in c["safer"]
                 if v["odds"] >= min_odds and not v.get("cond") and v.get("ret") is not None
+                and (by_lbl.get(k, {}).get("verdict") != "AVOID")
             ]
             # Prefer safer picks that also preserve or raise expected return
             good_safer = [
                 (k, v) for k, v in safer_cands
                 if orig_ret is None or v["ret"] >= orig_ret - 0.005
             ]
-            pool = good_safer or safer_cands
+            pool = good_safer or (safer_cands if orig_avoid else [])
             if pool:
                 k, v = max(pool, key=lambda kv: (kv[1]["ret"], kv[1]["prob"], kv[1]["odds"]))
-                if (orig_ret is None or v["ret"] >= orig_ret - 0.005) and (
-                    v["prob"] > orig_prob + 1e-9 or (orig_ret is not None and v["ret"] > orig_ret + 0.01)
+                if orig_avoid or (
+                    (orig_ret is None or v["ret"] >= orig_ret - 0.005)
+                    and (v["prob"] > orig_prob + 1e-9 or (orig_ret is not None and v["ret"] > orig_ret + 0.01))
                 ):
                     best_cand = (k, v)
 
-        # If toxic (ret < 0.92) or no safer upgrade found, scan all modeled picks on the same game for a clean high-return pick
-        if best_cand is None and get_event is not None and (orig_ret is None or orig_ret < 0.92):
-            ev = get_event(l["event_id"])
-            all_p = _all_game_picks(ev, l.get("sport_id"))
+        # If toxic (ret < 0.92), AVOID-flagged, or no safer upgrade found, scan all modeled picks on the game
+        if best_cand is None and get_event is not None and (orig_avoid or orig_ret is None or orig_ret < 0.92):
             base_info = c.get("info")
             alt_pool = []
             for k, v in all_p.items():
                 if k == new["label"] or v.get("cond") or v["odds"] < min_odds:
                     continue
-                if v.get("ret") is None or v["ret"] < 0.92 or (v.get("prob") or 0) < 0.45:
+                if by_lbl.get(k, {}).get("verdict") == "AVOID":
                     continue
-                if orig_ret is not None and v["ret"] <= orig_ret + 0.01:
+                if v.get("ret") is None or v["ret"] < (0.90 if orig_avoid else 0.92) or (v.get("prob") or 0) < 0.45:
+                    continue
+                if not orig_avoid and orig_ret is not None and v["ret"] <= orig_ret + 0.01:
                     continue
                 same_dir = True
                 if base_info and "win" in v and "win" in base_info and markets.relation(v, base_info) == "conflict":
@@ -336,7 +370,14 @@ def cure_code(legs, contexts, priced_for, get_event=None, min_odds=1.12, target_
             if alt_pool:
                 same_only = [(k, v) for sd, k, v in alt_pool if sd]
                 chosen_pool = same_only or [(k, v) for _, k, v in alt_pool]
-                k, v = max(chosen_pool, key=lambda kv: (kv[1]["ret"], kv[1]["prob"]))
+                k, v = max(
+                    chosen_pool,
+                    key=lambda kv: (
+                        by_lbl.get(kv[0], {}).get("reasoned_score", kv[1]["ret"]),
+                        kv[1]["ret"],
+                        kv[1]["prob"],
+                    ),
+                )
                 best_cand = (k, v)
 
         if best_cand is not None:
@@ -346,6 +387,7 @@ def cure_code(legs, contexts, priced_for, get_event=None, min_odds=1.12, target_
                 was_ret=orig_ret, label=k, odds=v["odds"], prob=v["prob"], ret=v["ret"],
                 push_prob=v.get("push_prob"), market_id=v["mid"], specifier=v["spec"], outcome_id=v["oid"],
             )
+            leg_verdicts[id(new)] = by_lbl.get(k, {}).get("verdict")
             swapped.append({
                 "kind": "swapped",
                 "match": l.get("match", ""),
@@ -357,26 +399,30 @@ def cure_code(legs, contexts, priced_for, get_event=None, min_odds=1.12, target_
                 "now_prob": v["prob"],
                 "boost": round((v["prob"] - orig_prob) * 100, 1),
                 "ret_boost": round(((v["ret"] or 0) - (orig_ret or 0)) * 100, 1),
-                "toxic": (orig_ret or 0) < 0.91 or orig_prob < 0.50,
+                "toxic": orig_avoid or (orig_ret or 0) < 0.91 or orig_prob < 0.50,
             })
+        else:
+            leg_verdicts[id(new)] = (orig_r or {}).get("verdict")
         work.append(new)
 
     dropped = []
     cur_s = summarise(work, priced_for)
-    if target_grade in _GRADE_RET and len(work) > min_keep:
-        while (
-            len(work) > min_keep
-            and cur_s.get("exp_return") is not None
-            and cur_s["exp_return"] < target_ret - 1e-9
+    if (target_grade in _GRADE_RET or any(leg_verdicts.get(id(lg)) == "AVOID" for lg in work)) and len(work) > min_keep:
+        while len(work) > min_keep and (
+            any(leg_verdicts.get(id(lg)) == "AVOID" for lg in work)
+            or (target_grade in _GRADE_RET and cur_s.get("exp_return") is not None and cur_s["exp_return"] < target_ret - 1e-9)
         ):
-            # Drop the leg hurting compounded return & win chance the most
+            # Drop AVOID / toxic legs hurting compounded return & win chance first
             def _leg_quality(idx_leg):
                 _, lg = idx_leg
+                v_tag = leg_verdicts.get(id(lg))
+                v_rank = 0 if v_tag == "AVOID" else (1 if v_tag == "CAUTION" else 2)
                 r_val = lg.get("ret")
                 if r_val is None and lg.get("prob") is not None and lg.get("odds"):
                     r_val = lg["odds"] * lg["prob"]
                 p_val = lg.get("prob")
                 return (
+                    v_rank,
                     r_val if r_val is not None else 0.50,
                     p_val if p_val is not None else 0.0,
                 )
@@ -385,6 +431,7 @@ def cure_code(legs, contexts, priced_for, get_event=None, min_odds=1.12, target_
             w_ret = worst_leg.get("ret")
             if w_ret is None and worst_leg.get("prob") is not None and worst_leg.get("odds"):
                 w_ret = worst_leg["odds"] * worst_leg["prob"]
+            w_avoid = leg_verdicts.get(id(worst_leg)) == "AVOID"
             dropped.append({
                 "kind": "dropped",
                 "match": worst_leg.get("match", ""),
@@ -392,11 +439,11 @@ def cure_code(legs, contexts, priced_for, get_event=None, min_odds=1.12, target_
                 "was_odds": worst_leg.get("odds", 0),
                 "was_prob": worst_leg.get("prob"),
                 "was_ret": w_ret,
-                "now": "Trimmed to remove house drag",
+                "now": "Trimmed (blowout / trap risk)" if w_avoid else "Trimmed to remove house drag",
                 "now_odds": None,
                 "now_prob": None,
                 "boost": None,
-                "toxic": (w_ret or 0) < 0.91 or (worst_leg.get("prob") or 0) < 0.50,
+                "toxic": w_avoid or (w_ret or 0) < 0.91 or (worst_leg.get("prob") or 0) < 0.50,
             })
             work.pop(worst_idx)
             cur_s = summarise(work, priced_for)

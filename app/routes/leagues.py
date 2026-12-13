@@ -344,7 +344,7 @@ def singles():
             SELECT p.event_id, p.label, p.prob, p.odds FROM picks p
             JOIN sel_ids s ON s.event_id = p.event_id
             WHERE p.prob_ok = 1 AND p.cond = 0
-              AND (p.label LIKE '1X2:%' OR p.label LIKE '%2.5%')
+              AND (p.label LIKE '1X2:%' OR p.label LIKE '%2.5%' OR p.label LIKE '%3.5%' OR p.label LIKE '%4.5%')
         """).fetchall()
         by_eid = {}
         for ar in anchor_rows:
@@ -393,6 +393,7 @@ def singles():
                 consensus_map=ev_cons,
                 odds_age_hours=ev_age,
                 event_id=eid,
+                tournament=r.get("tournament"),
             )
         mr = mr_cache[eid]
         r_obj = mr["by_label"].get(r["label"])
@@ -418,8 +419,7 @@ def singles():
         r["sharp_score"] = round(score, 4)
 
     if by in ("reasoned", "sharp"):
-        has_safe_game = {r["event_id"] for r in rows if not (r.get("reason") and r["reason"]["verdict"] == "AVOID")}
-        rows = [r for r in rows if r["event_id"] not in has_safe_game or not (r.get("reason") and r["reason"]["verdict"] == "AVOID")]
+        rows = [r for r in rows if not (r.get("reason") and r["reason"]["verdict"] == "AVOID")]
 
     if by == "reasoned":
         rows.sort(key=lambda r: -(r["reason"]["reasoned_score"] if r.get("reason") else r["sharp_score"]))
@@ -486,7 +486,7 @@ def parlay():
             mr = reasoning.reason_match(
                 priced, sr_ctx=sr_ctx, start_ms=g.get("start_ms"), sport_id="sr:sport:1",
                 steam_map=ev_steam, cal_adj=cal_adj, consensus_map=ev_cons,
-                odds_age_hours=ev_age, event_id=eid,
+                odds_age_hours=ev_age, event_id=eid, tournament=g.get("tournament"),
             )
             candidates = reach.from_priced(eid, f'{g["home"]} v {g["away"]}', priced,
                                            minp=0.15, maxp=1.0, mino=1.10, maxo=10.0)
@@ -510,9 +510,7 @@ def parlay():
                     rank_prob=r_obj["reasoned_prob"] if r_obj else c.get("prob"),
                 )
             if reason_guard:
-                safe_cands = [c for c in candidates if not (c.get("reason") and c["reason"]["verdict"] == "AVOID")]
-                if safe_cands:
-                    candidates = safe_cands
+                candidates = [c for c in candidates if not (c.get("reason") and c["reason"]["verdict"] == "AVOID")]
             if candidates:
                 game_pool.append([flow.normalize_candidate(c) for c in candidates])
 

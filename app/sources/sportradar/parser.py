@@ -19,6 +19,7 @@ Windows: "3", "5", "7", "9" matches.  We use the 5-match window as the primary s
 from __future__ import annotations
 
 import datetime
+import re
 import time
 
 
@@ -35,6 +36,8 @@ def classify(obj: dict) -> str | None:
     if isinstance(q, str):
         if q.startswith("stats_match_stats"):
             return "match_stats"
+        if q.startswith("stats_team_usuallineup"):
+            return "usual_lineup"
         if q.startswith("stats_team_lastx"):
             return "team_lastx"
         if q.startswith("stats_versus_recent"):
@@ -47,6 +50,8 @@ def classify(obj: dict) -> str | None:
         event = (docs[0] or {}).get("event", "")
         if "stats_match_stats" in event:
             return "match_stats"
+        if "stats_team_usuallineup" in event:
+            return "usual_lineup"
         if "stats_team_lastx" in event:
             return "team_lastx"
         if "stats_versus_recent" in event:
@@ -89,6 +94,66 @@ def parse_match_stats(obj: dict) -> dict | None:
             "mediumname": a.get("mediumname") or a.get("name") or str(a["_id"]),
             "abbr": a.get("abbr"),
         },
+        "fetched_at": int(time.time()),
+    }
+
+
+def parse_usual_lineup(obj: dict) -> dict | None:
+    """Parse Sportradar GISMO stats_team_usuallineup/{team_id}/{season_id} response."""
+    docs = obj.get("doc", [])
+    if not docs:
+        return None
+    data = (docs[0] or {}).get("data") or {}
+    players_raw = data.get("players") or []
+    if not players_raw and not data.get("formation"):
+        return None
+
+    q = obj.get("queryUrl") or ""
+    team_id = None
+    season_id = ""
+    m = re.search(r"stats_team_usuallineup/(\d+)(?:/(\d+))?", q)
+    if m:
+        team_id = int(m.group(1))
+        season_id = m.group(2) or ""
+    if not team_id:
+        return None
+
+    players = []
+    mins = []
+    mvals = []
+    sport_num = None
+    for p in players_raw:
+        if not isinstance(p, dict):
+            continue
+        ppos = p.get("primaryposition") or {}
+        pos_obj = p.get("position") or {}
+        if not sport_num and ppos.get("_sportid"):
+            sport_num = ppos.get("_sportid")
+        mv = p.get("marketvalue")
+        mp = p.get("minutesplayed")
+        if isinstance(mv, (int, float)) and mv > 0:
+            mvals.append(float(mv))
+        if isinstance(mp, (int, float)) and mp >= 0:
+            mins.append(float(mp))
+        players.append({
+            "id": p.get("_id"),
+            "name": p.get("name") or "",
+            "pos": ppos.get("_type") or pos_obj.get("matchpos") or "",
+            "role": pos_obj.get("name") or ppos.get("name") or "",
+            "shirt": p.get("shirtnumber"),
+            "minutes": mp,
+            "market_value": mv,
+        })
+
+    return {
+        "team_id": team_id,
+        "season_id": str(season_id),
+        "sport_id": f"sr:sport:{int(sport_num)}" if sport_num else "sr:sport:1",
+        "formation": data.get("formation") or "",
+        "n_starters": len(players),
+        "avg_minutes": round(sum(mins) / len(mins), 1) if mins else None,
+        "total_market_value": round(sum(mvals), 1) if mvals else None,
+        "players": players,
         "fetched_at": int(time.time()),
     }
 

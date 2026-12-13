@@ -135,6 +135,7 @@ def game(event_id):
         all_priced, sr_ctx=sr_ctx, start_ms=info.get("start_ms"), sport_id=sport_id,
         steam_map=ev_steam, cal_adj=_settled_calibration(con),
         consensus_map=ev_cons, odds_age_hours=odds_age_hours, event_id=event_id,
+        tournament=info.get("tournament"),
     )
     pick_reasoning = match_reasoning["by_label"].get(pick) if pick else None
     return render_template(

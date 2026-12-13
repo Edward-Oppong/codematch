@@ -225,7 +225,7 @@ const cleanFetch = frame.contentWindow.fetch.bind(window);
 const urls = [...new Set(
   performance.getEntriesByType("resource")
     .map(e => e.name)
-    .filter(u => u.includes("lmt.fn.sportradar.com") && /(stats_team_lastx|stats_versus_recent|stats_season_standings|season_livetable|stats_match_stats)/.test(u))
+    .filter(u => u.includes("lmt.fn.sportradar.com") && /(stats_team_lastx|stats_team_usuallineup|stats_versus_recent|stats_season_standings|season_livetable|stats_match_stats)/.test(u))
 )];
 if (!urls.length) {
   console.log("No Sportradar stats URLs found yet. Click the Statistics / Standings tab on this match page first, then run again.");
@@ -269,9 +269,9 @@ if(!location.hostname.includes("sportybet.com")){say("Please click this bookmark
 const f=d.body.appendChild(d.createElement("iframe"));f.style.display="none";
 const F=f.contentWindow.fetch.bind(window),H={clientid:"web",operid:"3",platform:"web"};
 const post=(p,body)=>F(A+p+(p.includes("?")?"&":"?")+"k="+K,{method:"POST",headers:{"content-type":"text/plain"},body});
-const srRe=/lmt\.fn\.sportradar\.com.*(stats_team_lastx|stats_versus_recent|stats_season_standings|season_livetable|stats_match_stats)/;
+const srRe=/lmt\.fn\.sportradar\.com.*(stats_team_lastx|stats_team_usuallineup|stats_versus_recent|stats_season_standings|season_livetable|stats_match_stats)/;
 const srUrls=performance.getEntriesByType("resource").map(e=>e.name).filter(u=>srRe.test(u));
-const sr=[...new Set(srUrls)].map(u=>({label:"stats: "+(u.split("/gismo/")[1]||"sr").split("?")[0],url:u}));
+const sr=srUrls.length?[...new Set(srUrls)].map(u=>({label:"stats: "+(u.split("/gismo/")[1]||"sr").split("?")[0],url:u,sr_gismo:true})):[];
 const srToken=(()=>{const u=srUrls.find(u=>u.includes("?T="));return u?(new URL(u)).searchParams.get("T")||"":""})();
 let keep=12000;
 try{say("asking the app what to fetch...");
@@ -280,8 +280,9 @@ let tok=srToken||j.sr_token||"";
 if(!j.requests||!j.requests.length){const m=decodeURIComponent(location.pathname).match(/sr:match:\d+/);
 if(!m&&!sr.length){say(j.message||"nothing to fetch. Choose something in CodeMatch first.");return}
 j={id:"",requests:m?[{label:"this game",url:location.origin+"/api/gh/factsCenter/event?productId=3&eventId="+encodeURIComponent(m[0])}]:[]}}
-let ok=0,bad=0,srSkipped=0,idx=0,done=0;const R=[...j.requests,...sr];
-const worker=async()=>{while(idx<R.length){const i=idx++,q=R[i];say((++done)+" of "+R.length+": "+q.label);
+let ok=0,bad=0,srSkipped=0,idx=0,done=0,mainDone=0,mainTotal=j.requests.length,srDone=0;const R=[...j.requests,...sr];
+const worker=async()=>{while(idx<R.length){const i=idx++,q=R[i];
+say(q.sr_gismo?("stats "+(++srDone)+"/"+(R.length-mainTotal)+": "+q.label):((++mainDone)+" of "+mainTotal+": "+q.label));
 try{
 let url=q.url;
 if(q.sr_gismo&&tok&&!url.includes("?T="))url=url+(url.includes("?")?"&":"?")+"T="+tok;
@@ -294,7 +295,7 @@ else{
 try{const res=await post("bridge/import?job="+j.id+(tok?"&srt="+encodeURIComponent(tok):""),t);
 const x=await res.json();
 if(x.sr_token&&!tok)tok=x.sr_token;
-if(x.add&&x.add.length)R.push(...x.add);
+if(x.add&&x.add.length){for(const a of x.add){if(!a.sr_gismo)mainTotal++;R.push(a)}}
 ok++}catch(e){bad++}
 }}catch(e){bad++}
 if(idx<R.length)await new Promise(s=>setTimeout(s,P))}};

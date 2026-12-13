@@ -469,6 +469,7 @@ def singles():
                 consensus_map=ev_cons,
                 odds_age_hours=ev_age,
                 event_id=eid,
+                tournament=r.get("tournament"),
             )
         mr = mr_cache[eid]
         r_obj = mr["by_label"].get(r["label"])
@@ -494,8 +495,7 @@ def singles():
         r["sharp_score"] = round(score, 4)
 
     if by in ("reasoned", "sharp"):
-        has_safe_game = {r["event_id"] for r in rows if not (r.get("reason") and r["reason"]["verdict"] == "AVOID")}
-        rows = [r for r in rows if r["event_id"] not in has_safe_game or not (r.get("reason") and r["reason"]["verdict"] == "AVOID")]
+        rows = [r for r in rows if not (r.get("reason") and r["reason"]["verdict"] == "AVOID")]
 
     if by == "reasoned":
         rows.sort(key=lambda r: -(r["reason"]["reasoned_score"] if r.get("reason") else r["sharp_score"]))
@@ -557,14 +557,26 @@ def parlay():
 
     priced_by_game = store.load_picks(con, ids, basketball.MAIN_FAMILIES, minp=0.15, maxp=1.0, mino=1.10, maxo=10.0)
     steam = store.steam_map(con, ids)
+    consensus = store.consensus_counts(con, ids)
     cal_adj = _settled_calibration(con)
     dir_filter = request.args.get("dir", "all").strip()
+    reason_guard = request.args.get("reason_guard", "1") == "1"
     game_pool = []
     for g in games_raw:
-        priced = priced_by_game.get(g["event_id"], {})
+        eid = g["event_id"]
+        priced = priced_by_game.get(eid, {})
         if priced:
             fit = basketball_model.fit_event([{"label": k, "prob": v.get("prob"), "odds": v.get("odds")} for k, v in priced.items()])
-            candidates = reach.from_priced(g["event_id"], f'{g["home"]} v {g["away"]}', priced,
+            sr_ctx = features.sportradar_match_context(con, g["home"], g["away"], sport_id="sr:sport:2")
+            ev_steam = {lbl: pct for (seid, lbl), pct in steam.items() if seid == eid}
+            ev_cons = {pck: n for (ceid, _mkt, pck), n in consensus.items() if ceid == eid}
+            ev_age = (((now / 1000.0) - g["saved_at"]) / 3600.0) if g.get("saved_at") else None
+            mr = reasoning.reason_match(
+                priced, sr_ctx=sr_ctx, start_ms=g.get("start_ms"), sport_id="sr:sport:2",
+                steam_map=ev_steam, cal_adj=cal_adj, consensus_map=ev_cons,
+                odds_age_hours=ev_age, event_id=eid, tournament=g.get("tournament"),
+            )
+            candidates = reach.from_priced(eid, f'{g["home"]} v {g["away"]}', priced,
                                            minp=0.15, maxp=1.0, mino=1.10, maxo=10.0)
             if dir_filter == "no_unders":
                 candidates = [c for c in candidates if "Under" not in c["label"]]
@@ -572,15 +584,22 @@ def parlay():
                 candidates = [c for c in candidates if "Over" in c["label"] or "Under" not in c["label"]]
             for c in candidates:
                 mkt_part = c["label"].split(":", 1)[0] if ":" in c["label"] else c["label"]
+                r_obj = mr["by_label"].get(c["label"])
                 mp = basketball_model.predict_label(fit, c["label"]) if fit else None
-                rank_p = (0.55 * mp + 0.45 * c["prob"]) if (mp is not None and c.get("prob") is not None) else c.get("prob")
+                rank_p = (
+                    r_obj["reasoned_prob"] if r_obj
+                    else ((0.55 * mp + 0.45 * c["prob"]) if (mp is not None and c.get("prob") is not None) else c.get("prob"))
+                )
                 c.update(
                     start_ms=g.get("start_ms"),
                     tournament=g.get("tournament"),
-                    steam_pct=steam.get((g["event_id"], c["label"])),
+                    steam_pct=steam.get((eid, c["label"])),
+                    reason=r_obj,
                     rank_prob=rank_p,
                     cal_edge=cal_adj.get(calibrate._market_family(mkt_part)),
                 )
+            if reason_guard:
+                candidates = [c for c in candidates if not (c.get("reason") and c["reason"]["verdict"] == "AVOID")]
             if candidates:
                 game_pool.append([flow.normalize_candidate(c) for c in candidates])
 

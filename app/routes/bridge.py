@@ -324,6 +324,20 @@ def _sr_queue_cached_match_extras(con, mid_num: str, now: int, already: set[str]
             if url not in already:
                 already.add(url)
                 add.append({"label": f"standings: season {sid}", "url": url, "sr_gismo": True})
+        if int(meta.get("sport_id") or 1) == 1:
+            for side in (h, a):
+                tid = side.get("team_id")
+                if not tid:
+                    continue
+                lu_row = con.execute(
+                    "SELECT fetched_at FROM team_lineup_cache WHERE team_id=? AND season_id=? LIMIT 1",
+                    (tid, str(sid)),
+                ).fetchone()
+                if not lu_row or now - (lu_row[0] or 0) >= _SR_STALE_SECS:
+                    url = f"{GISMO_BASE}/stats_team_usuallineup/{tid}/{sid}"
+                    if url not in already:
+                        already.add(url)
+                        add.append({"label": f"lineup: {side.get('mediumname') or side.get('name') or tid}", "url": url, "sr_gismo": True})
 
 
 def _sr_queue_event_dict(con, data: dict, now: int, already: set[str], add: list[dict]):
@@ -409,6 +423,18 @@ def _sr_add_for_event(con, text, j):
                 if url not in already:
                     already.add(url)
                     add.append({"label": f"standings: season {sid}", "url": url, "sr_gismo": True})
+            if int(parsed.get("sport_id") or 1) == 1:
+                for side in (parsed["home"], parsed["away"]):
+                    tid = side["team_id"]
+                    lu_row = con.execute(
+                        "SELECT fetched_at FROM team_lineup_cache WHERE team_id=? AND season_id=? LIMIT 1",
+                        (tid, str(sid)),
+                    ).fetchone()
+                    if not lu_row or now - (lu_row[0] or 0) >= _SR_STALE_SECS:
+                        url = f"{GISMO_BASE}/stats_team_usuallineup/{tid}/{sid}"
+                        if url not in already:
+                            already.add(url)
+                            add.append({"label": f"lineup: {side['mediumname']}", "url": url, "sr_gismo": True})
         return add
 
     data = obj.get("data") if isinstance(obj, dict) else None
@@ -468,6 +494,7 @@ def import_one():
                 msgs = [m for m in msgs if generic not in m[1]] + extra
         add = _follow_hub(con, j, text) if j.get("follow") == "hub_games" else []
         if add:
+            j["follow_total"] = j.get("follow_total", 0) + len(add)
             j["msgs"].append([True, f"Fetching the {len(add)} games in these codes too, for their full odds"])
         # Auto-queue missing/stale Sportradar stats for the just-imported game(s)
         sr_add = _sr_add_for_event(con, text, j)
@@ -477,7 +504,11 @@ def import_one():
                 if item["url"] not in queued:
                     queued.append(item["url"])
             add = add + sr_add
-        j["received"] += 1
+        is_sr = bool(msgs) and all(m[1].startswith("Sportradar ") for m in msgs)
+        if is_sr:
+            j["sr_received"] = j.get("sr_received", 0) + 1
+        else:
+            j["received"] += 1
         j["msgs"] += [list(m) for m in msgs]
         return add
 
@@ -524,9 +555,15 @@ def summary(j):
         asked = j.get("n_make") or len(made)
         return (f"Booking codes {', '.join(made)} made on SportyBet" +
                 (f" ({len(made)} of the {asked} asked for)." if len(made) < asked else "."))
-    good = [m for ok, m in j["msgs"] if ok]
+    good = [m for ok, m in j["msgs"] if ok and not m.startswith("Sportradar ")]
+    sr_good = [m for ok, m in j["msgs"] if ok and m.startswith("Sportradar ")]
     bad = [m for ok, m in j["msgs"] if not ok]
-    out = f"imported {len(good)} item{'s' if len(good) != 1 else ''}"
+    if not good and sr_good:
+        out = f"imported {len(sr_good)} Sportradar stat{'s' if len(sr_good) != 1 else ''}"
+    else:
+        out = f"imported {len(good)} item{'s' if len(good) != 1 else ''}"
+        if sr_good:
+            out += f" (+{len(sr_good)} Sportradar stats)"
     if bad:
         out += f", {len(bad)} couldn't be read"
     return out + "."
@@ -538,8 +575,16 @@ def status():
     j = _job(get_db())
     if not j or (request.args.get("job") and j["id"] != request.args.get("job")):
         return jsonify(status="unknown")
-    out = dict(status=j["status"], received=j["received"], total=len(j["requests"]), failed=j.get("failed", 0),
-               msgs=j["msgs"][-40:], summary=summary(j))
+    out = dict(
+        status=j["status"],
+        received=j["received"],
+        total=len(j["requests"]) + j.get("follow_total", 0),
+        sr_received=j.get("sr_received", 0),
+        sr_total=len(j.get("sr_queued", [])),
+        failed=j.get("failed", 0),
+        msgs=j["msgs"][-40:],
+        summary=summary(j),
+    )
     if j["status"] == "done" and j.get("check"):
         from flask import render_template
         out["check_html"] = render_template("_odds_check.html", c=odds_check(get_db(), j))
