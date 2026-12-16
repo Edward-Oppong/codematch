@@ -20,7 +20,7 @@ def test_times_can_switch_to_local(client, arsenal):
 
 
 def test_empty_codes_page_guides_first_steps(client):
-    html = client.get("/").get_data(as_text=True)
+    html = client.get("/codes").get_data(as_text=True)
     assert 'class="start"' in html and "Fetch codes from Code Hub, or paste your own" in html
 
 

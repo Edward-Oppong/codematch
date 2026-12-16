@@ -282,9 +282,11 @@ def _made_or_why(j, text, msgs):
     code = (data.get("shareCode") or data.get("code")) if isinstance(data, dict) else None
     if isinstance(obj, dict) and obj.get("bizCode") in (None, 10000) and isinstance(code, str) and code.strip():
         code = code.strip().upper()
+        from ..db import get_db
+        store.mark_made(get_db(), code)          # made by CodeMatch, so the Audit and Code Surgeon skip it
         if any(ok and m.startswith(f"Booking code {code} made") for ok, m in j["msgs"] + [list(x) for x in msgs]):
             return []
-        return [(True, f"Booking code {code} made on SportyBet. It's saved on Codes too.")]
+        return [(True, f"Booking code {code} made on SportyBet. It's checked before it's made, so it's tracked under My results, not audited again.")]
     if any(not ok for ok, _ in msgs):
         return []                            # the importer already said what went wrong
     answer = " ".join(text.split())[:300]
@@ -539,7 +541,6 @@ def import_one():
                 msgs = [m for m in msgs if generic not in m[1]] + extra
         add = _follow_hub(con, j, text) if j.get("follow") == "hub_games" else []
         if add:
-            j["follow_total"] = j.get("follow_total", 0) + len(add)
             j["msgs"].append([True, f"Fetching the {len(add)} games in these codes too, for their full odds"])
         # Auto-queue missing/stale Sportradar stats for the just-imported game(s)
         sr_add = _sr_add_for_event(con, text, j)
@@ -623,7 +624,7 @@ def status():
     out = dict(
         status=j["status"],
         received=j["received"],
-        total=len(j["requests"]) + j.get("follow_total", 0),
+        total=len(j["requests"]),
         sr_received=j.get("sr_received", 0),
         sr_total=len(j.get("sr_queued", [])),
         failed=j.get("failed", 0),

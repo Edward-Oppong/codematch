@@ -27,7 +27,7 @@ def test_league_import_does_not_replace_full_game(client, arsenal):
 
 def test_code_import_and_review(client, arsenal):
     upload(client, json.dumps(make_code("ABC123", arsenal, [("19", "total=1.5", "12")])))
-    html = client.get("/").get_data(as_text=True)
+    html = client.get("/codes").get_data(as_text=True)
     assert "ABC123" in html
     r = client.get("/code/ABC123").get_data(as_text=True)
     assert "game not imported" in r and "Fetch those games" in r

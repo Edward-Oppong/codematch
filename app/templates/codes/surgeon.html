@@ -5,7 +5,7 @@
 {{ m.flow_tracker(3) }}
 
 <h1>⚡ Batch Code Surgeon</h1>
-<p class="lede">Global audit and automated parlay cure: scans all booking codes, identifies high-margin toxic legs, and swaps them for safer, high-probability alternatives on the same matches in 1 click.</p>
+<p class="lede">Global audit and automated parlay cure for the codes you pulled from SportyBet (codes CodeMatch builds are checked before they are made): scans those booking codes, identifies high-margin toxic legs, and swaps them for safer, high-probability alternatives on the same matches in 1 click.</p>
 
 {{ m.slip_tabs('surgeon') }}
 
@@ -35,8 +35,8 @@
 {% else %}
 
 {% for s in surgeries %}
-<div class="card" style="margin: 20px 0; border-left: 4px solid {{ 'var(--low)' if s.n_changes > 0 else 'var(--rule)' }};">
-  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+<div class="card" style="margin: 24px 0;">
+  <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:14px; margin-bottom:14px;">
     <div>
       <h3 style="margin:0;">
         <a href="{{ url_for('codes.review_code', code=s.code) }}">Code <b>{{ s.code }}</b></a>
@@ -75,9 +75,9 @@
   </div>
 
   {% if s.changes %}
-  <div style="background:var(--paper); padding:10px 14px; border-radius:var(--r-sm); margin:12px 0;">
+  <div style="background:var(--surface-subtle); padding:14px 18px; border-radius:var(--r-md); border:1px solid var(--rule); margin:16px 0;">
     <b style="font-size:13px; color:var(--accent);">Surgical Modifications Made:</b>
-    <ul style="margin:6px 0 0 16px; padding:0; font-size:13px; line-height:1.6;">
+    <ul style="margin:8px 0 0 18px; padding:0; font-size:13.5px; line-height:1.75;">
       {% for c in s.changes %}
       <li>
         <b>{{ c.match }}</b>:

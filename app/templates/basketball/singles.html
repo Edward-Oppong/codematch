@@ -51,43 +51,66 @@
     {% for l in imported %}<label class="chip"><input type="checkbox" name="tid" value="{{ l.tournament_id }}"
       {{ 'checked' if l.tournament_id in chosen and not all_chosen }} onchange="this.form.requestSubmit()">{{ l.tournament }} <small>{{ l.n }}</small></label>{% endfor %}
   </div>
-  <div class="row">
-    <label>From <input type="date" name="start" value="{{ start.isoformat() }}"></label>
-    <label>To <input type="date" name="end" value="{{ end.isoformat() }}"></label>
-    <label><input type="checkbox" name="upcoming" value="1" {{ 'checked' if upcoming }}> Only games not yet started</label>
-    <label><input type="checkbox" name="one" value="1" {{ 'checked' if one }}> At most 1 pick per game</label>
+  <div class="filter-grid">
+    <label class="filter-field">Rank by
+      <select name="by" onchange="this.form.requestSubmit()">
+        <option value="reasoned" {{ 'selected' if by == 'reasoned' }}>Reasoned Edge (Stats + Math + Market)</option>
+        <option value="sharp" {{ 'selected' if by == 'sharp' }}>Sharp Signal (Steam + Value + Gaussian)</option>
+        <option value="prob" {{ 'selected' if by == 'prob' }}>Highest Chance (most likely)</option>
+        <option value="return" {{ 'selected' if by == 'return' }}>Smallest House Margin (highest return)</option>
+        <option value="odds" {{ 'selected' if by == 'odds' }}>Highest Odds</option>
+        <option value="kickoff" {{ 'selected' if by == 'kickoff' }}>Soonest Tip-off</option>
+      </select>
+    </label>
+    <label class="filter-field">Picks Filter
+      <select name="dir" onchange="this.form.requestSubmit()">
+        <option value="all" {{ 'selected' if dir == 'all' }}>All Picks</option>
+        <option value="no_unders" {{ 'selected' if dir == 'no_unders' }}>No Unders (Overs, Winner &amp; Spreads)</option>
+        <option value="over" {{ 'selected' if dir == 'over' }}>Over Lines Only</option>
+        <option value="under" {{ 'selected' if dir == 'under' }}>Under Lines Only</option>
+      </select>
+    </label>
+    <label class="filter-field">Odds Zone
+      <select name="zone" onchange="this.form.requestSubmit()">
+        <option value="" {{ 'selected' if not zone }}>All Zones (Balanced)</option>
+        <option value="low" {{ 'selected' if zone == 'low' }}>Lower risk (1.10–1.49)</option>
+        <option value="medium" {{ 'selected' if zone == 'medium' }}>Medium (1.50–1.99)</option>
+        <option value="high" {{ 'selected' if zone == 'high' }}>Higher risk (2.00+)</option>
+      </select>
+    </label>
+    <label class="filter-field">Date Window
+      <div class="filter-range">
+        <input type="date" name="start" value="{{ start.isoformat() }}" aria-label="Start date">
+        <input type="date" name="end" value="{{ end.isoformat() }}" aria-label="End date">
+      </div>
+    </label>
+    <label class="filter-field">Odds Range
+      <div class="filter-range">
+        <input name="mino" value="{{ '%.2f'|format(mino) }}" inputmode="decimal" aria-label="Min odds">
+        <span>to</span>
+        <input name="maxo" value="{{ '%.2f'|format(maxo) }}" inputmode="decimal" aria-label="Max odds">
+      </div>
+    </label>
+    <label class="filter-field">Thresholds (Min % / Return %)
+      <div class="filter-range">
+        <input name="minp" value="{{ '%g'|format(minp) }}" inputmode="decimal" aria-label="Min chance %">
+        <span>/</span>
+        <input name="minret" value="{{ '%g'|format(min_ret) }}" inputmode="decimal" aria-label="Min return %">
+      </div>
+    </label>
   </div>
-  <div class="row">
-    <label>Rank by <select name="by" onchange="this.form.requestSubmit()">
-      <option value="reasoned" {{ 'selected' if by == 'reasoned' }}>🧠 Reasoned Edge (Stats + Math + Market)</option>
-      <option value="sharp" {{ 'selected' if by == 'sharp' }}>🔥 Sharp Signal (Steam + Value + Gaussian + Cal)</option>
-      <option value="prob" {{ 'selected' if by == 'prob' }}>🎯 Highest Chance (most likely)</option>
-      <option value="return" {{ 'selected' if by == 'return' }}>💰 Smallest House Margin (highest return)</option>
-      <option value="odds" {{ 'selected' if by == 'odds' }}>📈 Highest Odds</option>
-      <option value="kickoff" {{ 'selected' if by == 'kickoff' }}>⏱️ Soonest Tip-off</option>
-    </select></label>
-    <label>Picks Filter <select name="dir" onchange="this.form.requestSubmit()">
-      <option value="all" {{ 'selected' if dir == 'all' }}>All Picks</option>
-      <option value="no_unders" {{ 'selected' if dir == 'no_unders' }}>No Unders (Overs, Winner &amp; Spreads)</option>
-      <option value="over" {{ 'selected' if dir == 'over' }}>Over Lines Only</option>
-      <option value="under" {{ 'selected' if dir == 'under' }}>Under Lines Only</option>
-    </select></label>
-    <label>Odds Zone <select name="zone" onchange="this.form.requestSubmit()">
-      <option value="" {{ 'selected' if not zone }}>All Zones (Balanced)</option>
-      <option value="low" {{ 'selected' if zone == 'low' }}>Lower risk (1.10–1.49)</option>
-      <option value="medium" {{ 'selected' if zone == 'medium' }}>Medium (1.50–1.99)</option>
-      <option value="high" {{ 'selected' if zone == 'high' }}>Higher risk (2.00+)</option>
-    </select></label>
-    <label>Min Chance <input name="minp" value="{{ '%g'|format(minp) }}" size="3" inputmode="decimal">%</label>
-    <label>Odds from <input name="mino" value="{{ '%.2f'|format(mino) }}" size="4" inputmode="decimal"> to <input name="maxo" value="{{ '%.2f'|format(maxo) }}" size="4" inputmode="decimal"></label>
-    <label>Min Return <input name="minret" value="{{ '%g'|format(min_ret) }}" size="3" inputmode="decimal">%</label>
+  <div class="filter-footer">
+    <div style="display:flex; flex-wrap:wrap; gap:14px 22px;">
+      <label><input type="checkbox" name="upcoming" value="1" {{ 'checked' if upcoming }}> Only games not yet started</label>
+      <label><input type="checkbox" name="one" value="1" {{ 'checked' if one }}> At most 1 pick per game</label>
+    </div>
     <button>Apply Filters</button>
   </div>
 </form>
 {% else %}
-<div class="card" style="border-left: 4px solid var(--accent); background: var(--accent-soft); padding: 14px 18px; margin: 18px 0;">
+<div class="notice-soft">
   <h3 style="margin:0 0 6px">No basketball leagues imported yet</h3>
-  <p style="margin:0 0 10px">To scan basketball value singles, first pick the basketball leagues you follow from SportyBet.</p>
+  <p style="margin:0 0 12px">To scan basketball value singles, first pick the basketball leagues you follow from SportyBet.</p>
   <a href="{{ url_for('basketball.index') }}#get-leagues" style="display:inline-block; background:var(--accent); color:var(--accent-ink); padding:7px 16px; border-radius:var(--r-sm); text-decoration:none; font-weight:600;">Go to Get Basketball Leagues &rarr;</a>
 </div>
 {% endif %}
@@ -125,34 +148,48 @@
         {% endif %}
       </td>
       <td data-label="Pick">
-        <b>{{ r.label }}</b> {{ m.zone_badge(r.zone, zl) }}
-        <div class="small" style="display:flex; flex-wrap:wrap; gap:4px; margin-top:3px;">
-          {% if r.sharp_steam %}
-            <span class="badge" style="background:#b45309; color:#fff; padding:1px 6px; border-radius:4px;">🔥 Steam {{ '%.1f'|format(r.steam_pct) }}%</span>
-          {% elif r.steam_pct is not none and r.steam_pct <= -2.0 %}
-            <span class="badge" style="background:var(--paper); border:1px solid var(--rule); padding:1px 6px; border-radius:4px;">📉 {{ '%.1f'|format(r.steam_pct) }}%</span>
-          {% endif %}
-          {% if r.bb_total is not none %}
-            <span class="badge" style="background:var(--paper); border:1px solid var(--rule); padding:1px 6px; border-radius:4px;" title="Implied fair total points from Gaussian model">🏀 {{ '%.1f'|format(r.bb_total) }} pts</span>
-          {% endif %}
-          {% if r.bb_spread is not none %}
-            <span class="badge" style="background:var(--paper); border:1px solid var(--rule); padding:1px 6px; border-radius:4px;" title="Implied fair home spread">⚖️ H {{ '%+.1f'|format(r.bb_spread) }}</span>
-          {% endif %}
-          {% if r.model_edge is not none and r.model_edge >= 0.02 %}
-            <span class="badge" style="background:#15803d; color:#fff; padding:1px 6px; border-radius:4px;" title="Gaussian model gives higher chance than posted">✓ Model +{{ '%.1f'|format(r.model_edge * 100) }}%</span>
-          {% elif r.model_edge is not none and r.model_edge <= -0.04 %}
-            <span class="badge" style="background:#b91c1c; color:#fff; padding:1px 6px; border-radius:4px;" title="Gaussian model warns this line may be overvalued">⚠ Trap {{ '%.1f'|format(r.model_edge * 100) }}%</span>
-          {% endif %}
-          {% if r.cal_edge is not none %}
-            <span class="badge" style="background:{{ '#15803d' if r.cal_edge >= 0 else '#b91c1c' }}; color:#fff; padding:1px 6px; border-radius:4px;">📊 Cal {{ '%+.1f'|format(r.cal_edge * 100) }}%</span>
-          {% endif %}
-          {% if r.consensus_n >= 2 %}
-            <span class="badge" style="background:#1d4ed8; color:#fff; padding:1px 6px; border-radius:4px;">👥 In {{ r.consensus_n }} codes</span>
+        <div class="pick-head">
+          <b>{{ r.label }}</b>
+          {{ m.zone_badge(r.zone, zl) }}
+          {% if r.reason %}
+            <span class="pill {{ 'good' if r.reason.verdict in ('STRONG', 'GOOD') else ('warn' if r.reason.verdict == 'CAUTION' else ('bad' if r.reason.verdict == 'AVOID' else '')) }}">{{ r.reason.verdict }} {{ '%+.1f%%'|format(r.reason.ev_pct) }} EV</span>
           {% endif %}
         </div>
+        <div class="sig-row">
+          {% if r.sharp_steam %}
+            <span class="sig-chip warn">Steam {{ '%.1f'|format(r.steam_pct) }}%</span>
+          {% elif r.steam_pct is not none and r.steam_pct <= -2.0 %}
+            <span class="sig-chip">{{ '%.1f'|format(r.steam_pct) }}% move</span>
+          {% endif %}
+          {% if r.bb_total is not none %}
+            <span class="sig-chip" title="Implied fair total points from Gaussian model">{{ '%.1f'|format(r.bb_total) }} pts</span>
+          {% endif %}
+          {% if r.bb_spread is not none %}
+            <span class="sig-chip" title="Implied fair home spread">H {{ '%+.1f'|format(r.bb_spread) }}</span>
+          {% endif %}
+          {% if r.model_edge is not none and r.model_edge >= 0.02 %}
+            <span class="sig-chip good" title="Gaussian model gives higher chance than posted">Model +{{ '%.1f'|format(r.model_edge * 100) }}%</span>
+          {% elif r.model_edge is not none and r.model_edge <= -0.04 %}
+            <span class="sig-chip bad" title="Gaussian model warns this line may be overvalued">Trap {{ '%.1f'|format(r.model_edge * 100) }}%</span>
+          {% endif %}
+          {% if r.cal_edge is not none %}
+            <span class="sig-chip {{ 'good' if r.cal_edge >= 0 else 'bad' }}">Cal {{ '%+.1f'|format(r.cal_edge * 100) }}%</span>
+          {% endif %}
+          {% if r.consensus_n >= 2 %}
+            <span class="sig-chip info">In {{ r.consensus_n }} codes</span>
+          {% endif %}
+        </div>
+        {% if r.reason and r.reason.reasons %}
+          <div class="pick-why">{{ r.reason.reasons[:2]|join(' · ') }}</div>
+        {% endif %}
+        {% if r.reason and r.reason.better_alt %}
+          <div class="better-alt-box">
+            ↳ {{ r.reason.better_alt.kind }}: <a href="{{ url_for('games.game', event_id=r.event_id, pick=r.reason.better_alt.label) }}">{{ r.reason.better_alt.label }}</a> @ {{ '%.2f'|format(r.reason.better_alt.odds) }}
+          </div>
+        {% endif %}
       </td>
-      <td data-label="Odds" class="num"><b>{{ '%.2f'|format(r.odds) }}</b></td>
-      <td data-label="Chance" class="num">{{ r.prob|pct(1) }}</td>
+      <td data-label="Odds" class="num"><b>{{ '%.2f'|format(r.odds) }}</b>{% if r.reason and r.reason.fair_odds %}<br><small class="muted">Fair {{ '%.2f'|format(r.reason.fair_odds) }}</small>{% endif %}</td>
+      <td data-label="Chance" class="num">{{ r.prob|pct(1) }}{% if r.reason and (r.reason.reasoned_prob - r.prob)|abs >= 0.015 %}<br><small class="muted">Est. {{ r.reason.reasoned_prob|pct(1) }}</small>{% endif %}</td>
       <td data-label="House Margin" class="num"><span class="{{ 'good' if r.margin < 5.0 else 'warn' }}">{{ '%.1f%%'|format(r.margin) }}</span></td>
       <td data-label="Back per 1" class="num"><b>{{ m.ret(r.ret) }}</b></td>
       <td data-label="Kelly Stake" class="num">

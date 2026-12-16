@@ -78,8 +78,6 @@ def test_parlay_page_renders_all_strategies(client, arsenal):
     upload(client, json.dumps(make_league([ev])))
 
     for strat in ["target", "staggered", "zone", "round_robin"]:
-        res = client.get(f"/leagues/parlay?strat={strat}")
-        assert res.status_code == 200
-        page = res.get_data(as_text=True)
-        assert "Custom Parlay Builder" in page
-        assert "Get Leagues" in page
+        res = client.get(f"/leagues/parlay?strat={strat}")           # moved into Build a slip
+        assert res.status_code == 302 and "/build" in res.headers["Location"]
+        assert client.get("/build?by=chance&picks=2").status_code == 200

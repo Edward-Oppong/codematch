@@ -1,0 +1,32 @@
+{% macro switch(name, options, current, keep) %}
+<nav class="switch" aria-label="{{ name }}">
+  {% for value, text in options %}<a href="{{ url_for(request.endpoint, **dict(keep, **{name: value})) }}"
+    class="{{ 'on' if value == current }}"{% if value == current %} aria-current="true"{% endif %}>{{ text }}</a>{% endfor %}
+</nav>
+{% endmacro %}
+
+{% macro pick_card(c, checked=False) %}
+<article class="pick">
+  <label class="tick" title="Tick to add to your slip"><input type="checkbox" name="sel" value='{{ c.sel|tojson }}'{{ ' checked' if checked }}
+    data-odds="{{ c.odds }}" data-prob="{{ c.prob }}" data-game="{{ c.event_id }}" aria-label="Select {{ c.match }}: {{ c.say }}"></label>
+  <div class="body">
+  <header><b>{{ c.match }}</b><span class="muted small">{{ c.start_ms|kickoff }}</span></header>
+  <p class="say">{{ c.say }}{% if c.verdict == 'STRONG' %} <span class="tag">Strong pick</span>{% endif %}</p>
+  <p class="line">Odds <b>{{ '%.2f'|format(c.odds) }}</b> · wins <b>{{ c.in_ten }}</b>{% if c.push %} · stake back sometimes{% endif %}
+    {% if c.move and c.move <= -1 %}<span class="muted" title="Odds have fallen since first seen">▼ {{ '%.0f'|format(-c.move) }}%</span>
+    {% elif c.move and c.move >= 1 %}<span class="muted" title="Odds have risen since first seen">▲ {{ '%.0f'|format(c.move) }}%</span>{% endif %}</p>
+  {% if c.why %}<p class="why">Why: {{ c.why|join('. ') }}</p>{% endif %}
+  {% if c.watch %}<p class="watch">Watch out: {{ c.watch|join('. ') }}</p>{% endif %}
+  <details><summary>More detail</summary>
+    <p class="small">SportyBet's chance {{ c.prob|pct(1) }}. Our adjusted estimate {{ c.adjusted|pct(1) }}
+    (not yet tested against enough results). Market name: {{ c.label }}.</p>
+    {% for n in c.pros + c.cons %}<p class="small muted">{{ n }}</p>{% endfor %}
+  </details>
+  </div>
+</article>
+{% endmacro %}
+
+{% macro tickbar() %}
+<div class="tickbar"><label><input type="checkbox" data-tick-all> Tick all</label>
+  <span class="muted small">Tick the picks you want, then make a booking code at the bottom.</span></div>
+{% endmacro %}

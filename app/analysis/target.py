@@ -129,6 +129,25 @@ def _step_np(dp, items, W):
     return new.tolist(), moves
 
 
+def most_likely(games, n):
+    """Win chance first: the n games whose best pick is most likely to win, one pick per game. The chance of a slip is
+    the product of its picks' chances, so the most likely slip of n picks is simply the n most likely picks (ties go
+    to the better price). Returns (picks, ladder) where ladder is [(k, slip chance, slip odds)] for k = 1..len(picks),
+    so the cost of each extra pick can be shown."""
+    best = []
+    for g in games:
+        cs = [c for c in g if usable(c)]
+        if cs:
+            best.append(max(cs, key=lambda c: (round(_rp(c), 3), c["odds"])))
+    best.sort(key=lambda c: (-round(_rp(c), 3), -c["odds"]))
+    picks, ladder, p, o = best[:max(0, int(n))], [], 1.0, 1.0
+    for k, c in enumerate(picks, 1):
+        p *= _rp(c)
+        o *= c["odds"]
+        ladder.append((k, p, o))
+    return picks, ladder
+
+
 def best_by_legs(games, target, max_legs):
     """Like best_for_odds, with at most max_legs picks, and the best code for every number of picks.
     Returns [(number of picks, picks)] for each number of picks from 1 to max_legs that can reach the target,

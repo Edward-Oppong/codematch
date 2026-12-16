@@ -208,7 +208,7 @@ def test_sportradar_snippets_and_game_route(tmp_path):
     resp = client.get("/games/sr:match:999")
     assert resp.status_code == 200
     html = resp.data.decode("utf-8")
-    assert "Recent Form &amp; Standings" in html
+    assert "Recent Form, Standings &amp; Match Intel" in html
     assert "Form5: 1.07" in html
     assert "(#1)" in html
 
@@ -364,11 +364,12 @@ def test_bookmarklet_v4_and_sidebar_links(tmp_path):
         )
         con.commit()
     client = app.test_client()
+    client.post("/advanced", data={"on": "1"})        # the detailed pages are listed once switched on
     resp = client.get("/leagues/")
     assert resp.status_code == 200
     html = resp.data.decode("utf-8")
     assert "Value Singles" in html
-    assert "Leagues Scanner" in html
+    assert "Football</a>" in html and "Basketball</a>" in html
     assert "No Unders (Overs, DC &amp; 1X2)" in html
 
 

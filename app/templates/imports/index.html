@@ -7,6 +7,11 @@
 happens in your own browser, with your own SportyBet session; the app never contacts SportyBet itself.</p>
 {{ m.messages(msgs) }}
 
+<section class="card">
+  <p><a href="{{ url_for('leagues.index') }}#get-leagues"><b>Add football leagues</b></a> ·
+     <a href="{{ url_for('basketball.index') }}#get-leagues"><b>Add basketball leagues</b></a></p>
+</section>
+
 <h2 id="button">The CodeMatch button</h2>
 <p>Drag this to your browser's bookmarks bar, once:</p>
 <p><a class="bookmark" href="{{ bookmarklet }}" onclick="event.preventDefault(); alert('Drag this to your bookmarks bar instead of clicking it here. Then use it on sportybet.com.')">CodeMatch</a>
@@ -45,6 +50,11 @@ after moving the app to another port, drag it again from here.</p>
 
 {{ m.snippet(directory_snippet, "Fetch the Football league list (needed once, to browse every football league)") }}
 {{ m.snippet(bb_directory_snippet, "Fetch the Basketball league list & outrights (needed once, for Basketball analysis)") }}
+
+<h2 id="model-check">Model check</h2>
+<p class="muted">How well the models have been right on games that are finished. For checking the system, not for choosing bets.</p>
+<p><a class="btn secondary" href="{{ url_for('models.index') }}">Football models &amp; backtest</a>
+<a class="btn secondary" href="{{ url_for('basketball.models') }}">Basketball models &amp; backtest</a></p>
 
 <h2>Upload a file instead</h2>
 <p class="muted">For files downloaded with the console code, or a HAR export from the browser's Network tab. You can choose

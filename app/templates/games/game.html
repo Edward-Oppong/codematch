@@ -18,18 +18,18 @@
 </section>
 {% endif %}
 {% if result %}
-<div class="card" style="border-left: 4px solid var(--accent); background: var(--accent-soft); padding: 12px 18px; margin: 12px 0;">
-  <b style="font-size:16px;">🏁 Final Score: {{ result[0] + result[2] }} - {{ result[1] + result[3] }}</b>
+<div class="notice-soft">
+  <b style="font-size:16px;">Final Score: {{ result[0] + result[2] }} - {{ result[1] + result[3] }}</b>
   <span class="muted" style="margin-left:12px;">(Half-Time: {{ result[0] }} - {{ result[1] }})</span>
-  <p class="muted" style="margin:4px 0 0;">This game has finished. Check the market list below to see which pre-match selections won or lost against the system's probabilities.</p>
+  <p class="muted" style="margin:6px 0 0;">This game has finished. Check the market list below to see which pre-match selections won or lost against the system's probabilities.</p>
 </div>
 {% elif started %}
 <p class="msg">This game has kicked off. These are pre-match odds and are no longer on offer.</p>
 {% endif %}
 <p class="muted">{{ n_markets }} markets, odds imported {{ saved|ago }}. Odds move, so refresh close to kick-off.</p>
 {% if sr_ctx and (sr_ctx.home.found or sr_ctx.away.found or sr_ctx.h2h_summary or sr_ctx.home.standing or sr_ctx.away.standing) %}
-<section class="card" aria-label="Team Form & Standings" style="margin:12px 0;">
-  <h2 style="margin-top:4px">Recent Form &amp; Standings</h2>
+<section class="card" aria-label="Team Form & Standings">
+  <h2 style="margin-top:0">Recent Form, Standings &amp; Match Intel</h2>
   <div class="figures">
     {% if sr_ctx.home.found or sr_ctx.home.standing %}
     <div class="figure">
@@ -102,8 +102,8 @@
 </section>
 {% endif %}
 {% if match_reasoning and (match_reasoning.top_picks or match_reasoning.ctx.reasoned_fit) %}
-<section class="card" aria-label="SportyBet Reasoning" style="margin:12px 0;">
-  <h2 style="margin-top:4px">🧠 SportyBet Reasoning &amp; Better Odds</h2>
+<section class="card" aria-label="SportyBet Reasoning">
+  <h2 style="margin-top:0">SportyBet Reasoning &amp; Better Odds</h2>
   {% set mc = match_reasoning.ctx %}
   <div class="figures">
     {% if not mc.is_bb and mc.mkt_fit %}{{ m.figure("Market Implied xG", '%.2f'|format(mc.mkt_fit.total_xg), 'H ' ~ '%.2f'|format(mc.mkt_fit.lh) ~ ' · A ' ~ '%.2f'|format(mc.mkt_fit.la)) }}{% endif %}

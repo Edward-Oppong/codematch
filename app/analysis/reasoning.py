@@ -13,9 +13,10 @@ from __future__ import annotations
 import datetime
 import math
 import re
+from functools import lru_cache
 from typing import Any
 
-from . import alternatives, basketball_model, calibrate, markets, picks, poisson
+from . import alternatives, basketball, basketball_model, calibrate, markets, picks, poisson
 
 _AH_HCP_RE = re.compile(r"^(home|away)\s*[\(]?\s*([+-]?\d+(?:\.\d+)?)\s*[\)]?$", re.I)
 _EH_HCP_RE = re.compile(r"^(home|draw|away)\s*\(\s*(\d+)\s*:\s*(\d+)\s*\)$", re.I)
@@ -69,6 +70,92 @@ def _parse_handicap_side_and_line(label: str, is_bb: bool = False) -> tuple[str 
             if side == "away":
                 return "away", float(aa - hh)
     return None, None
+
+# ---------- what a pick actually backs ----------
+# Read from the results the pick wins and refunds on, never from the wording of its name.
+_WIN, _PUSH = 2, 1
+
+
+@lru_cache(maxsize=50_000)
+def _grid_lean(family: str, win: int, push: int) -> tuple[str | None, str | None]:
+    """(side, goals) for a football, corners or bookings pick.
+    side: the pick does better in results where that team comes out on top.
+    goals: 'over' if more of them can only help the pick, 'under' if more can only hurt it."""
+    cells = markets._GRIDS[family]
+    value = {c: _WIN if win >> i & 1 else _PUSH if push >> i & 1 else 0 for i, c in enumerate(cells)}
+
+    home = [v for c, v in value.items() if c[0] + c[2] > c[1] + c[3]]
+    away = [v for c, v in value.items() if c[0] + c[2] < c[1] + c[3]]
+    diff = sum(home) / len(home) - sum(away) / len(away)
+    side = "home" if diff > 1e-9 else "away" if diff < -1e-9 else None
+
+    # Add one to each team in the same half, which keeps the margin and raises the total.
+    helps = hurts = False
+    for (h1, a1, h2, a2), v in value.items():
+        for more in ((h1 + 1, a1 + 1, h2, a2), (h1, a1, h2 + 1, a2 + 1)):
+            if more in value:
+                helps = helps or value[more] > v
+                hurts = hurts or value[more] < v
+    goals = "over" if helps and not hurts else "under" if hurts and not helps else None
+    return side, goals
+
+
+@lru_cache(maxsize=50_000)
+def _line_lean(metric: str, win: int, push: int) -> tuple[str | None, str | None]:
+    """The same for a basketball pick, whose results are a single number (margin, total or one team's score)."""
+    if "parity" in metric:
+        return None, None
+    size = max(win.bit_length(), push.bit_length())
+    values = [_WIN if win >> i & 1 else _PUSH if push >> i & 1 else 0 for i in range(size)]
+    values.append(0)    # the result just past the last one covered
+    full = {"diff": basketball._DIFF_MAX - basketball._DIFF_MIN + 1, "total": basketball._TOT_MAX + 1}
+    values = values[:full.get(metric, basketball._TEAM_MAX + 1)]
+    steps = [b - a for a, b in zip(values, values[1:])]
+    up, down = any(x > 0 for x in steps), any(x < 0 for x in steps)
+    trend = "over" if up and not down else "under" if down and not up else None
+
+    if metric == "diff":
+        zero = -basketball._DIFF_MIN
+        values += [0] * (full["diff"] - len(values))
+        diff = sum(values[zero + 1:]) - sum(values[:zero])
+        return ("home" if diff > 0 else "away" if diff < 0 else None), None
+    if metric == "total":
+        return None, trend
+    other = {"home": "away", "away": "home"}
+    return (metric if trend == "over" else other[metric] if trend == "under" else None), trend
+
+
+# market name as shown in a pick's label -> market id, for picks that don't carry one
+_ID_BY_NAME: dict[str, str] = {}
+for _mid, (_family, _name, _handler) in markets.MARKETS.items():
+    _ID_BY_NAME.setdefault(_name, _mid)
+
+
+def pick_lean(label: str, pick: dict[str, Any] | None, is_bb: bool = False) -> tuple[str | None, str | None]:
+    """(side, goals) a pick backs: side 'home' / 'away' / None, goals 'over' / 'under' / None."""
+    v = pick or {}
+    if "win" not in v:      # picks loaded from the database carry ids only, so rebuild the results they win on
+        if ": " not in label:
+            return None, None
+        prefix, desc = label.split(": ", 1)
+        desc = v.get("odesc") or desc
+        mid = v.get("mid") or ("" if is_bb else _ID_BY_NAME.get(prefix))
+        if mid is None:
+            return None, None
+        names = tuple(n or "" for n in (v.get("team_names") or ("", "")))
+        if is_bb:
+            v = basketball.leg_info(mid, v.get("spec") or "", desc, names, market_desc=prefix)
+        else:
+            v = markets.leg_info(mid, v.get("spec") or "", desc, names)
+        if not v:
+            return None, None
+    if is_bb:
+        return _line_lean(v.get("metric") or "", v["win"], v.get("push") or 0)
+    family = v.get("family")
+    if family not in markets.HALF_MAX:      # shots, fouls and so on: goal and result form says nothing about them
+        return None, None
+    return _grid_lean(family, v["win"], v.get("push") or 0)
+
 
 # Neutral European football baseline rates (goals per side) used when
 # converting team GF/GA rates from Sportradar into attack/defense multipliers.
@@ -663,6 +750,7 @@ def _stat_alignment_notes(
     stat_fit: dict | None,
     mkt_fit: dict | None,
     is_bb: bool = False,
+    pick: dict[str, Any] | None = None,
 ) -> tuple[list[str], list[str], float]:
     """Generate human-readable pro/con stat notes and a small bounded signal for non-Poisson picks."""
     pros: list[str] = []
@@ -676,10 +764,11 @@ def _stat_alignment_notes(
     h2h_rates = sr_ctx.get("h2h_rates") or {}
     low = (label or "").lower()
 
-    is_home = low.startswith(("1x2: home", "dc: home", "dnb: home", "winner (incl. ot): home", "winner: home")) or "home (" in low or low.startswith("home ")
-    is_away = low.startswith(("1x2: away", "dc: draw or away", "dc: away", "dnb: away", "winner (incl. ot): away", "winner: away")) or "away (" in low or low.startswith("away ")
-    is_over = "over " in low or "btts: yes" in low
-    is_under = "under " in low or "btts: no" in low
+    side, goals = pick_lean(label, pick, is_bb=is_bb)
+    is_home, is_away = side == "home", side == "away"
+    is_over, is_under = goals == "over", goals == "under"
+    if not is_bb and (pick or {}).get("family") not in (None, *markets.HALF_MAX):
+        return pros, cons, nudge
 
     h_ul = h.get("usual_lineup") or {}
     a_ul = a.get("usual_lineup") or {}
@@ -694,14 +783,17 @@ def _stat_alignment_notes(
         hc, ac = h_ss.get("corner_kicks_avg"), a_ss.get("corner_kicks_avg")
         if hc is not None and ac is not None:
             tot_c = float(hc) + float(ac)
-            if "over" in low and tot_c >= 10.2:
+            if is_over and tot_c >= 10.2:
                 pros.append(f"High corner pace (H {hc:.1f} + A {ac:.1f} = {tot_c:.1f}/g)")
                 nudge += 0.012
-            elif "under" in low and tot_c <= 8.5:
+            elif is_under and tot_c <= 8.5:
                 pros.append(f"Low corner pace (H {hc:.1f} + A {ac:.1f} = {tot_c:.1f}/g)")
                 nudge += 0.012
-            elif "home" in low and float(hc) >= float(ac) + 1.5:
+            elif is_home and float(hc) >= float(ac) + 1.5:
                 pros.append(f"Home wins corner volume ({hc:.1f} vs {ac:.1f}/g)")
+                nudge += 0.010
+            elif is_away and float(ac) >= float(hc) + 1.5:
+                pros.append(f"Away wins corner volume ({ac:.1f} vs {hc:.1f}/g)")
                 nudge += 0.010
         return pros, cons, _clamp(nudge, -0.025, 0.025)
 
@@ -716,10 +808,10 @@ def _stat_alignment_notes(
             tot_y = float(hy) + float(ay)
             ref = (intel.get("referee") or {}).get("name")
             ref_txt = f" · Ref: {ref}" if ref else ""
-            if "over" in low and tot_y >= 4.0:
+            if is_over and tot_y >= 4.0:
                 pros.append(f"High card tempo (H {hy:.1f} + A {ay:.1f} yellows/g{ref_txt})")
                 nudge += 0.012
-            elif "under" in low and tot_y <= 3.1:
+            elif is_under and tot_y <= 3.1:
                 pros.append(f"Clean discipline (H {hy:.1f} + A {ay:.1f} yellows/g{ref_txt})")
                 nudge += 0.012
         return pros, cons, _clamp(nudge, -0.025, 0.025)
@@ -843,6 +935,7 @@ def reason_pick(
     push_p = float(pick.get("push_prob") or 0.0)
     ret = float(pick.get("ret") if pick.get("ret") is not None else odds * posted_p + push_p)
     margin_pct = (1.0 - ret) * 100.0
+    floor = min(0.005, posted_p) if posted_p > 0 else 0.005      # a 0.07% long shot must not be lifted to 0.5%
     is_bb = bool(match_ctx.get("is_bb"))
 
     mkt_fit = match_ctx.get("mkt_fit")
@@ -864,6 +957,13 @@ def reason_pick(
             basketball_model.predict_label(mkt_fit, label) if (is_bb and mkt_fit)
             else (poisson.model_prob(mkt_fit, label) if (not is_bb and mkt_fit) else None)
         )
+    # A two-parameter model that lands 10+ points from SportyBet's own chance has misread the market (a half-time
+    # combo read as full time, say). Don't let it manufacture a trap or an edge.
+    model_off = mkt_model_p is not None and posted_p > 0 and (
+        abs(mkt_model_p - posted_p) > 0.10
+        or (abs(mkt_model_p - posted_p) > 0.03 and max(mkt_model_p, posted_p) / max(1e-9, min(mkt_model_p, posted_p)) > 1.6))
+    if model_off:
+        mkt_model_p = None
     if label in devig:
         mkt_p = devig[label]
     elif mkt_model_p is not None:
@@ -886,7 +986,7 @@ def reason_pick(
     for ln in match_ctx.get("lineup_notes") or ():
         cons.append(ln)
     stat_pros, stat_cons, stat_nudge = _stat_alignment_notes(
-        label, match_ctx.get("sr_ctx") or {}, stat_fit, mkt_fit, is_bb=is_bb
+        label, match_ctx.get("sr_ctx") or {}, stat_fit, mkt_fit, is_bb=is_bb, pick=pick
     )
     pros.extend(stat_pros)
     cons.extend(stat_cons)
@@ -898,11 +998,18 @@ def reason_pick(
             basketball_model.predict_label(reasoned_fit, label) if (is_bb and reasoned_fit)
             else (poisson.model_prob(reasoned_fit, label) if (not is_bb and reasoned_fit) else None)
         )
+    trust = 1.0
+    if model_off:
+        raw_reasoned_p = None
     if raw_reasoned_p is not None and 0.001 <= raw_reasoned_p <= 0.999:
-        reasoned_p = raw_reasoned_p
+        # A model fitted only to SportyBet's own prices knows nothing the prices don't, so where it disagrees with
+        # the de-vigged price that is misfit, not an edge (on one real game it produced 'edges' of up to +128%).
+        # Trust the model only as far as independent evidence (team stats, lineups) backs it.
+        trust = 0.15 + 0.85 * _clamp(evidence / 0.6, 0.0, 1.0)
+        reasoned_p = mkt_p + trust * (raw_reasoned_p - mkt_p)
     else:
         # Non-goal / unmodeled lines: start from de-vigged prob + small bounded stat alignment
-        reasoned_p = _clamp(mkt_p + stat_nudge * 0.5, 0.005, 0.995)
+        reasoned_p = _clamp(mkt_p + stat_nudge * 0.5, floor, 0.995)
 
     # Guard against Poisson/Gaussian tail distortion on extreme handicap lines & blowout underdog traps
     dom = match_ctx.get("dominance") or {}
@@ -916,25 +1023,25 @@ def reason_pick(
     if not is_bb and hcp_side and hcp_line is not None:
         # Extreme lines (|line| >= 2.5): shrink strongly toward de-vigged market so Poisson tails don't invent fake EV
         if abs(hcp_line) >= 2.5:
-            reasoned_p = _clamp(0.75 * mkt_p + 0.25 * reasoned_p, 0.005, 0.995)
+            reasoned_p = _clamp(0.75 * mkt_p + 0.25 * reasoned_p, floor, 0.995)
         # Backing the underdog with a big positive handicap (+2.0 to +5.0+) against a heavy/high-scoring favorite
         if fav_side and hcp_side != fav_side and hcp_line >= 2.0 and is_heavy_fav:
             blowout_trap = True
             opp_xg = dom.get("fav_xg") or 2.2
             cons.append(f"Blowout risk: backing underdog +{hcp_line:g} against high-scoring favorite ({opp_xg:.2f} xG)")
             # Overdispersion tail dampening: never claim positive EV on passive underdog deep handicaps
-            reasoned_p = min(reasoned_p, max(0.005, mkt_p * 0.96))
+            reasoned_p = min(reasoned_p, max(floor, mkt_p * 0.96))
             if hcp_line >= 2.5 or (dom.get("fav_prob") or 0) >= 0.74 or opp_xg >= 2.4:
                 deep_blowout_veto = True
 
     elif is_bb and hcp_side and hcp_line is not None:
         if abs(hcp_line) >= 12.5:
-            reasoned_p = _clamp(0.75 * mkt_p + 0.25 * reasoned_p, 0.005, 0.995)
+            reasoned_p = _clamp(0.75 * mkt_p + 0.25 * reasoned_p, floor, 0.995)
         if fav_side and hcp_side != fav_side and hcp_line >= 10.5 and is_heavy_fav:
             blowout_trap = True
             fav_diff = dom.get("fav_diff") or 9.0
             cons.append(f"Blowout risk: backing underdog +{hcp_line:g} against heavy favorite (-{fav_diff:.1f} projected margin)")
-            reasoned_p = min(reasoned_p, max(0.005, mkt_p * 0.96))
+            reasoned_p = min(reasoned_p, max(floor, mkt_p * 0.96))
             if hcp_line >= 12.5 or (dom.get("fav_prob") or 0) >= 0.78 or fav_diff >= 11.5:
                 deep_blowout_veto = True
 
@@ -943,7 +1050,9 @@ def reason_pick(
         low_lbl = (label or "").lower()
         fav_prefix = "home" if fav_side == "home" else "away"
         opp_prefix = "away" if fav_side == "home" else "home"
-        backs_fav_win = low_lbl.startswith((f"1x2: {fav_prefix}", f"dnb: {fav_prefix}", f"draw no bet: {fav_prefix}", f"double chance: {fav_prefix}"))
+        side = pick_lean(label, pick)[0]
+        result_market = low_lbl.startswith(("1x2:", "double chance:", "draw no bet:"))
+        backs_fav_win = result_market and side == fav_prefix
         backs_fav_goals = low_lbl.startswith(f"{fav_prefix} total: over")
         backs_fav_hcp = (hcp_side == fav_side and hcp_line is not None and hcp_line <= -0.5)
         backs_match_over = low_lbl.startswith("total: over")
@@ -963,7 +1072,7 @@ def reason_pick(
                     winning_bias += 0.010
                 if not any("attacking favorite" in p.lower() for p in pros):
                     pros.append(f"Dominant attacker edge ({dom.get('fav_xg') or 0:.2f} xG)")
-        elif low_lbl.startswith((f"1x2: {opp_prefix}", f"{opp_prefix} total: over")):
+        elif (result_market and side == opp_prefix) or low_lbl.startswith(f"{opp_prefix} total: over"):
             winning_bias -= 0.015
     elif is_bb and fav_side and is_heavy_fav:
         low_lbl = (label or "").lower()
@@ -991,7 +1100,7 @@ def reason_pick(
             pros.append(f"Positive settled track record ({cal_edge * 100:+.1f}%)")
         elif cal_edge <= -0.02:
             cons.append(f"Weak settled track record ({cal_edge * 100:+.1f}%)")
-        reasoned_p = _clamp(reasoned_p + _clamp(cal_edge * 0.35, -0.03, 0.03), 0.005, 0.995)
+        reasoned_p = _clamp(reasoned_p + _clamp(cal_edge * 0.35, -0.03, 0.03), floor, 0.995)
 
     reasoned_p = round(reasoned_p, 5)
     reasoned_ev = (reasoned_p * odds + push_p - 1.0) if odds > 1.0 else -1.0
@@ -1052,8 +1161,8 @@ def reason_pick(
         verdict = "AVOID"
     elif blowout_trap or is_stale or reasoned_ev < -0.04 or margin_pct >= 9.0 or (len(cons) >= 2 and len(cons) > len(pros)):
         verdict = "CAUTION"
-    elif reasoned_ev >= 0.015 and confidence >= 55 and not cons:
-        verdict = "STRONG"
+    elif reasoned_ev >= 0.015 and confidence >= 55 and not cons and evidence >= 0.15:
+        verdict = "STRONG"           # a value claim needs independent evidence, not just SportyBet's prices
     elif reasoned_ev >= -0.015 and confidence >= 45:
         verdict = "GOOD"
     else:
@@ -1077,6 +1186,10 @@ def reason_pick(
         "mkt_prob": round(mkt_p, 5),
         "stat_prob": round(stat_p, 5) if stat_p is not None else None,
         "reasoned_prob": reasoned_p,
+        "basis": "prices and stats" if evidence >= 0.15 else "prices only",
+        "trace": {"posted": round(posted_p, 5), "devigged": round(mkt_p, 5),
+                  "model": round(raw_reasoned_p, 5) if raw_reasoned_p is not None else None,
+                  "trust": round(trust, 3), "final": reasoned_p},
         "fair_odds": fair_odds,
         "reasoned_ev": round(reasoned_ev, 5),
         "ev_pct": round(reasoned_ev * 100.0, 2),

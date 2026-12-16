@@ -3,7 +3,9 @@ import datetime
 import json
 import os
 
-from conftest import FIX, make_code, upload
+from conftest import FIX, future, make_code, make_league, upload
+
+from app.db import connect
 
 from app.sources.sportybet import snippets
 from app.sources.sportybet.parse import classify, parse_hub
@@ -63,11 +65,11 @@ def test_codes_page_filters_and_sorts(client, arsenal, monkeypatch):
     upload(client, hub_text())
     upload(client, json.dumps(make_code("MINE01", arsenal, [("1", "", "1")])))
     table = lambda q: client.get(q).get_data(as_text=True).split('id="del"')[1].split("</form>")[0]
-    page = table("/?src=hub&sort=ret")
+    page = table("/codes?src=hub&sort=ret")
     assert "MINE01" not in page and "D7PZMN" in page and "Code Hub" in page
     # ordered by back per 1, highest first
     assert page.index("D49KYV") < page.index("D4QAGN") < page.index("D9F8VL")
-    mine = table("/?src=mine")
+    mine = table("/codes?src=mine")
     assert "MINE01" in mine and "D7PZMN" not in mine
 
 
@@ -75,7 +77,7 @@ def test_delete_code_hub_codes_keeps_mine(client, arsenal):
     upload(client, hub_text())
     upload(client, json.dumps(make_code("MINE01", arsenal, [("1", "", "1")])))
     client.post("/codes/delete", data={"all": "hub"})
-    page = client.get("/").get_data(as_text=True)
+    page = client.get("/codes").get_data(as_text=True)
     assert "MINE01" in page and "D7PZMN" not in page
 
 
@@ -160,20 +162,20 @@ def test_no_games_without_the_tick(client):
 def test_bookmark_takes_added_requests():
     code = snippets.bookmarklet("http://127.0.0.1:5000/", "key")
     from urllib.parse import unquote
-    assert "R.push(...x.add)" in unquote(code) and snippets.BUTTON_VERSION == "6"
+    assert "for(const a of x.add)" in unquote(code) and "R.push(a)" in unquote(code) and snippets.BUTTON_VERSION == "6"
 
 
 def test_codes_page_best_panel_and_cleanup(client, app):
     upload(client, json.dumps(future_hub()))
-    page = client.get("/").get_data(as_text=True)
+    page = client.get("/codes").get_data(as_text=True)
     assert "Best right now" in page and "Built from the fixtures they share" in page
     assert "Picks in more than one code" not in page
     similar = page.split('<details class="similar">')[1]
     assert similar.count("<tr>") - 1 <= 10                           # similar codes: top 10 pairs only
     assert "<details class=\"similar\">" in page
     # the panel's target odds are remembered
-    client.get("/?goal=5")
-    assert 'name="goal" type="number" min="1.01" step="0.01" value="5"' in client.get("/").get_data(as_text=True)
+    client.get("/codes?goal=5")
+    assert 'name="goal" type="number" min="1.01" step="0.01" value="5"' in client.get("/codes").get_data(as_text=True)
 
 
 def test_finished_hub_codes_leave_the_list_then_are_purged(client, app):
@@ -187,7 +189,7 @@ def test_finished_hub_codes_leave_the_list_then_are_purged(client, app):
     con.execute("UPDATE selections SET start_ms=? WHERE code<>'D7YYMC'", (now - 40 * 86400 * 1000,))
     con.commit()
     store.add_bet(con, "D4QAGN", 10)                 # a code with a bet is never purged
-    page = client.get("/").get_data(as_text=True)
+    page = client.get("/codes").get_data(as_text=True)
     left = {r[0] for r in connect(app.config["DB_PATH"]).execute("SELECT code FROM codes")}
     assert left == {"D7YYMC", "D4QAGN"}
     assert 'href="/code/D7YYMC"' not in page and "2 finished Code Hub codes left this" in page
@@ -263,7 +265,7 @@ def test_track_record_outlives_purged_codes(client, app):
     con.execute("INSERT INTO results VALUES('sr:match:72221316', 0, 0, 0, 1, 0)")    # Brighton 0:1 Palace
     con.execute("UPDATE selections SET start_ms=?", (int(time.time() * 1000) - 40 * 86400 * 1000,))
     con.commit()
-    client.get("/")                                         # records the outcomes, then purges the old codes
+    client.get("/codes")                                         # records the outcomes, then purges the old codes
     con = connect(app.config["DB_PATH"])
     assert con.execute("SELECT COUNT(*) FROM codes").fetchone()[0] == 0
     n = con.execute("SELECT COUNT(*) FROM hub_outcomes WHERE status='lost'").fetchone()[0]
@@ -271,3 +273,24 @@ def test_track_record_outlives_purged_codes(client, app):
     assert "Every Code Hub code" in client.get("/results/").get_data(as_text=True)
     client.post("/results/clear", data={"confirm": "DELETE"})
     assert connect(app.config["DB_PATH"]).execute("SELECT COUNT(*) FROM hub_outcomes").fetchone()[0] == 0
+
+
+def test_made_codes_are_not_audited_but_pulled_ones_are(client, app, arsenal):
+    """The Audit and the Code Surgeon check codes pulled from SportyBet; codes CodeMatch made were vetted first."""
+    from app import store
+    ev = future(arsenal)
+    upload(client, json.dumps(make_league([ev])))
+    upload(client, hub_text(), "codehub.json")
+    con = connect(app.config["DB_PATH"])
+    codes = [c["code"] for c in store.codes(con)]
+    assert len(codes) >= 2
+    made, pulled = codes[0], codes[1]
+    store.mark_made(con, made)
+    assert made not in [c["code"] for c in store.pulled_codes(con)]
+    assert pulled in [c["code"] for c in store.pulled_codes(con)]
+    assert store.is_made(con, made) and not store.is_made(con, pulled)
+    assert client.get(f"/code/{made}").status_code == 302                    # not audited
+    assert client.get(f"/code/{pulled}").status_code == 200
+    assert client.get(f"/check/{made}").status_code == 302
+    assert made not in client.get("/codes/batch-surgeon").get_data(as_text=True)
+    assert made in {c["code"] for c in store.codes(con)}                     # still saved, still tracked

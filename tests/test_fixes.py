@@ -10,7 +10,7 @@ from app.analysis import markets
 def test_two_legs_on_one_game_are_both_kept(client, arsenal):
     g = future(arsenal)
     upload(client, json.dumps(multi_code("SAME1", [(g, "1", "", "Home"), (g, "18", "total=1.5", "Over 1.5")])))
-    html = client.get("/").get_data(as_text=True)
+    html = client.get("/codes").get_data(as_text=True)
     assert "2 <span class=\"muted\">on 1</span>" in html        # 2 legs, 1 game
 
 

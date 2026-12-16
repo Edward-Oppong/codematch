@@ -204,12 +204,8 @@ def test_extended_sportradar_parsers_import_reasoning_and_live_ui(app, client, a
         assert any("Saka" in c for c in res["by_label"]["1X2: Home"]["cons"])
 
     # 4. Verify /games/live and /games/<eid> render all telemetry cleanly
-    live_html = client.get("/games/live").get_data(as_text=True)
-    assert "Live In-Play Telemetry" in live_html
-    assert "6 – 1" in live_html
-    assert "1 – 2Y" in live_html
-    assert "Madley, Andrew" in live_html
-    assert "Saka, Bukayo" in live_html
+    gone = client.get("/games/live")                                 # the Live Telemetry page was removed
+    assert gone.status_code == 302 and gone.headers["Location"].endswith("/quick")
 
     game_html = client.get("/games/sr:match:72221476").get_data(as_text=True)
     assert "Avg Corners" in game_html

@@ -474,10 +474,29 @@ def _devig_by_market(priced: dict) -> dict[str, float]:
             continue
         invs = [(lbl, 1.0 / o) for lbl, o in items]
         total_inv = sum(x for _, x in invs)
-        if total_inv >= 1.0:
+        if total_inv >= 1.0 and _is_partition(items, priced):
             for lbl, inv in invs:
                 out[lbl] = inv / total_inv
     return out
+
+
+def _is_partition(items, priced) -> bool:
+    """True when these outcomes can't overlap and cover every result, the only case where dividing each 1 / odds by
+    their sum strips the margin. Overlapping markets (Goal Bounds, Multigoals) and part-listed ones (Correct Score
+    up to 4:4) would otherwise get 'fair' chances far from the truth, e.g. 10% for a pick that wins 93% of the time."""
+    from . import markets
+    union, full = 0, None
+    for lbl, _ in items:
+        v = priced[lbl]
+        info = markets.leg_info(v.get("mid"), v.get("spec") or "", v.get("odesc") or
+                                (lbl.split(": ", 1)[1] if ": " in lbl else lbl))
+        if not info:
+            return sum(1.0 / o for _, o in items) <= 1.30        # unreadable meaning: only a normal-margin market
+        if info["win"] & union or info["push"]:
+            return False
+        union |= info["win"]
+        full = (1 << len(markets._GRIDS[info["family"]])) - 1
+    return full is not None and union == full
 
 
 def rank_prob_all(priced: dict) -> dict[str, float]:
