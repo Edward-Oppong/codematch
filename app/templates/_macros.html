@@ -102,12 +102,18 @@
 </nav>
 {% endmacro %}
 
+{% macro sport_switch(active='fb') %}
+<nav class="tabs" aria-label="Sport">
+  <a href="{{ url_for('leagues.index') }}" class="{{ 'on' if active == 'fb' else '' }}">⚽ Football</a>
+  <a href="{{ url_for('basketball.index') }}" class="{{ 'on' if active == 'bb' else '' }}">🏀 Basketball</a>
+</nav>
+{% endmacro %}
+
 {% macro hunt_tabs(active='singles', start=None, end=None) %}
 {% set qs = {} %}
 {% if start and end %}{% set _ = qs.update({'start': start.isoformat(), 'end': end.isoformat()}) %}{% endif %}
 <nav class="tabs" aria-label="Hunt Views">
   <a href="{{ url_for('leagues.singles', **qs) }}" class="{{ 'on' if active == 'singles' else '' }}">🎯 Value Singles</a>
-  <a href="{{ url_for('leagues.parlay', **qs) }}" class="{{ 'on' if active == 'parlay' else '' }}">⚡ Custom Parlay Builder</a>
   <a href="{{ url_for('leagues.index', mode='screen', **qs) }}" class="{{ 'on' if active == 'screen' else '' }}">Choose the bet, find the teams</a>
   <a href="{{ url_for('leagues.index', **qs) }}#get-leagues" class="{{ 'on' if active == 'leagues' else '' }}" style="margin-left:auto; font-weight:700;">📋 Get Leagues</a>
 </nav>
@@ -123,9 +129,8 @@
 {% endmacro %}
 
 {% macro bankroll_tabs(active='bankroll') %}
-<nav class="tabs" aria-label="Bankroll &amp; Rollover Navigation">
+<nav class="tabs" aria-label="Bankroll Navigation">
   <a href="{{ url_for('results.index') }}" class="{{ 'on' if active == 'bankroll' else '' }}">💰 Bankroll &amp; Kelly</a>
-  <a href="{{ url_for('rollover.index') }}" class="{{ 'on' if active == 'rollover' else '' }}">🔄 Rollover Ladder</a>
   <a href="{{ url_for('results.settlement') }}" class="{{ 'on' if active == 'settlement' else '' }}" style="margin-left:auto; opacity:0.8;">🏁 Optional Settlement</a>
 </nav>
 {% endmacro %}
@@ -159,11 +164,9 @@
 {% if start and end %}{% set _ = qs.update({'start': start.isoformat(), 'end': end.isoformat()}) %}{% endif %}
 <nav class="tabs" aria-label="Basketball Hunt Views">
   <a href="{{ url_for('basketball.singles', **qs) }}" class="{{ 'on' if active == 'singles' else '' }}">🏀 BB Value Singles</a>
-  <a href="{{ url_for('basketball.parlay', **qs) }}" class="{{ 'on' if active == 'parlay' else '' }}">⚡ BB Parlay Builder</a>
   <a href="{{ url_for('basketball.index', mode='screen', **qs) }}" class="{{ 'on' if active == 'screen' else '' }}">Choose the bet, find the teams</a>
   <a href="{{ url_for('basketball.games', **qs) }}" class="{{ 'on' if active == 'games' else '' }}">📋 BB Games</a>
   <a href="{{ url_for('basketball.steam', **qs) }}" class="{{ 'on' if active == 'steam' else '' }}">🔥 BB Steam</a>
-  <a href="{{ url_for('basketball.models') }}" class="{{ 'on' if active == 'models' else '' }}">🧪 BB Models &amp; Backtest</a>
   <a href="{{ url_for('basketball.index', **qs) }}#get-leagues" class="{{ 'on' if active == 'leagues' else '' }}" style="margin-left:auto; font-weight:700;">📥 Get Leagues</a>
 </nav>
 {% endmacro %}

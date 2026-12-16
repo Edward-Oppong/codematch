@@ -78,7 +78,7 @@ def _index(snippet=None, msgs=(), hub_snippet=None):
 
     # Bulk load all legs in one single indexed query (avoids 600+ sequential round trips)
     legs_by_code = store.load_all_legs(con)
-    all_codes = store.codes(con)
+    all_codes = store.pulled_codes(con)
 
     for c in all_codes:
         legs = legs_by_code.get(c["code"], [])
@@ -113,6 +113,7 @@ def _index(snippet=None, msgs=(), hub_snippet=None):
 
 
 @bp.get("/")
+@bp.get("/codes")
 def index():
     return _index()
 
@@ -129,7 +130,7 @@ def batch_surgeon():
 
     from . import now_ms
     now = now_ms()
-    all_codes = store.codes(con)
+    all_codes = store.pulled_codes(con)
     legs_by_code = store.load_all_legs(con)
 
     try:
@@ -301,7 +302,7 @@ def review_code(code):
     con = get_db()
     code = code.upper()
     legs = store.load_legs(con, code)
-    if not legs:
+    if not legs or store.is_made(con, code):
         return redirect(url_for("codes.index"))
     cache = {}
     get_event = lambda eid: (store.get_event(con, eid) or (None,))[0]
@@ -717,6 +718,12 @@ def make():
                 sels.append(s_)
     if not sels:
         return jsonify(error="Tick at least one pick first."), 400
+    from ..analysis import disguise, gate
+    sels, started = gate.filter_ticked(get_db(), sels)
+    if not sels:
+        return jsonify(error=(started[0]["why"] if started else "Tick at least one pick first.")), 400
+    sels, notes = disguise.weigh(get_db(), sels, store.settings(get_db()).get("mode", "safe"))
+    notes = started + notes
     per = int(min(max(num(request.form, "per_code", MAX_LEGS), 1), MAX_LEGS))
     parts = snippets.split_evenly(sels, per)
     if len(parts) > MAX_CODES:
@@ -738,7 +745,7 @@ def make():
     job = make_job(con, label, reqs, check=check)
     job["n_make"] = len(parts)
     _save(con, job)
-    return jsonify(id=job["id"], n=len(reqs), codes=len(parts))
+    return jsonify(id=job["id"], n=len(reqs), codes=len(parts), notes=[n["why"] for n in notes])
 
 
 @bp.post("/code/<code>/delete")

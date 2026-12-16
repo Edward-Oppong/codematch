@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% import "simple/_parts.html" as s with context %}
+{% block title %}Build a slip · CodeMatch{% endblock %}
+{% block body %}
+<h1>Build a slip</h1>
+<form method="get" class="card goal" id="build-form">
+  <label>Build by <select name="by" id="by"><option value="chance"{{ ' selected' if by == 'chance' }}>Win chance first</option><option value="odds"{{ ' selected' if by == 'odds' }}>Odds I want</option></select></label>
+  <span class="by-chance">
+    <label>Number of picks <input name="picks" type="number" min="1" max="{{ 8 }}" step="1" value="{{ want }}"></label>
+    <label>Each pick wins at least <select name="minp">{% for f in floors %}<option value="{{ f }}"{{ ' selected' if f == minp }}>{{ (f * 100)|round|int }}%</option>{% endfor %}</select></label>
+  </span>
+  <span class="by-odds">
+    <label>Total odds you want <input name="odds" type="number" min="1.01" step="0.01" value="{{ '%g'|format(goal) if goal else '' }}" placeholder="3.00"></label>
+  </span>
+  <label>Sport <select name="sport">{% for v, t in [('both', 'Both'), ('fb', 'Football'), ('bb', 'Basketball')] %}<option value="{{ v }}"{{ ' selected' if v == sport }}>{{ t }}</option>{% endfor %}</select></label>
+  <label class="by-odds">Style <select name="mode">{% for v, t in modes.items() %}<option value="{{ v }}"{{ ' selected' if v == mode }}>{{ t }}</option>{% endfor %}</select></label>
+  <label>When <select name="days">{% for v, d in day_names.items() %}<option value="{{ v }}"{{ ' selected' if v == days }}>{{ d[2] }}</option>{% endfor %}</select></label>
+  <button>Build</button>
+</form>
+<script>
+(function () {
+  const by = document.getElementById("by");
+  function show() {
+    document.querySelectorAll(".by-chance").forEach(e => e.style.display = by.value === "chance" ? "" : "none");
+    document.querySelectorAll(".by-odds").forEach(e => e.style.display = by.value === "odds" ? "" : "none");
+    const odds = document.querySelector("[name=odds]"); odds.required = by.value === "odds";
+  }
+  by.addEventListener("change", show); show();
+})();
+</script>
+{% if legs %}
+<div class="card verdict">
+  <p class="big">This slip wins <b>{{ chance(total.prob) }}</b></p>
+  <p>Total odds {{ '%.2f'|format(total.odds) }} from {{ total.n }} pick{{ 's' if total.n != 1 }}. One wrong pick loses the whole slip.</p>
+  {% if by == 'chance' and short %}<p class="muted small">You asked for {{ want }} picks but only {{ total.n }} game{{ 's' if total.n != 1 }} had a pick that wins at least {{ (minp * 100)|round|int }}% of the time. A weaker pick would lower the chance, so none was added.</p>{% endif %}
+  {% if ladder|length > 1 %}<p class="small muted">What each extra pick costs you:
+    {% for k, p, o in ladder %}{{ k }} pick{{ 's' if k != 1 }}: wins {{ chance(p) }} at odds {{ '%.2f'|format(o) }}{{ '; ' if not loop.last }}{% endfor %}.</p>{% endif %}
+</div>
+<form class="picker" onsubmit="return false">
+  {{ s.tickbar() }}
+  <div class="picks">{% for c in legs %}<div>{{ s.pick_card(c, checked=True) }}</div>{% endfor %}</div>
+  {{ m.make_bar("Make the booking code") }}
+</form>
+{% elif asked and by == 'chance' %}
+<p>{{ n_games }} game{{ 's' if n_games != 1 }} had a pick that wins at least {{ (minp * 100)|round|int }}% of the time. Try a lower chance, more days or refresh the odds.</p>
+{% elif asked %}
+<p>{{ n_games }} game{{ 's' if n_games != 1 }} to choose from, which can't reach odds of {{ '%g'|format(goal) }}. Try lower odds, more days or Pays more.</p>
+{% endif %}
+{% endblock %}

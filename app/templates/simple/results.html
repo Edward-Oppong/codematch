@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}My results · CodeMatch{% endblock %}
+{% block body %}
+<h1>My results</h1>
+{{ m.messages(msgs) }}
+<h2>How our suggestions did</h2>
+{% for key, name in [('strong', 'Strong picks'), ('all', 'All suggestions')] %}{% set g = groups[key] %}
+<div class="card verdict">
+  {% set n = g.won + g.lost %}
+  {% if n %}<p class="big">{{ name }}: won <b>{{ g.won }} of {{ n }}</b></p>
+  <p>SportyBet's chances said about {{ g.expected|round|int }} would win.
+  {% if n < 100 %}Too few results to say whether we do better than that.{% endif %}</p>
+  {% else %}<p class="big">{{ name }}: no results yet</p>{% endif %}
+</div>
+{% endfor %}
+{% if scores %}
+<div class="card fetch">
+  <p>{{ n_waiting }} finished game{{ 's' if n_waiting != 1 }} still need a score.</p>
+  <button type="button" data-cm-job='{{ scores.requests|tojson }}' data-label="Final scores">Get final scores</button>
+  <span class="cm-status muted small" aria-live="polite"></span>
+</div>
+{% endif %}
+<h2>Your money</h2>
+{% if bets %}
+<div class="card verdict">
+  <p class="big">Staked <b>{{ '%.2f'|format(money.staked) }}</b>, returned <b>{{ '%.2f'|format(money.returned) }}</b></p>
+  <p>{{ money.won }} won, {{ money.lost }} lost{% if money.pending %}, {{ '%.2f'|format(money.pending) }} still running{% endif %}.
+  Staked this month: {{ '%.2f'|format(month.staked) }}{% if limit %} of your {{ '%g'|format(limit) }} limit{% endif %}.</p>
+</div>
+{% else %}<p class="muted">No bets recorded yet.</p>{% endif %}
+{% if codes %}
+<form method="post" action="{{ url_for('simple.add_bet') }}" class="card goal">
+  <label>Code <select name="code">{% for c in codes %}<option>{{ c }}</option>{% endfor %}</select></label>
+  <label>Stake <input name="stake" inputmode="decimal" required></label><button>Record bet</button>
+</form>
+{% endif %}
+<form method="post" action="{{ url_for('simple.set_limit') }}" class="card goal">
+  <label>My monthly staking limit <input name="limit" inputmode="decimal" placeholder="none" value="{{ '%g'|format(limit) if limit else '' }}"></label>
+  <button class="secondary">Save limit</button>
+</form>
+{% if bets %}<ul class="rows bets">{% for b in bets %}
+  <li><div><b>{{ b.code }}</b> <span>{{ '%.2f'|format(b.stake) }} · {{ b.status }}{% if b.payout_calc is not none %} · paid {{ '%.2f'|format(b.payout_calc) }}{% endif %}</span></div>
+    <form method="post" action="{{ url_for('simple.edit_bet', bet_id=b.id) }}">
+      <input name="payout" inputmode="decimal" placeholder="paid" aria-label="What SportyBet paid" size="6">
+      <button class="secondary" name="action" value="paid">Save</button>
+      <button class="link" name="action" value="delete" formnovalidate onclick="return confirm('Delete this bet?')">Delete</button>
+    </form></li>
+{% endfor %}</ul>{% endif %}
+{% endblock %}

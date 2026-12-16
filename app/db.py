@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS picks(
 CREATE INDEX IF NOT EXISTS picks_ev ON picks(event_id, family);
 CREATE INDEX IF NOT EXISTS picks_bkey ON picks(bkey, event_id);
 CREATE INDEX IF NOT EXISTS picks_val ON picks(prob_ok, cond, ret, prob);
+CREATE TABLE IF NOT EXISTS made_codes(code TEXT PRIMARY KEY, made_at INTEGER);
 CREATE TABLE IF NOT EXISTS priced_at(event_id TEXT PRIMARY KEY, saved_at INTEGER, banned INTEGER);
 CREATE TABLE IF NOT EXISTS hub_outcomes(
     code TEXT PRIMARY KEY, popularity INTEGER, prob REAL, ret REAL, status TEXT, multiplier REAL, n_legs INTEGER,
@@ -65,6 +66,9 @@ CREATE TABLE IF NOT EXISTS rollover_steps(
     note TEXT,
     played_at INTEGER);
 CREATE INDEX IF NOT EXISTS rollover_steps_rid ON rollover_steps(rollover_id);
+CREATE TABLE IF NOT EXISTS shown_picks(
+    event_id TEXT, label TEXT, sport TEXT, home TEXT, away TEXT, start_ms INTEGER, mid TEXT, spec TEXT, odesc TEXT,
+    verdict TEXT, odds REAL, prob REAL, adjusted REAL, shown_at INTEGER, PRIMARY KEY(event_id, label));
 """
 
 HIST_SCHEMA = """

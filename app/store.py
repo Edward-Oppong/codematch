@@ -182,13 +182,19 @@ def load_picks(con, event_ids, families, minp=0.0, maxp=1.0, mino=1.0, maxo=1000
     window. Each pick has the same keys build_priced gives, apart from the win / refund masks."""
     out = {e: {} for e in event_ids}
     fams = list(families)
+    names = {}
+    for chunk in _chunks(list(event_ids)):
+        q = f"SELECT event_id, home, away FROM events WHERE event_id IN ({','.join('?' * len(chunk))})"
+        names.update((r["event_id"], (r["home"], r["away"])) for r in con.execute(q, chunk))
     for chunk in _chunks(list(event_ids), 900 - len(fams)):
         q = f"""SELECT event_id, {', '.join(PICK_COLS)} FROM picks
                 WHERE event_id IN ({','.join('?' * len(chunk))}) AND family IN ({','.join('?' * len(fams))})
                   AND prob >= ? AND prob <= ? AND odds >= ? AND odds < ?"""
         for r in con.execute(q, [*chunk, *fams, minp - 1e-12, maxp + 1e-12, mino, maxo]):
             v = dict(r)
-            out[v.pop("event_id")][v["label"]] = v
+            eid = v.pop("event_id")
+            v["team_names"] = names.get(eid)    # outcome text such as "Arsenal/draw" needs them
+            out[eid][v["label"]] = v
     return out
 
 
@@ -662,6 +668,27 @@ def codes(con):
         "SELECT code, fetched_at, n_selections, source, popularity FROM codes ORDER BY fetched_at DESC")]
 
 
+def mark_made(con, code):
+    """A code CodeMatch made: its picks were vetted before it was made, so the Audit and Code Surgeon skip it."""
+    con.execute("CREATE TABLE IF NOT EXISTS made_codes(code TEXT PRIMARY KEY, made_at INTEGER)")
+    con.execute("INSERT OR IGNORE INTO made_codes VALUES(?, ?)", (code, int(time.time())))
+    con.commit()
+
+
+def is_made(con, code):
+    con.execute("CREATE TABLE IF NOT EXISTS made_codes(code TEXT PRIMARY KEY, made_at INTEGER)")
+    return bool(con.execute("SELECT 1 FROM made_codes WHERE code=?", (code,)).fetchone())
+
+
+def pulled_codes(con):
+    """Codes pulled from SportyBet (pasted, fetched or from the Code Hub), not the ones CodeMatch made. These are
+    the ones the Audit and the Code Surgeon check."""
+    con.execute("CREATE TABLE IF NOT EXISTS made_codes(code TEXT PRIMARY KEY, made_at INTEGER)")
+    return [dict(r) for r in con.execute(
+        """SELECT code, fetched_at, n_selections, source, popularity FROM codes
+           WHERE code NOT IN (SELECT code FROM made_codes) ORDER BY fetched_at DESC""")]
+
+
 # Names for the leagues Code Hub codes use most, so they read well before the league list is fetched. The league
 # directory and imported games take precedence.
 KNOWN_LEAGUES = {
@@ -728,6 +755,16 @@ def purge_old_hub(con, before_ms):
     if old:
         con.commit()
     return len(old)
+
+
+def leagues_in_use(con, sport_id, now_ms, back_days=2):
+    """[(tournament id, name)] of the leagues of one sport that have games from {back_days} days ago onwards in the
+    saved games: the ones worth refreshing together with the league the person asked for."""
+    cond = "(sport_id = ? OR sport_id IS NULL)" if sport_id == "sr:sport:1" else "sport_id = ?"
+    rows = con.execute(f"SELECT DISTINCT tournament_id FROM events WHERE tournament_id IS NOT NULL AND {cond} "
+                       "AND start_ms >= ? ORDER BY tournament_id", (sport_id, now_ms - back_days * 86400000)).fetchall()
+    names = league_names(con)
+    return [(r["tournament_id"], names.get(r["tournament_id"], r["tournament_id"])) for r in rows]
 
 
 def league_names(con):
@@ -800,84 +837,3 @@ def name_leagues(con):
             n += con.execute("UPDATE selections SET league=? WHERE league=?", (names[tid], tid)).rowcount
     con.commit()
     return n
-
-
-# ---------- rollover tracker ----------
-
-def create_rollover(con, name, start_stake, target_odds, target_amount):
-    ts = int(time.time())
-    cur = con.execute(
-        "INSERT INTO rollovers(name,start_stake,target_odds,target_amount,current_step,current_stake,status,created_at,updated_at) VALUES(?,?,?,?,0,?,?,?,?)",
-        (name, start_stake, target_odds, target_amount, start_stake, "active", ts, ts))
-    con.commit()
-    return cur.lastrowid
-
-
-def get_rollover(con, rollover_id):
-    r = con.execute("SELECT * FROM rollovers WHERE id=?", (rollover_id,)).fetchone()
-    return dict(r) if r else None
-
-
-def list_rollovers(con):
-    return [dict(r) for r in con.execute("SELECT * FROM rollovers ORDER BY updated_at DESC")]
-
-
-def rollover_steps(con, rollover_id):
-    return [dict(r) for r in con.execute(
-        "SELECT * FROM rollover_steps WHERE rollover_id=? ORDER BY step", (rollover_id,))]
-
-
-def record_rollover_step(con, rollover_id, odds, result, note=""):
-    """Record a won/lost step and update the rollover state accordingly."""
-    rv = get_rollover(con, rollover_id)
-    if not rv or rv["status"] != "active":
-        return None
-    step = rv["current_step"] + 1
-    stake = rv["current_stake"]
-    payout = round(stake * odds, 2) if result == "won" else 0.0
-    ts = int(time.time())
-    con.execute(
-        "INSERT INTO rollover_steps(rollover_id,step,stake,odds,result,payout,note,played_at) VALUES(?,?,?,?,?,?,?,?)",
-        (rollover_id, step, stake, odds, result, payout, note, ts))
-    if result == "won":
-        new_stake = payout
-        new_status = "won" if rv["target_amount"] and payout >= rv["target_amount"] else "active"
-    else:
-        new_stake = rv["start_stake"]  # restart from initial stake on bust
-        new_status = "bust"
-    con.execute(
-        "UPDATE rollovers SET current_step=?,current_stake=?,status=?,updated_at=? WHERE id=?",
-        (step, new_stake, new_status, ts, rollover_id))
-    con.commit()
-    return {"step": step, "stake": stake, "odds": odds, "result": result, "payout": payout}
-
-
-def restart_rollover(con, rollover_id):
-    """Reset a bust rollover back to active from the starting stake."""
-    rv = get_rollover(con, rollover_id)
-    if not rv:
-        return
-    ts = int(time.time())
-    con.execute(
-        "UPDATE rollovers SET current_step=0,current_stake=start_stake,status='active',updated_at=? WHERE id=?",
-        (ts, rollover_id))
-    con.commit()
-
-
-def delete_rollover(con, rollover_id):
-    con.execute("DELETE FROM rollover_steps WHERE rollover_id=?", (rollover_id,))
-    con.execute("DELETE FROM rollovers WHERE id=?", (rollover_id,))
-    con.commit()
-
-
-def rollover_ladder(start_stake, target_odds, target_amount, max_steps=30):
-    """Generate the full projected ladder from start_stake to target_amount."""
-    rows = []
-    stake = start_stake
-    for step in range(1, max_steps + 1):
-        payout = round(stake * target_odds, 2)
-        rows.append({"step": step, "stake": round(stake, 2), "payout": payout})
-        if target_amount and payout >= target_amount:
-            break
-        stake = payout
-    return rows

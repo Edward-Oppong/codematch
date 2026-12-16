@@ -52,8 +52,12 @@ def test_directory_feeds_league_picker(client):
     assert "League directory saved (1 leagues)" in upload(client, json.dumps(directory))
     html = client.get("/leagues/").get_data(as_text=True)
     assert 'value="sr:tournament:17"' in html
-    html = client.get("/leagues/fetch?tid=sr:tournament:17").get_data(as_text=True)
-    assert "England Premier League" in html and "pcEvents" in html
+    q = client.post("/leagues/queue", data={"tid": "sr:tournament:17", "other_opt": "1"}).get_json()
+    assert q["n"] == 1
+    from app.routes import bridge
+    from app.db import connect
+    job = bridge._job(connect(client.application.config["DB_PATH"]))
+    assert job["label"] == "England Premier League" and "sr:tournament:17" in job["requests"][0]["body"]
 
 
 def test_old_match_links_redirect(client):

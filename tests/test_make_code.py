@@ -37,6 +37,9 @@ def test_make_code_round_trip(client, arsenal):
                 data=json.dumps({"bizCode": 10000, "data": {"shareCode": "ab12cd", "shareURL": "https://x"}}))
     s = client.post(f"/bridge/done?job={job_id}&k={k}", headers=SB).get_json()
     assert s["summary"] == "Booking code AB12CD made on SportyBet."
+    from app import store
+    from app.db import connect
+    assert store.is_made(connect(client.application.config["DB_PATH"]), "AB12CD")      # not audited again
 
 
 def test_make_code_failures_are_explained(client):

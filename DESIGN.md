@@ -106,19 +106,21 @@ sequenceDiagram
 
 All design tokens are defined on `:root` and automatically adapt between Light Mode (Chalk White) and Dark Mode (Night Pitch). Every combination passes **WCAG AA (4.5:1)** with primary reading text exceeding **WCAG AAA (7:1)**.
 
-### Core Interface Tokens
+### Core Interface Tokens (v6.2 Nordic Alabaster & Emerald Ledger)
 
-| Token | Swatch | Light Hex | Dark Hex | RGB (Light) | Semantic Usage |
-|---|:---:|---|---|---|---|
-| `--paper` | ⬜ | `#f2f4f1` | `#121815` | `rgb(242, 244, 241)` | Canvas background (chalk white / pitch night) |
-| `--surface` | ◽ | `#ffffff` | `#1a221e` | `rgb(255, 255, 255)` | Elevated cards, tables, forms, hero containers |
-| `--ink` | ⬛ | `#16211c` | `#e6ebe7` | `rgb(22, 33, 28)` | Primary typography, active navigation pills |
-| `--ink-2` | ◾ | `#4a5650` | `#a3aea8` | `rgb(74, 86, 80)` | Secondary labels, table headers, captions |
-| `--rule` | ➖ | `#dde2dc` | `#2a3530` | `rgb(221, 226, 220)` | Structural borders, hairline dividers |
-| `--accent` | 🟩 | `#1f6b4a` | `#6fcf9f` | `rgb(31, 107, 74)` | Brand primary, action buttons, win indicators |
-| `--accent-soft` | 🟢 | `#e2efe7` | `#1f3a2d` | `rgb(226, 239, 231)` | Active state highlights, badge tints, hover states |
-| `--sel` | 🟨 | `#f1e08a` | `#4a4220` | `rgb(241, 224, 138)` | Selected market row highlight (warm gold) |
-| `--danger` | 🟥 | `#a33a2b` | `#f29a8c` | `rgb(163, 58, 43)` | Destructive actions, toxic accumulators, loss pills |
+| Token | Swatch | Light Hex | Dark Hex | Semantic Usage |
+|---|:---:|---|---|---|
+| `--paper` | ⬜ | `#F7F8F6` | `#0B110E` | Airy canvas background (warm alabaster / deep pitch slate) |
+| `--surface` | ◽ | `#FFFFFF` | `#131C18` | Elevated cards, tables, forms, hero containers |
+| `--surface-subtle` | ▫️ | `#F0F3F0` | `#18231E` | Recessed table headers, filter wells, neutral telemetry pills |
+| `--ink` | ⬛ | `#111C17` | `#ECF1EE` | Primary typography (`>14:1` contrast) |
+| `--ink-2` | ◾ | `#52615A` | `#96A69E` | Secondary labels, captions, neutral chips (`>5.8:1` AA) |
+| `--rule` | ➖ | `#E3E7E3` | `#212E28` | Hairline structural borders |
+| `--accent` | 🟩 | `#0D7A53` | `#34D399` | Brand primary emerald-pine, action buttons, win indicators |
+| `--accent-soft` | 🟢 | `#E4F3EC` | `#123326` | Active navigation, better-odds callout, hover tints |
+| `--info` / `--info-bg` | 🟦 | `#1D5A96` / `#E9F1FA` | `#60A5FA` / `#13263B` | Consensus / contextual info telemetry pill |
+| `--sel` | 🟨 | `#F6E79C` | `#3D3518` | Selected market row highlight |
+| `--high` / `--high-bg` | 🟥 | `#C0362C` / `#FCE9E7` | `#F87171` / `#331817` | Trap alerts, Grade D/F warnings, loss pills |
 
 ---
 

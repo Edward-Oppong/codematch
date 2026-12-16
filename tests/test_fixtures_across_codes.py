@@ -48,7 +48,7 @@ def test_twenty_codes(client, arsenal):
     html = client.get("/codes/fixtures?use=common&n=3").get_data(as_text=True)
     assert "Together (3 legs)" in html
     t = time.time()
-    assert client.get("/").status_code == 200               # 190 code pairs compared
+    assert client.get("/codes").status_code == 200               # 190 code pairs compared
     assert time.time() - t < 3
 
 

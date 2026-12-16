@@ -134,9 +134,7 @@ def test_reasoning_integrated_in_routes(client, app, arsenal):
 
     # Parlay Builder
     r_parlay = client.get("/leagues/parlay?strat=target")
-    assert r_parlay.status_code == 200
-    p_html = r_parlay.get_data(as_text=True)
-    assert "Custom Parlay Builder" in p_html
+    assert r_parlay.status_code == 302 and "/build" in r_parlay.headers["Location"]
 
     # Models page without CSVs still shows SportyBet-Native Reasoned Picks
     r_models = client.get("/models/")

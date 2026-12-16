@@ -114,9 +114,10 @@ def create_app(config=None):
         from . import store
         from .db import get_db
         st = store.settings(get_db())
-        return {"button_used": bool(st.get("bridge_used")), "button_outdated": bool(st.get("button_outdated"))}
+        return {"button_used": bool(st.get("bridge_used")), "button_outdated": bool(st.get("button_outdated")),
+                "advanced": True}
 
-    from .routes import basketball, bridge, codes, games, imports, leagues, models, results, rollover
-    for bp in (codes.bp, leagues.bp, basketball.bp, games.bp, results.bp, imports.bp, bridge.bp, rollover.bp, models.bp):
+    from .routes import basketball, bridge, codes, games, imports, leagues, models, results, simple
+    for bp in (codes.bp, leagues.bp, basketball.bp, games.bp, results.bp, imports.bp, bridge.bp, models.bp, simple.bp):
         app.register_blueprint(bp)
     return app

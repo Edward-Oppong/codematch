@@ -135,10 +135,8 @@ def test_basketball_empty_pages_load(client):
         "/basketball/",
         "/basketball/?mode=screen",
         "/basketball/singles",
-        "/basketball/parlay",
         "/basketball/games",
         "/basketball/steam",
-        "/basketball/fetch?tid=sr:tournament:132",
         "/basketball/sr:tournament:132",
     ):
         r = client.get(url)
@@ -187,8 +185,8 @@ def test_outright_events_import_populates_basketball_leagues(client):
     html = client.get("/basketball/").get_data(as_text=True)
     assert "Euroleague 26/27" in html and "NBA 26/27" in html
 
-    fetch_html = client.get("/basketball/fetch?tid=sr:tournament:132").get_data(as_text=True)
-    assert "sr:sport:2" in fetch_html and "pcEvents" in fetch_html
+    old = client.get("/basketball/fetch?tid=sr:tournament:132")      # the console-code page is gone: it sends you back
+    assert old.status_code == 302 and old.headers["Location"].endswith("/basketball/")
 
     q = client.post("/basketball/queue", data={"tid": "sr:tournament:132"})
     assert q.status_code == 200 and q.get_json()["n"] == 1
@@ -298,8 +296,8 @@ def test_basketball_routes_end_to_end_and_football_isolation(client, arsenal):
     scr_html = client.get(f"/basketball/?mode=screen&start={d}&end={d}").get_data(as_text=True)
     assert "Winner &amp; Moneyline" in scr_html and "Boston Celtics" in scr_html
 
-    par_html = client.get("/basketball/parlay?target_odds=2.0").get_data(as_text=True)
-    assert "Boston Celtics v Los Angeles Lakers" in par_html
+    par = client.get("/basketball/parlay?target_odds=2.0")           # the parlay builder lives in Build a slip now
+    assert par.status_code == 302 and "/build" in par.headers["Location"]
 
     lg_html = client.get("/basketball/sr:tournament:132").get_data(as_text=True)
     assert "Boston Celtics v Los Angeles Lakers" in lg_html and "1.45" in lg_html

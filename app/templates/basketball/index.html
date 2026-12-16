@@ -2,6 +2,7 @@
 {% import "_macros.html" as m with context %}
 {% block title %}Basketball Leagues · CodeMatch{% endblock %}
 {% block body %}
+{{ m.sport_switch("bb") }}
 {{ m.basketball_flow_tracker(1) }}
 
 <h1>Basketball Leagues &amp; One Pick per Game</h1>
@@ -177,8 +178,8 @@ Each game's pick is its {{ 'most likely' if f.by == 'prob' else 'smallest-margin
   <div class="cols">{% for t in c.tournaments %}<label class="pick" data-text="{{ c.name }} {{ t.name }}"><input type="checkbox" name="tid" value="{{ t.id }}"><span>{{ t.name }}{% if t.id in new_ids %} <b class="good small">new</b>{% endif %}</span><em>{{ t.eventSize or '' }}</em></label>{% endfor %}</div></div>{% endfor %}
   </details>
   <div class="fetch" style="margin-top:14px;">
+    <label class="muted small" style="display:block;margin:6px 0"><input type="hidden" name="other_opt" value="1"><input type="checkbox" name="other_sport" value="1" checked> Also refresh my football leagues in the same trip</label>
     <button type="button" data-cm-queue="{{ url_for('basketball.queue') }}">Fetch the ticked leagues with the CodeMatch button</button>
-    <button class="secondary" style="margin-left:8px;">Or get console code for them instead</button>
     <div class="cm-status muted" aria-live="polite" style="margin-top:6px;">Opens SportyBet in a new tab; then click <b>CodeMatch</b> in your bookmarks bar there.</div>
   </div>
 </form>
