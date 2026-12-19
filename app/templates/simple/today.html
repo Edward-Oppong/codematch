@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% import "simple/_parts.html" as s with context %}
+{% block title %}Today · CodeMatch{% endblock %}
+{% block body %}
+{{ m.quant_pipeline(1) }}
+<h1>Today</h1>
+{% set keep = {'sport': sport, 'mode': mode, 'days': days} %}
+<div class="switches">
+  {{ s.switch('sport', [('fb', 'Football'), ('bb', 'Basketball')], sport, keep) }}
+  {{ s.switch('mode', modes.items()|list, mode, keep) }}
+  {{ s.switch('days', [('today', 'Today'), ('tomorrow', 'Tomorrow'), ('3', '3 days')], days, keep) }}
+</div>
+<div class="q-rule-banner">
+  <span><span class="q-rule-label">Note</span> &nbsp;{{ 'Safer picks win more often and pay less.' if mode == 'safe' else 'These pay more and lose more often.' }} Chances are SportyBet's own; every bet carries margin.</span>
+  <span class="small"><a href="{{ url_for('leagues.singles') }}">Football value singles</a> · <a href="{{ url_for('basketball.singles') }}">Basketball value singles</a> · <a href="{{ url_for('leagues.index', mode='screen') }}">Choose the bet, find the teams</a></span>
+</div>
+
+{% if refresh %}
+<div class="fetch refresh">
+  <button type="button" class="secondary" data-cm-job='{{ refresh.requests|tojson }}' data-label="Refresh odds">Refresh odds</button>
+  <span class="cm-status muted small" aria-live="polite">Updated {{ oldest|ago }}</span>
+</div>
+{% endif %}
+
+{% if cards %}
+<form class="picker" onsubmit="return false">
+  {{ s.tickbar() }}
+  <div class="picks">{% for c in cards %}
+    <div>{{ s.pick_card(c) }}
+    {% if c.alt %}<p class="small muted alt">{{ 'Pays more' if other == 'pays' else 'Safer' }} on this game: {{ c.alt.say }} at {{ '%.2f'|format(c.alt.odds) }}</p>{% endif %}</div>
+  {% endfor %}</div>
+  {% if held %}<p class="muted small">Held back before showing: {{ held }}.</p>{% endif %}
+  {% if skipped %}<p class="muted small">{{ skipped }} other game{{ 's' if skipped != 1 }} had nothing we'd suggest.</p>{% endif %}
+  {{ m.make_bar() }}
+</form>
+{% elif n_games %}
+<p>No game has a pick we'd suggest in this setting. Try {{ 'Pays more' if mode == 'safe' else 'Safer' }} or more days.</p>
+{% else %}
+<div class="q-box">
+  <p><b>No upcoming games yet.</b></p>
+  <p class="muted">Add the leagues you follow and fetch their games.</p>
+  <p><a class="button" href="{{ url_for('leagues.index', sport=sport) }}">Add leagues</a></p>
+</div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,687 @@
+"""The link between the CodeMatch bookmark button on sportybet.com and this app.
+
+1. A page in the app queues what to fetch (POST /bridge/queue, from the app itself).
+2. On sportybet.com the user clicks the bookmark button. It reads the queue (GET /bridge/job), fetches each item
+   with the user's own SportyBet session, posts each response here (POST /bridge/import) and finishes with
+   POST /bridge/done.
+3. The app page watches GET /bridge/status and shows what was imported.
+
+Only the bookmark button can use steps 2: every call must carry this app's secret key and come from a
+sportybet.com page. Responses go through the same importer as uploaded files.
+"""
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import threading
+import time
+
+from flask import Blueprint, abort, current_app, jsonify, request, url_for
+
+from .. import store
+from ..db import get_db
+from ..sources.sportybet import importer
+
+bp = Blueprint("bridge", __name__, url_prefix="/bridge")
+SPORTYBET = re.compile(r"^https://([a-z0-9-]+\.)*sportybet\.com$")
+_KEY_LOCK = threading.Lock()
+
+
+def is_key_pinned() -> bool:
+    return bool((os.environ.get("CODEMATCH_BRIDGE_KEY") or "").strip())
+
+
+def key(con):
+    """This app's secret key for the bookmark button.
+
+    Uses CODEMATCH_BRIDGE_KEY if set in environment (recommended on Render/ephemeral hosts so
+    restarts never invalidate the bookmark), then the DB-stored key, then a deterministic key
+    derived from CODEMATCH_SECRET when customized, and finally a single atomic random key.
+    """
+    env_key = (os.environ.get("CODEMATCH_BRIDGE_KEY") or "").strip()
+    if env_key:
+        return env_key
+    k = store.settings(con).get("bridge_key")
+    if k:
+        return k
+    with _KEY_LOCK:
+        con.execute("BEGIN IMMEDIATE")
+        try:
+            k = store.settings(con).get("bridge_key")
+            if not k:
+                env_secret = (os.environ.get("CODEMATCH_SECRET") or "").strip()
+                if env_secret and env_secret != "dev-only-change-me":
+                    digest = hmac.new(env_secret.encode("utf-8"), b"codematch-bridge-key", hashlib.sha256).hexdigest()
+                    k = digest[:24]
+                else:
+                    k = secrets.token_urlsafe(18)
+                store.save_settings(con, bridge_key=k)
+            return k
+        except Exception:
+            con.rollback()
+            raise
+
+
+@bp.after_request
+def cors(resp):
+    origin = request.headers.get("Origin", "")
+    if SPORTYBET.match(origin) or origin in ("null", ""):
+        resp.headers["Access-Control-Allow-Origin"] = origin if origin and origin != "null" else "*"
+        resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+        req_headers = request.headers.get("Access-Control-Request-Headers", "content-type")
+        resp.headers["Access-Control-Allow-Headers"] = req_headers or "content-type"
+        resp.headers["Access-Control-Allow-Private-Network"] = "true"     # Chrome's local-network check
+        resp.headers["Access-Control-Max-Age"] = "600"
+    resp.headers["Vary"] = "Origin"
+    return resp
+
+
+@bp.errorhandler(403)
+def forbidden(e):
+    return jsonify({"error": "Forbidden: call must originate from sportybet.com with a valid key"}), 403
+
+
+@bp.errorhandler(400)
+def bad_request(e):
+    return jsonify({"error": "Bad request"}), 400
+
+
+@bp.errorhandler(500)
+def server_error(e):
+    return jsonify({"error": "Server error"}), 500
+
+
+def _from_button(con):
+    """The call must come from a sportybet.com page and carry the key."""
+    if not SPORTYBET.match(request.headers.get("Origin", "")):
+        abort(403)
+    if not hmac.compare_digest(request.args.get("k", ""), key(con)):
+        abort(403)
+
+
+def _from_app():
+    """Calls that change the queue must come from this app's own pages."""
+    origin = request.headers.get("Origin")
+    if origin and origin.rstrip("/") != request.host_url.rstrip("/"):
+        abort(403)
+
+
+_JOB_LOCK = threading.Lock()
+
+
+def _job(con):
+    r = store.get_blob(con, "bridge_job")
+    return r[0] if r else None
+
+
+def _save(con, job):
+    store.put_blob(con, "bridge_job", "meta", job)
+
+
+def _update_job(con, job_id, fn):
+    """Atomically read-modify-write bridge_job so concurrent bookmarklet workers (C=4) never clobber
+    each other's fetched/msgs/received updates."""
+    with _JOB_LOCK:
+        con.execute("BEGIN IMMEDIATE")
+        try:
+            j = _current_or_adhoc(con, job_id)
+            res = fn(j)
+            _save(con, j)
+            return j, res
+        except Exception:
+            con.rollback()
+            raise
+
+
+MAX_FOLLOW = 60      # games fetched after a Code Hub list, at most (1.5 s each)
+
+
+def make_job(con, label, requests_, check=None, follow=None):
+    """Queue a fetch for the bookmark button. Only sportybet.com addresses are ever queued. Returns the job, or
+    None when there's nothing to fetch. check: the picks of a code being made, with the odds they had when it was
+    built, to compare with the odds fetched just before making it."""
+    reqs = [r for r in requests_ or [] if isinstance(r, dict) and str(r.get("url", "")).startswith(
+        "https://www.sportybet.com/")]
+    if not reqs:
+        return None
+    job = {"id": secrets.token_hex(6), "label": str(label or "")[:120], "requests": reqs,
+           "created": int(time.time()), "status": "waiting", "received": 0, "failed": 0, "msgs": []}
+    if check:
+        job["check"] = check
+    if follow:
+        job["follow"] = follow
+    _save(con, job)
+    return job
+
+
+def _follow_hub(con, j, text):
+    """After a Code Hub list arrives, the games in its codes that aren't fully imported yet and haven't started,
+    as more requests for the button to run in the same trip."""
+    from ..sources.sportybet import snippets
+    from ..sources.sportybet.parse import classify, parse_hub
+    from . import now_ms
+    try:
+        obj = json.loads(text, strict=False)
+    except ValueError:
+        return []
+    if classify(obj) != "hub":
+        return []
+    queued = set(j.setdefault("followed", []))
+    games = {}
+    for c in parse_hub(obj)[0]:
+        for l in c["sels"]:
+            if (l["start_ms"] or 0) > now_ms() and l["event_id"] not in queued:
+                games.setdefault(l["event_id"], l["match"])
+    if not games:
+        return []
+    full = {r["event_id"] for r in con.execute(
+        f"SELECT event_id FROM events WHERE n_markets >= 100 AND event_id IN ({','.join('?' * len(games))})",
+        list(games))}
+    room = MAX_FOLLOW - len(queued)
+    todo = [(e, m) for e, m in games.items() if e not in full][:max(0, room)]
+    if not todo:
+        return []
+    add = snippets.events_snippet(todo).requests
+    j["followed"] = list(queued | {e for e, _ in todo})
+    j["requests"] += add
+    return add
+
+
+@bp.post("/queue")
+def queue():
+    _from_app()
+    body = request.get_json(silent=True) or {}
+    job = make_job(get_db(), body.get("label"), body.get("requests"))
+    if not job:
+        return jsonify(error="nothing to fetch"), 400
+    return jsonify(id=job["id"], n=len(job["requests"]))
+
+
+def _token_exp(token: str) -> int | None:
+    """Extract unix expiry timestamp from Sportradar token `exp=12345~hmac=...`, if present."""
+    m = re.search(r"(?:^|~)exp=(\d+)", token or "")
+    return int(m.group(1)) if m else None
+
+
+def _save_sr_token(con, token: str):
+    token = (token or "").strip()
+    if not token:
+        return
+    now = int(time.time())
+    exp = _token_exp(token)
+    if exp is not None and exp <= now + 15:
+        return
+    store.put_blob(con, "sr_token", "meta", {"token": token, "exp": exp, "ts": now})
+
+
+def _get_sr_token(con) -> str:
+    row = store.get_blob(con, "sr_token")
+    if not row or not isinstance(row[0], dict):
+        return ""
+    data = row[0]
+    token = (data.get("token") or "").strip()
+    if not token:
+        return ""
+    now = int(time.time())
+    exp = data.get("exp")
+    if exp is not None:
+        return token if int(exp) > now + 30 else ""
+    ts = int(data.get("ts") or 0)
+    return token if (now - ts) < 540 else ""
+
+
+@bp.get("/job")
+def job():
+    con = get_db()
+    _from_button(con)
+    from ..sources.sportybet.snippets import BUTTON_VERSION
+    outdated = request.args.get("v") != BUTTON_VERSION
+    if outdated != bool(store.settings(con).get("button_outdated")):
+        store.save_settings(con, button_outdated=outdated)
+    srt = (request.args.get("srt") or "").strip()
+    if srt:
+        _save_sr_token(con, srt)
+    sr_token = srt or _get_sr_token(con)
+    j = _job(con)
+    if not j or j["status"] != "waiting" or time.time() - j["created"] > 3600:
+        return jsonify(requests=[], sr_token=sr_token,
+                       message="nothing queued. In CodeMatch, press a \"Fetch with the CodeMatch "
+                               "button\" button first, or open a match page here and click again.")
+    j["status"] = "fetching"
+    _save(con, j)
+    return jsonify(id=j["id"], requests=j["requests"], sr_token=sr_token)
+
+
+def _current_or_adhoc(con, job_id):
+    j = _job(con)
+    if j and job_id and j["id"] == job_id:
+        return j
+    if j and j["id"] == "adhoc" and j["status"] == "fetching":
+        return j
+    # the button fetched the match page it was clicked on, with nothing queued
+    j = {"id": "adhoc", "label": "a match page", "requests": [], "created": int(time.time()), "status": "fetching",
+         "received": 0, "failed": 0, "msgs": []}
+    _save(con, j)
+    return j
+
+
+def _made_or_why(j, text, msgs):
+    """In a make-a-code trip: note which games arrived (for the odds check), and recognise SportyBet's answer to
+    the make request, whether it holds just the new code or the whole code with its picks. Anything else it answers
+    is kept (the start of it), so the page can show what SportyBet said."""
+    try:
+        obj = json.loads(text, strict=False)
+    except ValueError:
+        obj = None
+    data = obj.get("data") if isinstance(obj, dict) else None
+    if isinstance(data, dict) and data.get("eventId"):
+        j.setdefault("fetched", []).append(data["eventId"])
+        return []
+    code = (data.get("shareCode") or data.get("code")) if isinstance(data, dict) else None
+    if isinstance(obj, dict) and obj.get("bizCode") in (None, 10000) and isinstance(code, str) and code.strip():
+        code = code.strip().upper()
+        from ..db import get_db
+        store.mark_made(get_db(), code)          # made by CodeMatch, so the Audit and Code Surgeon skip it
+        if any(ok and m.startswith(f"Booking code {code} made") for ok, m in j["msgs"] + [list(x) for x in msgs]):
+            return []
+        return [(True, f"Booking code {code} made on SportyBet. It's checked before it's made, so it's tracked under My results, not audited again.")]
+    if any(not ok for ok, _ in msgs):
+        return []                            # the importer already said what went wrong
+    answer = " ".join(text.split())[:300]
+    return [(False, f"SportyBet's answer wasn't a booking code: {answer}" if answer else
+                    "SportyBet answered with nothing.")]
+
+
+GISMO_BASE = "https://lmt.fn.sportradar.com/common/en/Etc:UTC/gismo"
+_SR_STALE_SECS = 86400   # re-fetch team form if older than 24 h
+_SR_LIVE_STALE_SECS = 60 # re-fetch live telemetry if older than 60 s
+_SR_LEAGUE_CAP = 40      # max upcoming games per league response to auto-queue stats for
+
+
+def _q_sr(add: list[dict], already: set[str], label: str, url: str):
+    if url not in already:
+        already.add(url)
+        add.append({"label": label, "url": url, "sr_gismo": True})
+
+
+def _sr_queue_football_extras(con, mid_num: str | None, sid, sides, sport_id, now: int, already: set[str], add: list[dict], start_ms: int | None = None):
+    """Queue season stats, team discipline/scoring, usual lineups, match info/funfacts, and live/confirmed squads."""
+    if int(sport_id or 1) != 1:
+        return
+    if sid:
+        sid_s = str(sid)
+        row = con.execute("SELECT fetched_at FROM season_team_stats WHERE season_id=? LIMIT 1", (sid_s,)).fetchone()
+        if not row or now - (row[0] or 0) >= _SR_STALE_SECS:
+            _q_sr(add, already, f"season stats: {sid_s}", f"{GISMO_BASE}/stats_season_uniqueteamstats/{sid_s}")
+        ou_row = con.execute("SELECT fetched_at FROM season_overunder_cache WHERE season_id=? LIMIT 1", (sid_s,)).fetchone()
+        if not ou_row or now - (ou_row[0] or 0) >= _SR_STALE_SECS:
+            _q_sr(add, already, f"season O/U: {sid_s}", f"{GISMO_BASE}/stats_season_overunder/{sid_s}")
+        tg_row = con.execute("SELECT fetched_at FROM season_topscorers WHERE season_id=? LIMIT 1", (sid_s,)).fetchone()
+        if not tg_row or now - (tg_row[0] or 0) >= _SR_STALE_SECS:
+            _q_sr(add, already, f"top scorers: {sid_s}", f"{GISMO_BASE}/stats_season_topgoals/{sid_s}")
+
+        for side in sides:
+            tid = side.get("team_id")
+            if not tid:
+                continue
+            tname = side.get("mediumname") or side.get("name") or tid
+            lu_row = con.execute(
+                "SELECT fetched_at FROM team_lineup_cache WHERE team_id=? AND season_id=? LIMIT 1",
+                (tid, sid_s),
+            ).fetchone()
+            if not lu_row or now - (lu_row[0] or 0) >= _SR_STALE_SECS:
+                _q_sr(add, already, f"lineup: {tname}", f"{GISMO_BASE}/stats_team_usuallineup/{tid}/{sid_s}")
+            disc_row = con.execute(
+                "SELECT fetched_at FROM team_discipline_scoring WHERE team_id=? AND season_id=? AND kind='discipline' LIMIT 1",
+                (tid, sid_s),
+            ).fetchone()
+            if not disc_row or now - (disc_row[0] or 0) >= _SR_STALE_SECS:
+                _q_sr(add, already, f"cards/disc: {tname}", f"{GISMO_BASE}/stats_season_teamdisciplinary/{sid_s}/{tid}")
+            sc_row = con.execute(
+                "SELECT fetched_at FROM team_discipline_scoring WHERE team_id=? AND season_id=? AND kind='scoring_conceding' LIMIT 1",
+                (tid, sid_s),
+            ).fetchone()
+            if not sc_row or now - (sc_row[0] or 0) >= _SR_STALE_SECS:
+                _q_sr(add, already, f"scoring profile: {tname}", f"{GISMO_BASE}/stats_season_teamscoringconceding/{sid_s}/{tid}/-1")
+
+    if mid_num and str(mid_num).isdigit():
+        m_int = int(mid_num)
+        intel = con.execute(
+            "SELECT fetched_at, info_json, funfacts_json, squads_json, live_json, timeline_json, situation_json FROM match_intel_cache WHERE match_id=? LIMIT 1",
+            (m_int,),
+        ).fetchone()
+        fetched_at = (intel["fetched_at"] or 0) if intel else 0
+        if not intel or not intel["info_json"] or now - fetched_at >= _SR_STALE_SECS:
+            _q_sr(add, already, f"match info: {mid_num}", f"{GISMO_BASE}/match_info/{mid_num}")
+        if not intel or not intel["funfacts_json"] or now - fetched_at >= _SR_STALE_SECS:
+            _q_sr(add, already, f"fun facts: {mid_num}", f"{GISMO_BASE}/match_funfacts/{mid_num}")
+
+        if start_ms is None:
+            ev_r = con.execute("SELECT start_ms FROM events WHERE event_id=? LIMIT 1", (f"sr:match:{mid_num}",)).fetchone()
+            start_ms = ev_r["start_ms"] if ev_r else None
+        if start_ms:
+            now_ms = now * 1000
+            near_ko = (now_ms - 10800_000) <= start_ms <= (now_ms + 9000_000)
+            is_live = (now_ms - 10800_000) <= start_ms <= now_ms
+            if near_ko and (not intel or not intel["squads_json"] or now - fetched_at >= 600):
+                _q_sr(add, already, f"confirmed XI: {mid_num}", f"{GISMO_BASE}/match_squads/{mid_num}")
+            if is_live and (not intel or not intel["live_json"] or now - fetched_at >= _SR_LIVE_STALE_SECS):
+                _q_sr(add, already, f"live stats: {mid_num}", f"{GISMO_BASE}/match_detailsextended/{mid_num}")
+                _q_sr(add, already, f"live timeline: {mid_num}", f"{GISMO_BASE}/match_timeline/{mid_num}")
+                _q_sr(add, already, f"live momentum: {mid_num}", f"{GISMO_BASE}/stats_match_situation/{mid_num}")
+
+
+def _sr_queue_cached_match_extras(con, mid_num: str, now: int, already: set[str], add: list[dict], start_ms: int | None = None):
+    """If sr_match:<mid_num> metadata is already stored, queue stale/missing H2H, standings, and extras."""
+    blob = store.get_blob(con, f"sr_match:{mid_num}")
+    if not blob or not isinstance(blob[0], dict):
+        return
+    meta = blob[0]
+    h = meta.get("home") or {}
+    a = meta.get("away") or {}
+    h_id, a_id = h.get("team_id"), a.get("team_id")
+    if h_id and a_id:
+        h2h_row = con.execute(
+            "SELECT fetched_at FROM h2h_cache WHERE pair_key IN (?, ?) LIMIT 1",
+            (f"{h_id}_{a_id}", f"{a_id}_{h_id}"),
+        ).fetchone()
+        if not h2h_row or now - (h2h_row[0] or 0) >= _SR_STALE_SECS:
+            _q_sr(add, already, f"h2h: {h.get('name', h_id)} vs {a.get('name', a_id)}", f"{GISMO_BASE}/stats_versus_recent/{h_id}/{a_id}")
+    sid = meta.get("season_id")
+    if sid:
+        st_row = con.execute("SELECT fetched_at FROM league_standings WHERE tournament_id=? LIMIT 1", (str(sid),)).fetchone()
+        if not st_row or now - (st_row[0] or 0) >= _SR_STALE_SECS:
+            _q_sr(add, already, f"standings: season {sid}", f"{GISMO_BASE}/season_livetable/{sid}")
+    _sr_queue_football_extras(con, mid_num, sid, (h, a), meta.get("sport_id"), now, already, add, start_ms=start_ms)
+
+
+def _sr_queue_event_dict(con, data: dict, now: int, already: set[str], add: list[dict]):
+    """Queue missing/stale Sportradar form or match_stats for one SportyBet event dict."""
+    home = (data.get("homeTeamName") or "").strip()
+    away = (data.get("awayTeamName") or "").strip()
+    if not home or not away:
+        return
+
+    need_match_stats = False
+    for team_name in (home, away):
+        row = con.execute(
+            "SELECT team_id, fetched_at FROM team_form_cache WHERE team_name=? COLLATE NOCASE LIMIT 1",
+            (team_name,),
+        ).fetchone()
+        if not row:
+            need_match_stats = True
+            continue
+        team_id = row[0]
+        fetched_at = row[1] or 0
+        if now - fetched_at < _SR_STALE_SECS:
+            continue       # fresh enough
+        url = f"{GISMO_BASE}/stats_team_lastx/{team_id}"
+        if url not in already:
+            already.add(url)
+            add.append({"label": f"form: {team_name}", "url": url, "sr_gismo": True})
+
+    eid = str(data.get("eventId") or "")
+    if eid.startswith("sr:match:"):
+        mid_num = eid.split(":")[-1]
+        if mid_num.isdigit():
+            if need_match_stats:
+                url = f"{GISMO_BASE}/stats_match_stats/{mid_num}"
+                if url not in already:
+                    already.add(url)
+                    add.append({"label": f"match stats: {home} v {away}", "url": url, "sr_gismo": True})
+            else:
+                _sr_queue_cached_match_extras(con, mid_num, now, already, add, start_ms=data.get("estimateStartTime"))
+
+
+def _sr_add_for_event(con, text, j):
+    """When a SportyBet game, league list, or stats_match_stats response arrives, return Sportradar GISMO
+    stats URLs for teams/H2H/standings whose data is missing or stale (> 24 h). Marked sr_gismo=True so the
+    bookmarklet can inject the session token automatically. Never returns URLs already queued this trip."""
+    try:
+        obj = json.loads(text, strict=False)
+    except ValueError:
+        return []
+
+    already = {r["url"] for r in j.get("requests", [])} | set(j.get("sr_queued", []))
+    now = int(time.time())
+    add: list[dict] = []
+
+    # Case 1: stats_match_stats arrived -> we now have exact team_ids & season_id!
+    from ..sources.sportradar import parser as sr_parser
+    if sr_parser.classify(obj) == "match_stats":
+        parsed = sr_parser.parse_match_stats(obj)
+        if not parsed:
+            return []
+        for side in (parsed["home"], parsed["away"]):
+            tid = side["team_id"]
+            row = con.execute("SELECT fetched_at FROM team_form_cache WHERE team_id=? LIMIT 1", (tid,)).fetchone()
+            if not row or now - (row[0] or 0) >= _SR_STALE_SECS:
+                url = f"{GISMO_BASE}/stats_team_lastx/{tid}"
+                if url not in already:
+                    already.add(url)
+                    add.append({"label": f"form: {side['mediumname']}", "url": url, "sr_gismo": True})
+        h_id, a_id = parsed["home"]["team_id"], parsed["away"]["team_id"]
+        h2h_row = con.execute(
+            "SELECT fetched_at FROM h2h_cache WHERE pair_key IN (?, ?) LIMIT 1",
+            (f"{h_id}_{a_id}", f"{a_id}_{h_id}"),
+        ).fetchone()
+        if not h2h_row or now - (h2h_row[0] or 0) >= _SR_STALE_SECS:
+            url = f"{GISMO_BASE}/stats_versus_recent/{h_id}/{a_id}"
+            if url not in already:
+                already.add(url)
+                add.append({"label": f"h2h: {parsed['home']['name']} vs {parsed['away']['name']}", "url": url, "sr_gismo": True})
+        sid = parsed.get("season_id")
+        if sid:
+            st_row = con.execute("SELECT fetched_at FROM league_standings WHERE tournament_id=? LIMIT 1", (str(sid),)).fetchone()
+            if not st_row or now - (st_row[0] or 0) >= _SR_STALE_SECS:
+                _q_sr(add, already, f"standings: season {sid}", f"{GISMO_BASE}/season_livetable/{sid}")
+        _sr_queue_football_extras(
+            con, parsed.get("match_id"), sid,
+            (parsed["home"], parsed["away"]), parsed.get("sport_id"),
+            now, already, add,
+        )
+        return add
+
+    data = obj.get("data") if isinstance(obj, dict) else None
+
+    # Case 2: SportyBet single event arrived
+    if isinstance(data, dict) and "eventId" in data and "markets" in data:
+        _sr_queue_event_dict(con, data, now, already, add)
+        return add
+
+    # Case 3: SportyBet league list (pcEvents) arrived -> queue stats for upcoming games in the league
+    if isinstance(data, list):
+        cutoff_ms = (now - 3600) * 1000
+        seen_events = 0
+        for lg in data:
+            if not isinstance(lg, dict) or "events" not in lg:
+                continue
+            for ev in lg.get("events") or []:
+                if not isinstance(ev, dict) or "eventId" not in ev:
+                    continue
+                est = ev.get("estimateStartTime")
+                if est is not None and est < cutoff_ms:
+                    continue
+                _sr_queue_event_dict(con, ev, now, already, add)
+                seen_events += 1
+                if seen_events >= _SR_LEAGUE_CAP:
+                    return add
+        return add
+
+    return []
+
+
+@bp.post("/import")
+def import_one():
+    con = get_db()
+    _from_button(con)
+    job_id = request.args.get("job")
+    srt = (request.args.get("srt") or "").strip()
+    if srt:
+        _save_sr_token(con, srt)
+    refused = request.args.get("refused")
+    if refused:
+        # SportyBet refused this request; keep its status and the start of its answer, so it can be fixed
+        answer = " ".join(request.get_data(as_text=True).split())[:200]
+        msg = [False, f"SportyBet refused \"{request.args.get('label', '')[:80]}\" (HTTP {refused[:3]})"
+                      + (f": {answer}" if answer else ".")]
+        _update_job(con, job_id, lambda j: j["msgs"].append(msg))
+        return jsonify(ok=False)
+    text = request.get_data(as_text=True)
+    msgs = importer.import_text(con, text)
+
+    def apply(j):
+        nonlocal msgs
+        if j.get("check"):
+            generic = "isn't a response type the app uses"
+            extra = _made_or_why(j, text, [m for m in msgs if generic not in m[1]])
+            if extra:                            # SportyBet's own answer says more than "not a response type"
+                msgs = [m for m in msgs if generic not in m[1]] + extra
+        add = _follow_hub(con, j, text) if j.get("follow") == "hub_games" else []
+        if add:
+            j["msgs"].append([True, f"Fetching the {len(add)} games in these codes too, for their full odds"])
+        # Auto-queue missing/stale Sportradar stats for the just-imported game(s)
+        sr_add = _sr_add_for_event(con, text, j)
+        if sr_add:
+            queued = j.setdefault("sr_queued", [])
+            for item in sr_add:
+                if item["url"] not in queued:
+                    queued.append(item["url"])
+            add = add + sr_add
+        is_sr = bool(msgs) and all(m[1].startswith("Sportradar ") for m in msgs)
+        if is_sr:
+            j["sr_received"] = j.get("sr_received", 0) + 1
+        else:
+            j["received"] += 1
+        j["msgs"] += [list(m) for m in msgs]
+        return add
+
+    _, add = _update_job(con, job_id, apply)
+    return jsonify(ok=all(ok for ok, _ in msgs), add=add, sr_token=_get_sr_token(con))
+
+
+@bp.post("/done")
+def done():
+    con = get_db()
+    _from_button(con)
+    job_id = request.args.get("job")
+    failed = request.args.get("failed")
+
+    def finish(j):
+        try:
+            j["failed"] = int(failed or 0)
+        except ValueError:
+            pass
+        j["status"] = "done"
+        j["finished"] = int(time.time())
+
+    j, _ = _update_job(con, job_id, finish)
+    store.save_settings(con, bridge_used=True)
+    return jsonify(summary=summary(j))
+
+
+def made_codes(j):
+    """The booking codes SportyBet made in this trip, in the order it made them."""
+    out = []
+    for ok, m in j["msgs"]:
+        if ok and m.startswith("Booking code ") and " made on SportyBet" in m:
+            code = m.split()[2]
+            if code not in out:
+                out.append(code)
+    return out
+
+
+def summary(j):
+    made = made_codes(j)
+    if len(made) == 1:
+        return f"Booking code {made[0]} made on SportyBet."
+    if made:
+        asked = j.get("n_make") or len(made)
+        return (f"Booking codes {', '.join(made)} made on SportyBet" +
+                (f" ({len(made)} of the {asked} asked for)." if len(made) < asked else "."))
+    good = [m for ok, m in j["msgs"] if ok and not m.startswith("Sportradar ")]
+    sr_good = [m for ok, m in j["msgs"] if ok and m.startswith("Sportradar ")]
+    bad = [m for ok, m in j["msgs"] if not ok]
+    if not good and sr_good:
+        out = f"imported {len(sr_good)} Sportradar stat{'s' if len(sr_good) != 1 else ''}"
+    else:
+        out = f"imported {len(good)} item{'s' if len(good) != 1 else ''}"
+        if sr_good:
+            out += f" (+{len(sr_good)} Sportradar stats)"
+    if bad:
+        out += f", {len(bad)} couldn't be read"
+    return out + "."
+
+
+@bp.get("/status")
+def status():
+    _from_app()
+    j = _job(get_db())
+    if not j or (request.args.get("job") and j["id"] != request.args.get("job")):
+        return jsonify(status="unknown")
+    out = dict(
+        status=j["status"],
+        received=j["received"],
+        total=len(j["requests"]),
+        sr_received=j.get("sr_received", 0),
+        sr_total=len(j.get("sr_queued", [])),
+        failed=j.get("failed", 0),
+        msgs=j["msgs"][-40:],
+        summary=summary(j),
+    )
+    if j["status"] == "done" and j.get("check"):
+        from flask import render_template
+        out["check_html"] = render_template("_odds_check.html", c=odds_check(get_db(), j))
+    if j["status"] == "done" and j.get("league_import") and not j.get("check"):
+        out["redirect_to"] = j.get("redirect_to") or url_for("leagues.singles")
+    return jsonify(**out)
+
+
+@bp.post("/clear-job")
+def clear_job():
+    """Clear a stuck or stale queued job so the next fetch starts fresh."""
+    _from_app()
+    con = get_db()
+    j = _job(con)
+    if j and j["status"] in ("waiting", "fetching"):
+        j["status"] = "cancelled"
+        _save(con, j)
+        return jsonify(ok=True, msg="Stale job cleared. Try fetching again.")
+    return jsonify(ok=True, msg="No stale job to clear.")
+
+
+def odds_check(con, j):
+    """The picks of a code just made: odds and chance when it was built, and now, after the games were fetched again
+    in the same trip. A pick missing now is suspended or no longer offered."""
+    import math
+    rows = j["check"]
+    now = store.find_picks(con, [r["sel"] for r in rows])
+    fetched = set(j.get("fetched", []))
+    out = []
+    for r, n in zip(rows, now):
+        checked = r["sel"]["eventId"] in fetched
+        if not checked:
+            state = "unchecked"
+        elif n is None:
+            state = "gone"
+        elif r["odds"] is None:
+            state = "new"
+        elif abs(n["odds"] - r["odds"]) < 0.005:
+            state = "same"
+        else:
+            state = "up" if n["odds"] > r["odds"] else "down"
+        out.append({"part": r.get("part"), "match": r["match"], "label": (n or {}).get("label") or r["label"] or "a pick not saved here",
+                    "odds_then": r["odds"], "prob_then": r["prob"], "odds_now": n["odds"] if n else None,
+                    "prob_now": n["prob"] if n else None, "state": state})
+    total = lambda key: math.prod(x[key] for x in out) if all(x[key] is not None for x in out) and out else None
+    count = lambda st: sum(1 for x in out if x["state"] == st)
+    made = made_codes(j)
+    problems = [m for ok, m in j["msgs"] if not ok][-5:]
+    return {"problems": problems, "failed": j.get("failed", 0), "n_requests": len(j["requests"]),
+            "rows": out, "odds_then": total("odds_then"), "odds_now": total("odds_now"),
+            "prob_then": total("prob_then"), "prob_now": total("prob_now"),
+            "moved": count("up") + count("down"), "gone": count("gone"), "unchecked": count("unchecked"),
+            "code": made[-1] if made else None, "codes": made, "n_make": j.get("n_make") or 1,
+            "parts": len({r.get("part") for r in rows}) > 1}

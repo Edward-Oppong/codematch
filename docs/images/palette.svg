@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="250" viewBox="0 0 920 250" role="img" aria-label="CodeMatch Color Token Palette">
+  <rect width="920" height="250" rx="14" fill="#f2f4f1" stroke="#dde2dc"/>
+  <text x="24" y="34" font-family="system-ui,-apple-system,Segoe UI,sans-serif" font-size="16" font-weight="700" fill="#16211c">CodeMatch Semantic Color System (Light &amp; Dark Tokens)</text>
+
+  <!-- Row 1: Brand & Canvas -->
+  <g transform="translate(24,54)">
+    <rect width="166" height="80" rx="10" fill="#ffffff" stroke="#dde2dc"/>
+    <rect x="10" y="10" width="44" height="60" rx="7" fill="#1f6b4a"/>
+    <text x="64" y="30" font-family="system-ui,sans-serif" font-size="12" font-weight="700" fill="#16211c">Pitch Green</text>
+    <text x="64" y="47" font-family="ui-monospace,monospace" font-size="11" fill="#4a5650">--accent</text>
+    <text x="64" y="63" font-family="ui-monospace,monospace" font-size="11" fill="#1f6b4a">#1f6b4a / #6fcf9f</text>
+  </g>
+  <g transform="translate(200,54)">
+    <rect width="166" height="80" rx="10" fill="#ffffff" stroke="#dde2dc"/>
+    <rect x="10" y="10" width="44" height="60" rx="7" fill="#f2f4f1" stroke="#dde2dc"/>
+    <text x="64" y="30" font-family="system-ui,sans-serif" font-size="12" font-weight="700" fill="#16211c">Chalk Canvas</text>
+    <text x="64" y="47" font-family="ui-monospace,monospace" font-size="11" fill="#4a5650">--paper</text>
+    <text x="64" y="63" font-family="ui-monospace,monospace" font-size="11" fill="#4a5650">#f2f4f1 / #121815</text>
+  </g>
+  <g transform="translate(376,54)">
+    <rect width="166" height="80" rx="10" fill="#ffffff" stroke="#dde2dc"/>
+    <rect x="10" y="10" width="44" height="60" rx="7" fill="#16211c"/>
+    <text x="64" y="30" font-family="system-ui,sans-serif" font-size="12" font-weight="700" fill="#16211c">Forest Ink</text>
+    <text x="64" y="47" font-family="ui-monospace,monospace" font-size="11" fill="#4a5650">--ink</text>
+    <text x="64" y="63" font-family="ui-monospace,monospace" font-size="11" fill="#16211c">#16211c / #e6ebe7</text>
+  </g>
+  <g transform="translate(552,54)">
+    <rect width="166" height="80" rx="10" fill="#ffffff" stroke="#dde2dc"/>
+    <rect x="10" y="10" width="44" height="60" rx="7" fill="#f1e08a" stroke="#d9c66a"/>
+    <text x="64" y="30" font-family="system-ui,sans-serif" font-size="12" font-weight="700" fill="#16211c">Warm Gold</text>
+    <text x="64" y="47" font-family="ui-monospace,monospace" font-size="11" fill="#4a5650">--sel</text>
+    <text x="64" y="63" font-family="ui-monospace,monospace" font-size="11" fill="#875709">#f1e08a / #4a4220</text>
+  </g>
+  <g transform="translate(728,54)">
+    <rect width="168" height="80" rx="10" fill="#ffffff" stroke="#dde2dc"/>
+    <rect x="10" y="10" width="44" height="60" rx="7" fill="#a33a2b"/>
+    <text x="64" y="30" font-family="system-ui,sans-serif" font-size="12" font-weight="700" fill="#16211c">Toxic Crimson</text>
+    <text x="64" y="47" font-family="ui-monospace,monospace" font-size="11" fill="#4a5650">--danger</text>
+    <text x="64" y="63" font-family="ui-monospace,monospace" font-size="11" fill="#a33a2b">#a33a2b / #f29a8c</text>
+  </g>
+
+  <!-- Row 2: Verdict Pills -->
+  <g transform="translate(24,152)">
+    <rect width="872" height="76" rx="10" fill="#ffffff" stroke="#dde2dc"/>
+    <text x="16" y="26" font-family="system-ui,sans-serif" font-size="12" font-weight="700" fill="#16211c">Reasoning Verdicts &amp; Status Badges</text>
+    <rect x="16" y="38" width="128" height="26" rx="13" fill="#e4f1e8"/>
+    <text x="80" y="55" text-anchor="middle" font-family="system-ui,sans-serif" font-size="12" font-weight="700" fill="#276c44">STRONG · +EV</text>
+    <rect x="156" y="38" width="128" height="26" rx="13" fill="#eaf5ee"/>
+    <text x="220" y="55" text-anchor="middle" font-family="system-ui,sans-serif" font-size="12" font-weight="700" fill="#2d8a56">GOOD · Clean</text>
+    <rect x="296" y="38" width="128" height="26" rx="13" fill="#fef7e8"/>
+    <text x="360" y="55" text-anchor="middle" font-family="system-ui,sans-serif" font-size="12" font-weight="700" fill="#b57a1e">CAUTION · Drift</text>
+    <rect x="436" y="38" width="128" height="26" rx="13" fill="#f6e1dd"/>
+    <text x="500" y="55" text-anchor="middle" font-family="system-ui,sans-serif" font-size="12" font-weight="700" fill="#a33a2b">AVOID · Trap</text>
+    <rect x="576" y="38" width="136" height="26" rx="13" fill="#e2efe7" stroke="#1f6b4a"/>
+    <text x="644" y="55" text-anchor="middle" font-family="system-ui,sans-serif" font-size="12" font-weight="700" fill="#1f6b4a">Better Odds ↳</text>
+    <rect x="724" y="38" width="132" height="26" rx="13" fill="#16211c"/>
+    <text x="790" y="55" text-anchor="middle" font-family="system-ui,sans-serif" font-size="12" font-weight="700" fill="#e6ebe7">Night Pitch UI</text>
+  </g>
+</svg>

@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}Check a code · CodeMatch{% endblock %}
+{% block body %}
+<h1>Check a code</h1>
+<form method="post" class="card">
+  <label for="codes"><b>Paste a booking code</b></label>
+  <textarea id="codes" name="codes" rows="2" placeholder="40JGEB" required></textarea>
+  <button>Next</button>
+</form>
+{% if problem %}<div class="msg bad" role="status">{{ problem }}</div>{% endif %}
+{% if snippet %}<div class="card">{{ m.fetch(snippet, "Fetch with the CodeMatch button") }}</div>{% endif %}
+{% macro row(c) %}<li><a href="{{ url_for('simple.check_code', code=c.code) }}"><b>{{ c.code }}</b>
+  <span>{{ c.n_legs }} pick{{ 's' if c.n_legs != 1 }} · odds {{ '%.2f'|format(c.total_odds) }} ·
+  {% if c.finished %}finished{% else %}wins {{ chance(c.joint_prob) }}{% endif %}</span></a></li>{% endmacro %}
+{% if codes %}
+<h2>Your codes</h2>
+<ul class="rows">{% for c in codes %}{{ row(c) }}{% endfor %}</ul>
+{% if codes|selectattr('finished')|list %}
+<form method="post" action="{{ url_for('simple.delete_finished') }}" onsubmit="return confirm('Delete your finished codes? Recorded bets are kept.')">
+  <button class="link">Delete finished codes</button></form>
+{% endif %}
+{% endif %}
+<h2>Popular codes</h2>
+{% if popular %}<ul class="rows">{% for c in popular %}{{ row(c) }}{% endfor %}</ul>
+{% else %}<p class="muted">None loaded.</p>{% endif %}
+<div class="fetch">
+  <form method="post" onsubmit="return false">
+    <button type="button" class="secondary" data-cm-queue="{{ url_for('simple.hub_queue') }}">Load popular codes from SportyBet</button>
+  </form>
+  <span class="cm-status muted small" aria-live="polite">Popular does not mean likely to win.</span>
+</div>
+{% endblock %}

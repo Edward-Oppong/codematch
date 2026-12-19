@@ -1,0 +1,87 @@
+/* Everyday & Card Workbench Views — inherits Quant Paper & Slate tokens from style.css */
+.switches { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 10px; }
+.switch {
+  display: inline-flex; border: 1px solid var(--rule-2); border-radius: var(--r-sm);
+  overflow: hidden; background: var(--surface);
+}
+.switch a { padding: 7px 13px; text-decoration: none; color: inherit; font-size: 13px; font-weight: 550; }
+.switch a:hover { background: var(--surface-subtle); }
+.switch a.on { background: var(--ink); color: var(--paper); font-weight: 700; }
+
+.refresh { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 10px 0; }
+.picks { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); margin: 14px 0; }
+.pick {
+  border: 1px solid var(--rule); border-radius: var(--r-md); background: var(--surface);
+  padding: 14px 16px; display: flex; gap: 12px; align-items: flex-start; cursor: pointer;
+  box-shadow: var(--shadow-sm); transition: border-color 0.14s;
+}
+.pick:hover { border-color: var(--rule-2); }
+.pick.weak { border-color: var(--med); border-width: 2px; }
+.pick .body { flex: 1; min-width: 0; }
+.pick header {
+  display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  padding-bottom: 6px; margin-bottom: 8px; border-bottom: 1px solid var(--rule);
+}
+.pick p { margin: 5px 0; }
+.pick .say { font-size: 16.5px; font-weight: 750; font-family: var(--font-display); line-height: 1.25; }
+.pick .line { font-size: 13px; color: var(--ink-2); }
+.pick .why, .pick .watch { font-size: 12.5px; }
+.pick .watch { color: var(--med); }
+.pick .tick { flex: none; padding: 2px 0 0; cursor: pointer; }
+.pick .tick input { width: 22px; height: 22px; accent-color: var(--accent); cursor: pointer; margin: 0; }
+.pick:has(input:checked) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, var(--surface)); }
+
+.pick-strip {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px;
+  background: var(--surface-subtle); border: 1px solid var(--rule); border-radius: var(--r-sm);
+  padding: 6px 8px; margin: 8px 0; font-size: 11.5px;
+}
+.pick-strip span { display: block; font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--ink-2); }
+.pick-strip b { font-size: 12.5px; font-weight: 700; }
+
+.tag {
+  font-size: 11px; font-weight: 700; border: 1px solid var(--accent); color: var(--accent);
+  background: var(--accent-soft); border-radius: 4px; padding: 1px 7px; vertical-align: middle; white-space: nowrap;
+}
+.tag.warn { border-color: var(--med); color: var(--med); background: var(--med-bg); }
+.alt { margin: 5px 4px 0; }
+
+.verdict .big { font-size: 19px; font-family: var(--font-display); margin: 0 0 4px; }
+.goal { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+.goal label { display: grid; gap: 4px; flex: 1 1 140px; font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
+
+.rows { list-style: none; padding: 0; background: var(--surface); border: 1px solid var(--rule); border-radius: var(--r-md); overflow: hidden; }
+.rows li { border-bottom: 1px solid var(--rule); }
+.rows li:last-child { border-bottom: 0; }
+.rows a {
+  display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 12px 16px; text-decoration: none; color: inherit;
+}
+.rows a:hover { background: var(--surface-subtle); }
+
+.tabbar { display: none; }
+@media (max-width: 899px) {
+  .tabbar {
+    display: grid; grid-template-columns: repeat(4, 1fr); position: fixed; left: 0; right: 0; bottom: 0; z-index: 60;
+    background: var(--surface); border-top: 1px solid var(--rule); padding-bottom: env(safe-area-inset-bottom);
+  }
+  .tabbar a { text-align: center; padding: 8px 2px; font-size: 11.5px; text-decoration: none; color: inherit; line-height: 1.25; }
+  .tabbar a span { display: block; font-size: 17px; }
+  .tabbar a.active { color: var(--accent); font-weight: 700; }
+  body { padding-bottom: 66px; }
+  .floating-dock { bottom: 72px; left: 8px; right: 8px; max-width: none; transform: translateY(140%); flex-wrap: wrap; justify-content: center; gap: 8px; padding: 10px 14px; border-radius: 14px; }
+  .floating-dock.show { transform: translateY(0); }
+  .floating-dock .dock-stats { flex-wrap: wrap; justify-content: center; gap: 8px; }
+  main form { flex-wrap: wrap; max-width: 100%; min-width: 0; }
+}
+
+.pick-league { display: flex; gap: 8px; align-items: center; padding: 8px 0; }
+.pick-league[hidden] { display: none; }
+.followed, .bets li { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--rule); }
+.bets form { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.bets input { width: 7em; }
+a.button { display: inline-flex; margin: 0 6px 6px 0; }
+
+.tickbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 10px 0 0; }
+.tickbar label { display: flex; align-items: center; gap: 8px; font-weight: 700; cursor: pointer; }
+.tickbar input { width: 20px; height: 20px; accent-color: var(--accent); }

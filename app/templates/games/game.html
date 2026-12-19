@@ -1,0 +1,310 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}{{ info.home }} v {{ info.away }} · CodeMatch{% endblock %}
+{% block body %}
+{{ m.quant_pipeline(2) }}
+<a class="back" href="{{ url_for('basketball.games') if is_bb else url_for('games.index') }}">&larr; {{ 'Basketball Games' if is_bb else 'Games' }}</a>
+<h1>{{ info.home }} v {{ info.away }}</h1>
+<p class="lede">{% if info.tournament_id %}<a href="{{ url_for('basketball.league' if is_bb else 'leagues.league', tid=info.tournament_id) }}">{{ info.category or '' }} {{ info.tournament }}</a> · {% endif %}{{ info.start_ms|kickoff }} · <a href="{{ sb_url }}" target="_blank" rel="noopener">Open on SportyBet</a></p>
+
+{% if result %}
+<div class="notice-soft">
+  <b style="font-size:16px;">Final Score: {{ result[0] + result[2] }} - {{ result[1] + result[3] }}</b>
+  <span class="muted" style="margin-left:12px;">(Half-Time: {{ result[0] }} - {{ result[1] }})</span>
+</div>
+{% elif started %}
+<p class="msg warn">This game has kicked off. Pre-match odds are no longer on offer.</p>
+{% endif %}
+<p class="muted">{{ n_markets }} markets · imported {{ saved|ago }}.</p>
+
+{% if shin_compare %}
+<section class="q-box" style="margin:14px 0;" aria-label="Market Normalization Comparison">
+  <div class="q-box-head">
+    <h3>Section 02 · {{ shin_compare.market }} Market Normalization (Margin Out)</h3>
+    <span class="q-box-tag">Overround {{ '%.2f%%'|format(shin_compare.overround_pct) }} · Spread {{ '%.2f pp'|format(shin_compare.max_spread_pp) }}</span>
+  </div>
+  <div class="scroll" style="margin:0;">
+    <table>
+      <tr><th>Outcome</th><th class="num">Quote (d)</th><th class="num">Break-even (1/d)</th><th class="num">Proportional</th><th class="num">Power</th><th class="num">Shin (Fair)</th></tr>
+      {% for row in shin_compare.rows %}
+      <tr>
+        <td><b>{{ row.label }}</b></td>
+        <td class="num">{{ '%.3f'|format(row.odds) }}</td>
+        <td class="num muted">{{ row.breakeven|pct(1) }}</td>
+        <td class="num">{{ row.proportional|pct(1) }}</td>
+        <td class="num">{{ row.power|pct(1) }}</td>
+        <td class="num"><b>{{ row.shin|pct(1) }}</b></td>
+      </tr>
+      {% endfor %}
+    </table>
+  </div>
+</section>
+{% endif %}
+
+{% if bb_fit %}
+<section class="q-box" aria-label="Basketball Implied Model" style="margin:14px 0;">
+  <div class="q-box-head">
+    <h3>Implied Gaussian Match Model</h3>
+    <span class="q-box-tag">Basketball</span>
+  </div>
+  <div class="figures" style="margin:0;">
+    {% if bb_fit.mu_total is not none %}{{ m.figure("Implied Fair Total", '%.1f'|format(bb_fit.mu_total) ~ ' pts', 'σ = ' ~ '%.1f'|format(bb_fit.sigma_total)) }}{% endif %}
+    {% if bb_fit.fair_spread_home is not none %}{{ m.figure("Fair Home Spread", '%+.1f'|format(bb_fit.fair_spread_home), 'σ = ' ~ '%.1f'|format(bb_fit.sigma_diff)) }}{% endif %}
+    {% if bb_fit.p_home is not none %}{{ m.figure(info.home ~ " Win %", bb_fit.p_home|pct(1)) }}{% endif %}
+    {% if bb_fit.mu_home is not none %}{{ m.figure("Implied Team Totals", '%.1f'|format(bb_fit.mu_home) ~ ' – ' ~ '%.1f'|format(bb_fit.mu_away)) }}{% endif %}
+  </div>
+</section>
+{% endif %}
+
+<div class="q-grid">
+{% if sr_ctx and (sr_ctx.home.found or sr_ctx.away.found or sr_ctx.h2h_summary or sr_ctx.home.standing or sr_ctx.away.standing) %}
+<section class="q-box" aria-label="Team Form & Standings">
+  <div class="q-box-head">
+    <h3>Recent Form, Standings &amp; Match Intel</h3>
+    <span class="q-box-tag">Evidence</span>
+  </div>
+  <div class="figures" style="margin:0;">
+    {% if sr_ctx.home.found or sr_ctx.home.standing %}
+    <div class="figure">
+      <span>{{ info.home }}{% if sr_ctx.home.league_pos %} (#{{ sr_ctx.home.league_pos }}){% endif %}</span>
+      <b>{{ sr_ctx.home.recent_wdl[-5:] or (sr_ctx.home.standing.points ~ ' pts' if sr_ctx.home.standing else '-') }}</b>
+      {% if sr_ctx.home.form_5 is not none %}<small>Form5: {{ '%.2f'|format(sr_ctx.home.form_5) }}</small>{% endif %}
+      {% if sr_ctx.home.standing and sr_ctx.home.standing.pos_home %}
+      <small>Home #{{ sr_ctx.home.standing.pos_home }} · {{ sr_ctx.home.standing.gf_home }}:{{ sr_ctx.home.standing.ga_home }}</small>
+      {% endif %}
+    </div>
+    {% endif %}
+    {% if sr_ctx.away.found or sr_ctx.away.standing %}
+    <div class="figure">
+      <span>{{ info.away }}{% if sr_ctx.away.league_pos %} (#{{ sr_ctx.away.league_pos }}){% endif %}</span>
+      <b>{{ sr_ctx.away.recent_wdl[-5:] or (sr_ctx.away.standing.points ~ ' pts' if sr_ctx.away.standing else '-') }}</b>
+      {% if sr_ctx.away.form_5 is not none %}<small>Form5: {{ '%.2f'|format(sr_ctx.away.form_5) }}</small>{% endif %}
+      {% if sr_ctx.away.standing and sr_ctx.away.standing.pos_away %}
+      <small>Away #{{ sr_ctx.away.standing.pos_away }} · {{ sr_ctx.away.standing.gf_away }}:{{ sr_ctx.away.standing.ga_away }}</small>
+      {% endif %}
+    </div>
+    {% endif %}
+    {% if sr_ctx.h2h_summary %}
+    <div class="figure">
+      <span>H2H ({{ sr_ctx.h2h_summary.total }})</span>
+      <b>{{ sr_ctx.h2h_summary.home_wins }}W·{{ sr_ctx.h2h_summary.draws }}D·{{ sr_ctx.h2h_summary.away_wins }}L</b>
+    </div>
+    {% endif %}
+    {% if sr_ctx.home.usual_lineup or sr_ctx.away.usual_lineup %}
+    <div class="figure">
+      <span>Usual XI Value</span>
+      <b>{% if sr_ctx.home.usual_lineup and sr_ctx.home.usual_lineup.total_market_value_m %}€{{ '%.0f'|format(sr_ctx.home.usual_lineup.total_market_value_m) }}M{% else %}-{% endif %} vs {% if sr_ctx.away.usual_lineup and sr_ctx.away.usual_lineup.total_market_value_m %}€{{ '%.0f'|format(sr_ctx.away.usual_lineup.total_market_value_m) }}M{% else %}-{% endif %}</b>
+      <small>{{ (sr_ctx.home.usual_lineup or {}).get('formation') or '-' }} vs {{ (sr_ctx.away.usual_lineup or {}).get('formation') or '-' }}</small>
+    </div>
+    {% endif %}
+  </div>
+  {% set mi = sr_ctx.match_intel or {} %}
+  {% if sr_ctx.home.season_stats or sr_ctx.away.season_stats or mi.referee or mi.live or (mi.missing_stars and (mi.missing_stars.home or mi.missing_stars.away)) %}
+  <div class="figures" style="margin-top:8px;">
+    {% if sr_ctx.home.season_stats or sr_ctx.away.season_stats %}
+      {% set hss = sr_ctx.home.season_stats or {} %}{% set ass = sr_ctx.away.season_stats or {} %}
+      {% if hss.corner_kicks_avg is not none or ass.corner_kicks_avg is not none %}
+        {{ m.figure("Avg Corners", ('%.1f'|format(hss.corner_kicks_avg) if hss.corner_kicks_avg is not none else '-') ~ ' vs ' ~ ('%.1f'|format(ass.corner_kicks_avg) if ass.corner_kicks_avg is not none else '-'), 'Season corner pace') }}
+      {% endif %}
+      {% if hss.shots_on_goal_avg is not none or ass.shots_on_goal_avg is not none %}
+        {{ m.figure("Shots On Target", ('%.1f'|format(hss.shots_on_goal_avg) if hss.shots_on_goal_avg is not none else '-') ~ ' vs ' ~ ('%.1f'|format(ass.shots_on_goal_avg) if ass.shots_on_goal_avg is not none else '-'), 'Poss: ' ~ ('%.0f%%'|format(hss.ball_possession_avg) if hss.ball_possession_avg else '-') ~ ' / ' ~ ('%.0f%%'|format(ass.ball_possession_avg) if ass.ball_possession_avg else '-')) }}
+      {% endif %}
+      {% if hss.yellow_cards_avg is not none or ass.yellow_cards_avg is not none %}
+        {{ m.figure("Avg Yellows", ('%.1f'|format(hss.yellow_cards_avg) if hss.yellow_cards_avg is not none else '-') ~ ' vs ' ~ ('%.1f'|format(ass.yellow_cards_avg) if ass.yellow_cards_avg is not none else '-'), ('Ref: ' ~ mi.referee.name) if mi.referee and mi.referee.name else 'Disciplinary pace') }}
+      {% endif %}
+    {% elif mi.referee and mi.referee.name %}
+      {{ m.figure("Referee", mi.referee.name, mi.stadium or '') }}
+    {% endif %}
+    {% if mi.live %}
+      {% if mi.live.corners %}{{ m.figure("LIVE Corners", (mi.live.corners.home|int) ~ ' – ' ~ (mi.live.corners.away|int), 'Shots OT: ' ~ ((mi.live.shots_on.home|int) ~ '–' ~ (mi.live.shots_on.away|int) if mi.live.shots_on else '-')) }}{% endif %}
+      {% if mi.live.yellow_cards %}{{ m.figure("LIVE Cards", (mi.live.yellow_cards.home|int) ~ 'Y – ' ~ (mi.live.yellow_cards.away|int) ~ 'Y', 'Dangerous: ' ~ ((mi.live.dangerous_pct.home|int) ~ '%/' ~ (mi.live.dangerous_pct.away|int) ~ '%' if mi.live.dangerous_pct else '')) }}{% endif %}
+    {% endif %}
+  </div>
+  {% if mi.missing_stars and (mi.missing_stars.home or mi.missing_stars.away) %}
+  <p class="msg warn" style="margin-top:10px;"><b>Confirmed XI Alert:</b>
+    {% if mi.missing_stars.home %}{{ info.home }} missing {{ mi.missing_stars.home|map(attribute='name')|join(', ') }}. {% endif %}
+    {% if mi.missing_stars.away %}{{ info.away }} missing {{ mi.missing_stars.away|map(attribute='name')|join(', ') }}.{% endif %}
+  </p>
+  {% endif %}
+  {% if mi.funfacts %}
+  <ul class="muted small" style="margin:6px 0 0 18px;">
+    {% for f in mi.funfacts[:4] %}<li>{{ f }}</li>{% endfor %}
+  </ul>
+  {% endif %}
+  {% endif %}
+</section>
+{% endif %}
+
+{% if match_reasoning and (match_reasoning.top_picks or match_reasoning.ctx.reasoned_fit) %}
+<section class="q-box" aria-label="SportyBet Reasoning">
+  <div class="q-box-head">
+    <h3>SportyBet Reasoning &amp; Better Odds</h3>
+    <span class="q-box-tag">Evidence {{ '%.0f%%'|format(match_reasoning.ctx.evidence_depth * 100) }}</span>
+  </div>
+  {% set mc = match_reasoning.ctx %}
+  <div class="figures" style="margin:0;">
+    {% if not mc.is_bb and mc.mkt_fit %}{{ m.figure("Market Implied xG", '%.2f'|format(mc.mkt_fit.total_xg), 'H ' ~ '%.2f'|format(mc.mkt_fit.lh) ~ ' · A ' ~ '%.2f'|format(mc.mkt_fit.la)) }}{% endif %}
+    {% if not mc.is_bb and mc.stat_fit %}{{ m.figure("Stats Model xG", '%.2f'|format(mc.stat_fit.total_xg), 'H ' ~ '%.2f'|format(mc.stat_fit.lh) ~ ' · A ' ~ '%.2f'|format(mc.stat_fit.la)) }}{% endif %}
+    {% if not mc.is_bb and mc.reasoned_fit %}{{ m.figure("Combined xG", '%.2f'|format(mc.reasoned_fit.total_xg), 'Stats wt ' ~ '%.0f%%'|format(mc.evidence_depth * 38)) }}{% endif %}
+  </div>
+  {% if mc.evidence_depth == 0 %}
+  <p class="muted small" style="margin-top:10px;">Running on SportyBet prices only — fetch Sportradar stats below before sizing any edge.</p>
+  {% endif %}
+</section>
+{% endif %}
+</div>
+
+{% if match_reasoning and match_reasoning.top_picks %}
+<section class="q-box" style="margin:14px 0;">
+  <div class="q-box-head">
+    <h3>Top Reasoned Picks &amp; Error Gate</h3>
+    <span class="q-box-tag">Decomposition</span>
+  </div>
+  <div class="scroll" style="margin:0;"><table class="stack">
+    <tr><th>Top Reasoned Pick</th><th>Verdict</th><th class="num">Quote</th><th class="num">Reasoned &plusmn; Err</th><th class="num">EV</th><th class="num">&frac14; Kelly</th><th>Why &amp; Better Alternative</th></tr>
+    {% for r in match_reasoning.top_picks %}
+    <tr>
+      <td><a href="?fam={{ (all_priced[r.label].family if r.label in all_priced else fam)|urlencode }}&pick={{ r.label|urlencode }}"><b>{{ r.label }}</b></a></td>
+      <td><span class="pill {{ 'good' if r.verdict in ('STRONG', 'GOOD') else ('warn' if r.verdict == 'CAUTION' else ('bad' if r.verdict == 'AVOID' else '')) }}">{{ r.verdict }} ({{ r.confidence }})</span></td>
+      <td class="num"><b>{{ '%.2f'|format(r.odds) }}</b><br><small class="muted">Fair {{ '%.2f'|format(r.fair_odds) if r.fair_odds else '-' }}</small></td>
+      <td class="num">{{ r.reasoned_prob|pct(1) }}{% if r.est_error is defined %}<br><small class="muted">&plusmn;{{ '%.1f'|format(r.est_error * 100) }} pp</small>{% endif %}</td>
+      <td class="num {{ 'good' if r.reasoned_ev > 0 else ('bad' if r.reasoned_ev < -0.04 else '') }}"><b>{{ '%+.1f%%'|format(r.ev_pct) }}</b></td>
+      <td class="num">{% if r.kelly_frac and r.kelly_frac > 0 %}<span class="pill good">{{ '%.1f%%'|format(r.kelly_frac * 100) }}</span>{% else %}<span class="q-pass">Pass</span>{% endif %}</td>
+      <td class="small">
+        {% if r.reasons %}{{ r.reasons[:2]|join(' · ') }}{% else %}<span class="muted">Clean de-vigged price</span>{% endif %}
+        {% if r.better_alt %}<br><span style="color:var(--accent);font-weight:600;">↳ {{ r.better_alt.kind }}: <a href="?fam={{ (all_priced[r.better_alt.label].family if r.better_alt.label in all_priced else fam)|urlencode }}&pick={{ r.better_alt.label|urlencode }}">{{ r.better_alt.label }}</a> @ {{ '%.2f'|format(r.better_alt.odds) }} ({{ r.better_alt.why }})</span>{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </table></div>
+  {% if match_reasoning.inversions %}
+  <p class="muted small" style="margin-top:8px;"><b>Market pricing anomaly:</b>
+    {% for ka, kb, pa, pb in match_reasoning.inversions[:2] %}<code>{{ ka }}</code> ({{ pa|pct(1) }}) &gt; <code>{{ kb }}</code> ({{ pb|pct(1) }}){% if not loop.last %}; {% endif %}{% endfor %}</p>
+  {% endif %}
+</section>
+{% endif %}
+
+{% if n_markets < 100 %}{{ m.snippet(snippet, "This game only has its league markets. Fetch every market", open=True, sb_url=sb_url) }}
+{% else %}{{ m.snippet(snippet, "Refresh this game's odds", sb_url=sb_url) }}{% endif %}
+{{ m.snippet(stats_snippet, "Fetch team form, H2H & standings from SportyBet's Statistics tab") }}
+
+<nav class="tabs" aria-label="Markets">
+  {% for f in fams if present[f] or f == (default_fam or 'goals') %}
+    {% if f == fam %}<b>{{ fam_label(f) }}</b>{% else %}<a href="?fam={{ f|urlencode }}">{{ fam_label(f) }}</a>{% endif %}
+  {% endfor %}
+  {% if others %}{% if fam == 'other' %}<b>Other markets <small>{{ others|length }}</small></b>{% else %}<a href="?fam=other">Other markets <small>{{ others|length }}</small></a>{% endif %}{% endif %}
+</nav>
+
+{% if fam == 'other' %}
+<p class="muted">Markets the app can't compare with other picks: players, timing and order, booking points. Their odds and
+SportyBet's chances are shown as they are; "back per 1" is odds &times; chance.</p>
+{% set ov = other_view %}
+<form method="get" class="card filters"><div class="row">
+  <input type="hidden" name="fam" value="other">
+  <label>Group <select name="group" onchange="this.form.submit()">
+    {% for g, n in ov.groups %}<option value="{{ g }}" {{ 'selected' if g == ov.group }}>{{ g }} ({{ n }})</option>{% endfor %}</select></label>
+  <label>Find <input name="q" value="{{ q }}" placeholder="a player or market"></label>
+  <button>Show</button></div>
+</form>
+<p class="muted">{{ ov.n }} market{{ 's' if ov.n != 1 }}{% if ov.n > ov.limit %}, first {{ ov.limit }} shown: search to narrow it down{% endif %}.</p>
+{% for o in ov.markets %}
+<details class="fixture"><summary><span><b>{{ o.market }}</b></span><span class="n">{{ o.outcomes|length }}</span>
+  <span class="muted">most likely: {{ (o.outcomes|sort(attribute='prob', reverse=True)|first).desc }}</span></summary>
+  <div class="body"><div class="scroll"><table><tr><th>Outcome<th class="num">Odds<th class="num">Chance<th class="num">Back per 1</tr>
+  {% for r in o.outcomes|sort(attribute='prob', reverse=True) %}<tr><td>{{ r.desc }}<td class="num">{{ r.odds }}<td class="num">{{ r.prob|pct(1) }}<td class="num">{{ m.ret(r.ret) }}</tr>{% endfor %}
+  </table></div></div></details>
+{% endfor %}
+{% else %}
+
+<form method="get" class="card filters"><div class="row">
+  <input type="hidden" name="fam" value="{{ fam }}">
+  <label>Zone <select name="zone"><option value="">Any</option>
+    {% for k, label, lo, hi in zones %}<option value="{{ k }}" {{ 'selected' if zone == k }}>{{ label }} ({{ zone_counts[k] }})</option>{% endfor %}</select></label>
+  <label>Chance at least <input name="minp" value="{{ minp }}" size="3" inputmode="decimal">%</label>
+  <label>Odds at most <input name="maxo" value="{{ maxo }}" size="4" inputmode="decimal"></label>
+  <button>Filter</button></div>
+</form>
+
+{% if pick %}
+<section class="card" aria-label="Selected pick">
+<h2 style="margin-top:4px">{{ pick }}</h2>
+<div class="figures">
+  {{ m.figure("Odds", base.odds) }}
+  {{ m.figure("Chance", base.prob|pct(1)) }}
+  {% if pick_reasoning %}
+  {{ m.figure("Reasoned %", pick_reasoning.reasoned_prob|pct(1), 'Fair ' ~ ('%.2f'|format(pick_reasoning.fair_odds) if pick_reasoning.fair_odds else '-')) }}
+  {{ m.figure("Reasoned EV", '%+.1f%%'|format(pick_reasoning.ev_pct), pick_reasoning.verdict ~ ' (' ~ pick_reasoning.confidence ~ '/100)', cls='good' if pick_reasoning.reasoned_ev > 0 else ('bad' if pick_reasoning.verdict == 'AVOID' else 'warn')) }}
+  {% endif %}
+  {% if base.push_prob %}{{ m.figure("Refund", base.push_prob|pct) }}{% endif %}
+  {{ m.figure("Back per 1 staked", '%.3f'|format(base.ret)) }}
+  <div class="figure"><span>Zone</span><b>{{ m.zone_badge(zone_of(base.odds), zone_label) }}</b></div>
+</div>
+{% if pick_reasoning %}
+  {% if pick_reasoning.reasons %}
+  <p class="small" style="margin:6px 0;"><b>Reasoning:</b> {{ pick_reasoning.reasons|join(' · ') }}</p>
+  {% endif %}
+  {% if pick_reasoning.better_alt %}
+  <p class="small" style="margin:6px 0; color:var(--accent);"><b>💡 {{ pick_reasoning.better_alt.kind }}:</b> <a href="?fam={{ (all_priced[pick_reasoning.better_alt.label].family if pick_reasoning.better_alt.label in all_priced else fam)|urlencode }}&pick={{ pick_reasoning.better_alt.label|urlencode }}">{{ pick_reasoning.better_alt.label }}</a> @ <b>{{ '%.2f'|format(pick_reasoning.better_alt.odds) }}</b> — {{ pick_reasoning.better_alt.why }}</p>
+  {% endif %}
+{% endif %}
+{% if spark %}
+<p class="muted">Odds since first import: {{ history[0].odds }} to {{ history[-1].odds }} over {{ history|length }} changes.</p>
+<svg class="spark" width="{{ spark.w }}" height="{{ spark.h }}" viewBox="0 0 {{ spark.w }} {{ spark.h }}" role="img"
+     aria-label="Odds moved from {{ history[0].odds }} to {{ history[-1].odds }}"><path d="{{ spark.d }}"/>
+  <circle cx="{{ '%.1f'|format(spark.last[0]) }}" cy="{{ '%.1f'|format(spark.last[1]) }}" r="3.5"/></svg>
+{% elif history %}<p class="muted">Odds unchanged since the first import ({{ history[0].odds }}).</p>{% endif %}
+
+<h3>Safer: does at least as well as your pick in every result</h3>
+<div class="scroll"><table class="stack"><tr><th>Pick<th class="num">Odds<th class="num">Chance<th class="num">Odds given up</tr>
+{% for k, v in safer %}<tr><td><a href="?fam={{ fam|urlencode }}&pick={{ k|urlencode }}">{{ k }}</a><td data-label="Odds" class="num">{{ v.odds }}
+<td data-label="Chance" class="num">{{ v.prob|pct(1) }}<td data-label="Odds given up" class="num">&minus;{{ '%.2f'|format(base.odds - v.odds) }}</tr>
+{% else %}<tr><td colspan="4" class="muted">None found.</tr>{% endfor %}</table></div>
+<h3>Riskier: wins on only part of what your pick wins</h3>
+<div class="scroll"><table class="stack"><tr><th>Pick<th class="num">Odds<th class="num">Chance<th class="num">Extra odds</tr>
+{% for k, v in riskier %}<tr><td><a href="?fam={{ fam|urlencode }}&pick={{ k|urlencode }}">{{ k }}</a><td data-label="Odds" class="num">{{ v.odds }}
+<td data-label="Chance" class="num">{{ v.prob|pct(1) }}<td data-label="Extra odds" class="num">+{{ '%.2f'|format(v.odds - base.odds) }}</tr>
+{% else %}<tr><td colspan="4" class="muted">None found.</tr>{% endfor %}</table></div>
+</section>
+{% endif %}
+
+{% if movers %}
+<h2>Biggest odds moves since first import</h2>
+<div class="scroll"><table class="stack"><tr><th>Pick<th class="num">Was<th class="num">Now<th class="num">Change</tr>
+{% for k, was, now in movers %}<tr><td><a href="?fam={{ fam|urlencode }}&pick={{ k|urlencode }}">{{ k }}</a><td data-label="Was" class="num">{{ was }}
+<td data-label="Now" class="num">{{ now }}<td data-label="Change" class="num {{ 'good' if now > was else 'bad' }}">{{ '%+.0f%%'|format((now / was - 1) * 100) }}</tr>{% endfor %}
+</table></div>
+<p class="muted">Shortening odds (red) usually mean money or news is coming in on that pick.</p>
+{% endif %}
+
+<h2>All {{ fam }} picks <span class="muted">({{ n_rows }}{{ ', first 300 shown' if n_rows > 300 }})</span></h2>
+<p class="muted">Most likely first. Click a pick for its safer and riskier alternatives and its odds history. "Back per 1" is
+what each 1 staked pays back on average, counting refunds; below 1 is SportyBet's margin.</p>
+<div class="scroll"><table class="stack"><tr><th>Pick<th>Zone<th class="num">Odds<th class="num">Chance<th class="num">Back per 1<th class="num">Since first import{% if result %}<th>Outcome{% endif %}</tr>
+{% for k, v in rows %}<tr class="{{ 'sel' if k == pick }}">
+<td><a href="?fam={{ fam|urlencode }}&pick={{ k|urlencode }}&zone={{ zone }}&minp={{ minp }}&maxo={{ maxo }}">{{ k }}</a>
+<td data-label="Zone">{{ m.zone_badge(zone_of(v.odds), zone_label) }}
+<td data-label="Odds" class="num">{{ v.odds }}
+<td data-label="Chance" class="num">{{ v.prob|pct(1) }}{{ '*' if v.cond }}{% if v.push %}<br><span class="muted">refund {{ ('if ' ~ v.refund_on.split(': ', 1)[1]|lower) if v.refund_on else 'possible' }}{% if v.push_prob %} ({{ v.push_prob|pct }}){% endif %}</span>{% endif %}
+<td data-label="Back per 1" class="num">{{ m.ret(v.ret) }}
+<td data-label="Since first import" class="num muted">{% set f0 = first.get(k) %}{% if f0 and f0 != v.odds %}{{ f0 }} to {{ v.odds }}{% else %}-{% endif %}</td>
+{% if result %}
+<td data-label="Outcome">
+  {% set leg = {'market_id': v.mid, 'specifier': v.spec, 'pick': v.odesc or k.split(': ', 1)[-1], 'match': info.home ~ ' v ' ~ info.away, 'sport_id': info.sport_id, 'market': k.split(': ', 1)[0]} %}
+  {% set st = leg_status(leg, result, None, periods) if leg_status else 'pending' %}
+  {% if st == 'won' %}<span class="pill good" style="font-weight:700;">✓ Won</span>
+  {% elif st == 'lost' %}<span class="pill bad">✗ Lost</span>
+  {% elif st == 'void' %}<span class="pill">Void</span>
+  {% else %}<span class="muted">-</span>{% endif %}
+</td>
+{% endif %}
+</tr>
+{% else %}<tr><td colspan="6" class="muted">No picks match these filters.</tr>{% endfor %}</table></div>
+{% if rows|selectattr('1.cond')|list %}<p class="muted">* SportyBet's figure for a refund pick whose refund result isn't priced
+on its own: the chance of winning if there's no refund.</p>{% endif %}
+{% endif %}
+
+<form method="post" action="{{ url_for('games.delete') }}" onsubmit="return confirm('Delete {{ info.home }} v {{ info.away }}? Codes that include it keep their legs; you can fetch the game again any time.')">
+  <input type="hidden" name="event_id" value="{{ info.event_id }}">
+  {% if info.tournament_id %}<input type="hidden" name="back" value="{{ url_for('leagues.league', tid=info.tournament_id) }}">{% endif %}
+  <button class="link">Delete this game</button></form>
+{% endblock %}

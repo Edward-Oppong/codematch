@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% import "simple/_parts.html" as s with context %}
+{% block title %}{{ code }} · CodeMatch{% endblock %}
+{% block body %}
+<p class="small"><a href="{{ url_for('simple.check') }}">Back to codes</a></p>
+<h1>Code {{ code }}</h1>
+<div class="card verdict">
+  <p class="big">As it is: wins <b>{{ chance(before.joint_prob) }}</b> at odds {{ '%.2f'|format(before.total_odds) }}</p>
+  {% if n_changed %}<p>With {{ n_changed }} safer swap{{ 's' if n_changed != 1 }}: wins <b>{{ chance(after.joint_prob) }}</b>
+  at odds {{ '%.2f'|format(after.total_odds) }}. Safer picks pay less.</p>{% endif %}
+</div>
+{% if missing %}
+<div class="card fetch">
+  <p>Some games aren't loaded yet, so they have no safer swaps.</p>
+  <button type="button" class="secondary" data-cm-job='{{ missing.requests|tojson }}' data-label="Games in {{ code }}">Load these games</button>
+  <span class="cm-status muted small" aria-live="polite"></span>
+</div>
+{% endif %}
+<form class="picker" onsubmit="return false">
+  {{ s.tickbar() }}
+  <div class="picks">{% for r in rows %}
+    <article class="pick{{ ' weak' if r.weak }}">
+      {% if r.sel and not r.started %}<label class="tick"><input type="checkbox" name="sel" checked value='{{ r.sel|tojson }}'
+        data-odds="{{ r.new.odds }}"{% if r.new.prob %} data-prob="{{ r.new.prob }}"{% endif %} data-game="{{ r.leg.event_id }}" aria-label="Select {{ r.leg.match }}"></label>{% else %}<span class="tick"></span>{% endif %}
+      <div class="body">
+      <header><b>{{ r.leg.match }}</b><span class="muted small">{{ r.leg.start_ms|kickoff }}</span></header>
+      <p class="say">{{ r.say }}{% if r.weak %} <span class="tag warn">Weakest pick</span>{% endif %}</p>
+      <p class="line">Odds {{ '%.2f'|format(r.leg.odds) }} · wins {{ r.leg.prob|pct if r.leg.prob else 'unknown' }}</p>
+      {% if r.say_new %}<p class="why">Safer: <b>{{ r.say_new }}</b> at {{ '%.2f'|format(r.new.odds) }}, wins {{ r.new.prob|pct }}</p>{% endif %}
+      {% if r.started %}<p class="watch">This game has started.</p>{% endif %}
+      </div>
+    </article>
+  {% endfor %}</div>
+  {% if rows|selectattr('sel')|rejectattr('started')|list %}{{ m.make_bar() }}{% endif %}
+</form>
+<form method="post" action="{{ url_for('simple.add_bet') }}" class="card goal">
+  <input type="hidden" name="code" value="{{ code }}">
+  <label>Played it? Enter your stake <input name="stake" inputmode="decimal" required></label><button class="secondary">Record bet</button>
+</form>
+<form method="post" action="{{ url_for('simple.delete_code', code=code) }}" onsubmit="return confirm('Delete this code?')">
+  <button class="link">Delete this code</button></form>
+{% endblock %}

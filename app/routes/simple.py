@@ -1,0 +1,358 @@
+"""The four everyday pages: Today, Check a code, Build a slip and My results."""
+import datetime
+import json
+import re
+import time
+
+from flask import Blueprint, jsonify, redirect, render_template, request, url_for
+
+from .. import store
+from ..analysis import codes as review
+from ..analysis import disguise, gate, record, settle, target, today, words
+from ..db import get_db
+from ..sources.sportybet import snippets
+from . import now_ms, num
+
+bp = Blueprint("simple", __name__)
+DAYS = {"today": (0, 1, "Today"), "tomorrow": (1, 2, "Tomorrow"), "3": (0, 3, "Next 3 days")}
+CODE_RE = re.compile(r"^[A-Za-z0-9]{4,12}$")
+bp.add_app_template_global(words.chance)
+MAX_LEGS = 50                 # SportyBet takes at most this many picks in one code
+HUB_KEEP_DAYS = 30            # popular codes are cleared out this long after their last game
+MAX_CODES = 10                # codes made in one go, at most (each trip fetches every game again first)
+
+
+def _window(key):
+    first, last, _ = DAYS[key]
+    midnight = datetime.datetime.now(datetime.timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    ms = lambda days: int((midnight + datetime.timedelta(days=days)).timestamp() * 1000)
+    return ms(first), ms(last)
+
+
+def _choices(con):
+    """Sport, mode and days from the address; the mode is remembered."""
+    a = request.args
+    sport = "bb" if a.get("sport") == "bb" else "fb"
+    mode = a.get("mode")
+    if mode in today.MODES:
+        store.save_settings(con, mode=mode)
+    else:
+        mode = store.settings(con).get("mode", "safe")
+    days = a.get("days") if a.get("days") in DAYS else "3"
+    return sport, mode, days
+
+
+def _card(c, basketball):
+    """A candidate with its everyday wording."""
+    why = words.plain_reasons(c["pros"], c["home"], c["away"])
+    watch = words.plain_reasons(c["cons"], c["home"], c["away"])
+    if c.get("basis") == "prices only" and not basketball:
+        watch = watch + ["Based on SportyBet's prices only, no team stats yet."]
+    return {**c, "say": words.say(c["label"], c["home"], c["away"], c, basketball),
+            "in_ten": words.in_ten(c["prob"]), "why": why[:2], "watch": watch[:2]}
+
+
+@bp.get("/quick")
+def today_page():
+    con = get_db()
+    sport, mode, days = _choices(con)
+    start_ms, end_ms = _window(days)
+    now = now_ms()
+    games = today.games_with_candidates(con, sport, max(start_ms, now), end_ms, today.settled_calibration(con))
+    other = "pays" if mode == "safe" else "safe"
+    cards, chosen, skipped, saved, held = [], [], 0, [], {}
+    for g, cands in games:
+        for k, n in (g.get("held") or {}).items():
+            held[k] = held.get(k, 0) + n
+        best = today.choose(cands, mode)
+        if not best:
+            skipped += 1
+            continue
+        chosen.append(best)
+        saved.append(g.get("saved_at") or 0)
+        alt = today.choose(cands, other)
+        cards.append({**_card(best, sport == "bb"), "tournament": g.get("tournament"),
+                      "alt": _card(alt, sport == "bb") if alt and alt["label"] != best["label"] else None})
+    record.remember(con, chosen, sport, now)
+    cards.sort(key=lambda c: (c["start_ms"] or 0, -c["prob"]))
+    shown = [(c["event_id"], c["match"]) for c in cards][:40]
+    return render_template(
+        "simple/today.html", cards=cards, sport=sport, mode=mode, days=days, day_names=DAYS, modes=today.MODES,
+        other=other, skipped=skipped, n_games=len(games), oldest=min(saved) if saved else None, held=gate.held_text(held),
+        refresh=snippets.events_snippet(shown) if shown else None)
+
+
+CHANCE_FLOORS = (0.90, 0.80, 0.70)      # "each pick wins at least": what Win chance first can ask for
+MAX_PICKS = 8
+
+
+@bp.route("/build")
+def build():
+    con = get_db()
+    _, mode, days = _choices(con)
+    sport = request.args.get("sport") if request.args.get("sport") in ("fb", "bb") else "both"
+    by = request.args.get("by") if request.args.get("by") in ("chance", "odds") else ("odds" if request.args.get("odds") else "chance")
+    goal = num(request.args, "odds", None) if by == "odds" else None
+    want = int(min(max(num(request.args, "picks", 3) or 3, 1), MAX_PICKS))
+    minp = num(request.args, "minp", 0.80)
+    minp = min(CHANCE_FLOORS, key=lambda f: abs(f - minp)) if minp else 0.80
+    asked = bool(goal) if by == "odds" else request.args.get("picks") is not None
+    legs, total, n_games, ladder, short = [], None, 0, [], 0
+    if asked:
+        start_ms, end_ms = _window(days)
+        now = now_ms()
+        cal = today.settled_calibration(con)
+        floor = minp if by == "chance" else (0.65 if mode == "safe" else 0.40)
+        pool, sport_of = [], {}
+        for s in (("fb", "bb") if sport == "both" else (sport,)):
+            for g, cands in today.games_with_candidates(con, s, max(start_ms, now), end_ms, cal):
+                usable = [c for c in cands if not c["push"] and c["prob"] >= floor and 1.10 <= c["odds"] <= 10]
+                if usable:
+                    sport_of[g["event_id"]] = s
+                    pool.append(usable)
+        n_games = len(pool)
+        if by == "odds":
+            goal = min(max(goal, 1.01), 1000.0)
+            picked = target.best_for_odds(pool, goal) or []
+        else:
+            picked, ladder = target.most_likely(pool, want)
+            short = max(0, want - len(picked))
+        for s in ("fb", "bb"):
+            record.remember(con, [c for c in picked if sport_of[c["event_id"]] == s], s, now)
+        total = target.totals(picked)
+        legs = [_card(c, sport_of[c["event_id"]] == "bb") for c in sorted(picked, key=lambda c: c["start_ms"] or 0)]
+    return render_template("simple/build.html", legs=legs, total=total, goal=goal, sport=sport, mode=mode, by=by,
+                           want=want, minp=minp, floors=CHANCE_FLOORS, ladder=ladder, short=short,
+                           asked=asked, days=days, day_names=DAYS, modes=today.MODES, n_games=n_games)
+
+
+def _code_lists(con):
+    """(your codes, newest first; popular Code Hub codes still to be played, most likely first)."""
+    now = now_ms()
+    store.purge_old_hub(con, now - HUB_KEEP_DAYS * 86400 * 1000)
+    legs_by_code = store.load_all_legs(con)
+    mine, popular = [], []
+    for c in store.pulled_codes(con):
+        legs = legs_by_code.get(c["code"], [])
+        if not legs:
+            continue
+        row = {**c, **review.summarise(legs)}
+        row["finished"] = bool(row["last"]) and row["last"] + settle.AFTER_KICKOFF_MS < now
+        if c.get("source") != "hub":
+            mine.append(row)
+        elif (row["first"] or 0) >= now and row["joint_prob"] is not None:
+            popular.append(row)
+    popular.sort(key=lambda r: -r["joint_prob"])
+    return mine, popular[:10]
+
+
+@bp.route("/check", methods=["GET", "POST"])
+def check():
+    con = get_db()
+    snippet, problem = None, None
+    if request.method == "POST":
+        typed = [c.upper() for c in re.split(r"[\s,;]+", request.form.get("codes", "")) if c]
+        good = list(dict.fromkeys(c for c in typed if CODE_RE.match(c)))
+        if good:
+            snippet = snippets.codes_snippet(good)
+        else:
+            problem = "That doesn't look like a booking code. Codes are 4 to 12 letters and numbers."
+    mine, popular = _code_lists(con)
+    return render_template("simple/check.html", codes=mine, popular=popular, snippet=snippet, problem=problem)
+
+
+@bp.post("/check/popular")
+def hub_queue():
+    """Queue Code Hub's list for the CodeMatch button; the games in those codes are fetched in the same trip."""
+    from .bridge import make_job
+    snip = snippets.hub_snippet(days=3, pages=3, odds=(None, None), legs=(1, MAX_LEGS))
+    job = make_job(get_db(), "Popular codes", snip.requests, follow="hub_games")
+    return jsonify(id=job["id"], n=len(job["requests"]))
+
+
+@bp.post("/check/<code>/delete")
+def delete_code(code):
+    store.delete_code(get_db(), code.upper())
+    return redirect(url_for("simple.check"))
+
+
+@bp.post("/check/delete-finished")
+def delete_finished():
+    con = get_db()
+    for c in _code_lists(con)[0]:
+        if c["finished"]:
+            store.delete_code(con, c["code"])
+    return redirect(url_for("simple.check"))
+
+
+@bp.post("/weigh")
+def weigh():
+    """Which ticked picks are the same bet in disguise, and which one is kept (shown under the ticked total)."""
+    sels = []
+    for raw in request.form.getlist("sel")[:200]:
+        try:
+            s = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(s, dict) and all(isinstance(s.get(k), str) and s.get(k) for k in ("eventId", "marketId", "outcomeId")):
+            sels.append({k: s.get(k) for k in ("eventId", "marketId", "specifier", "outcomeId")})
+    con = get_db()
+    kept, notes = disguise.weigh(con, sels, store.settings(con).get("mode", "safe"))
+    return jsonify(kept=len(kept), notes=[n["why"] for n in notes])
+
+
+@bp.post("/make")
+def make():
+    """Queue 'make a booking code' requests for the CodeMatch button, from ticked picks. More picks than one code
+    takes are split into several codes, all made in the same trip. Staking stays with the user, on SportyBet."""
+    from .bridge import _save, make_job
+    sels, seen = [], set()
+    for raw in request.form.getlist("sel"):
+        try:
+            s = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(s, dict) and all(isinstance(s.get(k), str) and s.get(k) for k in ("eventId", "marketId", "outcomeId")) \
+                and s["eventId"].startswith("sr:match:"):
+            s = {k: s.get(k) for k in ("eventId", "marketId", "specifier", "outcomeId")}
+            key = (s["eventId"], s["marketId"], s.get("specifier") or "", s["outcomeId"])
+            if key not in seen:
+                seen.add(key)
+                sels.append(s)
+    if not sels:
+        return jsonify(error="Tick at least one pick first."), 400
+    sels, started = gate.filter_ticked(get_db(), sels)
+    if not sels:
+        return jsonify(error=(started[0]["why"] if started else "Tick at least one pick first.")), 400
+    sels, notes = disguise.weigh(get_db(), sels, store.settings(get_db()).get("mode", "safe"))
+    notes = started + notes
+    per = int(min(max(num(request.form, "per_code", MAX_LEGS), 1), MAX_LEGS))
+    parts = snippets.split_evenly(sels, per)
+    if len(parts) > MAX_CODES:
+        return jsonify(error=f"That would be {len(parts)} codes; at most {MAX_CODES} are made in one go "
+                             f"({MAX_CODES * per} picks at {per} a code)."), 400
+    # Fetch every game again first, so the odds are checked against SportyBet's current prices
+    con = get_db()
+    eids = list(dict.fromkeys(s["eventId"] for s in sels))
+    names = store.game_names(con, eids)
+    then = store.find_picks(con, sels)
+    part_of = {id(s): i for i, p in enumerate(parts, 1) for s in p}
+    check = [{"sel": s, "match": names.get(s["eventId"], s["eventId"]), "part": part_of[id(s)],
+              **({k: t[k] for k in ("label", "odds", "prob")} if t else {"label": None, "odds": None, "prob": None})}
+             for s, t in zip(sels, then)]
+    made = [r for i, p in enumerate(parts, 1) for r in snippets.make_code_requests(p, (i, len(parts)))]
+    reqs = snippets.events_snippet([(e, names.get(e, e)) for e in eids]).requests + made
+    label = made[0]["label"] if len(parts) == 1 else f"make {len(parts)} booking codes ({len(sels)} picks)"
+    job = make_job(con, label, reqs, check=check)
+    job["n_make"] = len(parts)
+    _save(con, job)
+    return jsonify(id=job["id"], n=len(reqs), codes=len(parts), notes=[n["why"] for n in notes])
+
+
+@bp.get("/check/<code>")
+def check_code(code):
+    con = get_db()
+    code = code.upper()
+    stored = store.load_legs(con, code)
+    if not stored or store.is_made(con, code):
+        return redirect(url_for("simple.check"))
+    cache = {}
+    get_event = lambda eid: (store.get_event(con, eid) or (None,))[0]
+    contexts = [review.leg_context(get_event, l, cache) for l in stored]
+    legs, _ = review.with_game_odds(zip(stored, contexts))
+    safer = review.improve(legs, contexts, swap=True)
+    now = now_ms()
+    # a game that has started can't be swapped any more
+    safer = [new if (old.get("start_ms") or 0) >= now else {**old, "changed": False} for old, new in zip(legs, safer)]
+    priced_for = review.priced_lookup(get_event, cache)
+    with_chance = [l["prob"] for l in legs if l.get("prob")]
+    weakest = min(with_chance) if with_chance else None
+    rows = []
+    for l, new, c in zip(legs, safer, contexts):
+        home, _, away = (l.get("match") or "").partition(" v ")
+        bb = str(l.get("sport_id") or "") == "sr:sport:2"
+        label = (c.get("info") or {}).get("label") or f'{l["market"]}: {l["pick"]}'
+        sel = {"eventId": new["event_id"], "marketId": new.get("market_id"), "specifier": new.get("specifier") or "",
+               "outcomeId": new.get("outcome_id")}
+        rows.append({"leg": l, "new": new, "say": words.plain_pick(label, home, away, bb),
+                     "say_new": words.plain_pick(new["label"], home, away, bb) if new["changed"] else None,
+                     "weak": weakest is not None and l.get("prob") == weakest and len(legs) > 1,
+                     "started": (l.get("start_ms") or 0) < now,
+                     "sel": sel if sel["marketId"] and sel["outcomeId"] else None})
+    missing = list(dict.fromkeys((l["event_id"], l["match"]) for l, c in zip(stored, contexts)
+                                 if c.get("why") == "game not imported"))
+    return render_template(
+        "simple/check_code.html", code=code, rows=rows, before=review.summarise(legs, priced_for),
+        after=review.summarise(safer, priced_for), n_changed=sum(l["changed"] for l in safer),
+        missing=snippets.events_snippet(missing) if missing else None)
+
+
+def _amount(v):
+    try:
+        x = float(str(v).replace(",", "").strip())
+        return x if 0 <= x < float("inf") else None
+    except ValueError:
+        return None
+
+
+@bp.get("/my-results")
+def my_results(msgs=()):
+    con = get_db()
+    groups, waiting = record.summary(con)
+    res, manual, periods = store.results(con), store.manual_results(con), store.result_periods(con)
+    legs_by_code = store.load_all_legs(con)
+    bets = store.bets(con)
+    settled = {b["code"]: settle.settle_code(legs_by_code.get(b["code"], []), res, manual, b["code"],
+                                             periods_map=periods) for b in bets if legs_by_code.get(b["code"])}
+    now = now_ms()
+    # once a code is fully settled, keep its payout with the bet, so the record survives deleting the code
+    for b in bets:
+        s = settled.get(b["code"])
+        if b["payout"] is None and s and s["status"] != "pending":
+            b["payout"] = round(b["stake"] * s["multiplier"], 2)
+            store.set_payout(con, b["id"], b["payout"])
+    money = settle.money(bets, settled, legs_by_code, now)
+    for s in settled.values():
+        for leg in s["legs"]:
+            if leg["status"] == "pending" and (leg.get("start_ms") or 0) + settle.AFTER_KICKOFF_MS < now:
+                waiting[leg["event_id"]] = leg["match"]
+    shown_clv = record.clv_summary(con)
+    return render_template(
+        "simple/results.html", groups=groups, money=money["total"], month=money["this_month"], bets=money["rows"],
+        shown_clv=shown_clv,
+        codes=[c["code"] for c in store.codes(con)], limit=store.settings(con).get("monthly_limit"), msgs=msgs,
+        scores=snippets.events_snippet(sorted(waiting.items())[:40]) if waiting else None, n_waiting=len(waiting))
+
+
+@bp.post("/my-results/bet")
+def add_bet():
+    con = get_db()
+    code = (request.form.get("code") or "").upper()
+    stake = _amount(request.form.get("stake"))
+    if not code or not stake:
+        return my_results(msgs=[(False, "Choose a code and enter the stake.")])
+    store.add_bet(con, code, stake)
+    msgs = [(True, f"Recorded {stake:g} on {code}.")]
+    limit = store.settings(con).get("monthly_limit")
+    spent = settle.money(store.bets(con), {}, {}, int(time.time() * 1000))["this_month"]["staked"]
+    if limit and spent > limit:
+        msgs.append((False, f"This month you've now staked {spent:g}, over your own limit of {limit:g}."))
+    return my_results(msgs=msgs)
+
+
+@bp.post("/my-results/bet/<int:bet_id>")
+def edit_bet(bet_id):
+    con = get_db()
+    if request.form.get("action") == "delete":
+        store.delete_bet(con, bet_id)
+    else:
+        paid = _amount(request.form.get("payout"))
+        if paid is not None:
+            store.set_payout(con, bet_id, paid)
+    return redirect(url_for("simple.my_results"))
+
+
+@bp.post("/my-results/limit")
+def set_limit():
+    store.save_settings(get_db(), monthly_limit=_amount(request.form.get("limit")))
+    return redirect(url_for("simple.my_results"))
