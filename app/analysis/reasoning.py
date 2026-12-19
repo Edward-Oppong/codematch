@@ -16,7 +16,7 @@ import re
 from functools import lru_cache
 from typing import Any
 
-from . import alternatives, basketball, basketball_model, calibrate, markets, picks, poisson
+from . import alternatives, basketball, basketball_model, calibrate, devig as _devig, markets, picks, poisson
 
 _AH_HCP_RE = re.compile(r"^(home|away)\s*[\(]?\s*([+-]?\d+(?:\.\d+)?)\s*[\)]?$", re.I)
 _EH_HCP_RE = re.compile(r"^(home|draw|away)\s*\(\s*(\d+)\s*:\s*(\d+)\s*\)$", re.I)
@@ -1088,11 +1088,16 @@ def reason_pick(
         elif low_lbl.startswith((f"winner (incl. ot): {opp_prefix}", f"winner: {opp_prefix}")):
             winning_bias -= 0.015
 
-    # Guard against unmodeled extreme divergence when stats are weak
-    if stat_p is not None and mkt_p > 0 and not blowout_trap:
-        gap = reasoned_p - mkt_p
-        if gap > 0.16:
-            cons.append(f"Extreme gap vs market ({gap * 100:+.1f}%) — check lineup/injury news")
+    # Guard against unmodeled extreme divergence when stats are weak (Section 02/03: don't size up on outliers)
+    large_disagreement = False
+    if mkt_p > 0 and not blowout_trap:
+        gap_vs_mkt = reasoned_p - mkt_p
+        if gap_vs_mkt > 0.10:
+            reasoned_p = _clamp(mkt_p + 0.10 + 0.35 * (gap_vs_mkt - 0.10), floor, 0.995)
+            gap_vs_mkt = reasoned_p - mkt_p
+        if stat_p is not None and gap_vs_mkt > 0.12:
+            large_disagreement = True
+            cons.append(f"Large gap vs market ({gap_vs_mkt * 100:+.1f}%) — recheck model before sizing up")
 
     # Apply mild settled calibration feedback (half-weight bounded)
     if cal_edge is not None:
@@ -1106,6 +1111,16 @@ def reason_pick(
     reasoned_ev = (reasoned_p * odds + push_p - 1.0) if odds > 1.0 else -1.0
     fair_odds = round((1.0 - push_p) / max(1e-5, reasoned_p), 2) if reasoned_p > 0 else None
     model_vs_posted = round(reasoned_p - posted_p, 4)
+
+    # Model estimation error band (Section 03): shrinks with independent evidence & tight model fit
+    fit_err = float((mkt_fit or {}).get("fit_err") or 0.0)
+    est_error = round(
+        (0.045 - 0.027 * _clamp(evidence, 0.0, 1.0)) + min(0.015, 0.5 * math.sqrt(max(0.0, fit_err))),
+        5,
+    )
+    breakeven_p = ((1.0 - push_p) / odds) if odds > 1.0 else 1.0
+    prob_gap = round(reasoned_p - breakeven_p, 5)
+    clears_error = bool(prob_gap > est_error and reasoned_ev > 0.0)
 
     # 4. Market microstructure signals (margin, Poisson padding, steam, consensus, staleness)
     if mkt_model_p is not None:
@@ -1161,12 +1176,26 @@ def reason_pick(
         verdict = "AVOID"
     elif blowout_trap or is_stale or reasoned_ev < -0.04 or margin_pct >= 9.0 or (len(cons) >= 2 and len(cons) > len(pros)):
         verdict = "CAUTION"
-    elif reasoned_ev >= 0.015 and confidence >= 55 and not cons and evidence >= 0.15:
-        verdict = "STRONG"           # a value claim needs independent evidence, not just SportyBet's prices
+    elif reasoned_ev >= 0.015 and clears_error and confidence >= 55 and not cons and evidence >= 0.15:
+        verdict = "STRONG"           # a value claim needs independent evidence & must clear estimation error
     elif reasoned_ev >= -0.015 and confidence >= 45:
         verdict = "GOOD"
     else:
         verdict = "NEUTRAL"
+
+    # Defensible Quarter-Kelly stake (Section 03 / 10 / 11): zero unless edge clears error with independent evidence
+    if (
+        verdict not in ("AVOID", "CAUTION")
+        and evidence >= 0.15
+        and clears_error
+        and odds > 1.0
+    ):
+        kelly_q25 = _devig.kelly_fraction(reasoned_p, odds, push_prob=push_p, fraction=0.25, max_kelly=0.05)
+        if large_disagreement:
+            kelly_q25 *= 0.5
+    else:
+        kelly_q25 = 0.0
+    n_required = _devig.sample_size_check(edge=reasoned_ev, prob=reasoned_p, odds=odds, push_prob=push_p)["n_required"] if reasoned_ev > 0.001 else None
 
     # Odds-neutral ranking score: driven by EV, house return, confidence, evidence & smart attacking bias
     score = (
@@ -1189,10 +1218,15 @@ def reason_pick(
         "basis": "prices and stats" if evidence >= 0.15 else "prices only",
         "trace": {"posted": round(posted_p, 5), "devigged": round(mkt_p, 5),
                   "model": round(raw_reasoned_p, 5) if raw_reasoned_p is not None else None,
-                  "trust": round(trust, 3), "final": reasoned_p},
+                  "trust": round(trust, 3), "est_error": est_error, "final": reasoned_p},
         "fair_odds": fair_odds,
         "reasoned_ev": round(reasoned_ev, 5),
         "ev_pct": round(reasoned_ev * 100.0, 2),
+        "prob_gap": prob_gap,
+        "est_error": est_error,
+        "clears_error": clears_error,
+        "kelly_frac": round(kelly_q25, 5),
+        "n_required": n_required,
         "model_vs_posted": model_vs_posted,
         "margin_pct": round(margin_pct, 2),
         "confidence": confidence,

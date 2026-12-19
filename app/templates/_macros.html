@@ -135,6 +135,52 @@
 </nav>
 {% endmacro %}
 
+{% macro quant_pipeline(active_step=1) %}
+<nav class="quant-pipeline" aria-label="Quantitative Workflow">
+  <a href="{{ url_for('games.index') }}" class="q-step{{ ' on' if active_step == 1 }}">
+    <span class="q-num">01 Quote</span><span class="q-name">q = 1 / d</span>
+  </a>
+  <a href="{{ url_for('games.index') }}" class="q-step{{ ' on' if active_step == 2 }}">
+    <span class="q-num">02 Normalize</span><span class="q-name">Shin De-Vig</span>
+  </a>
+  <a href="{{ url_for('leagues.singles') }}" class="q-step{{ ' on' if active_step == 3 }}">
+    <span class="q-num">03 Estimate</span><span class="q-name">Model &plusmn; Error</span>
+  </a>
+  <a href="{{ url_for('leagues.singles') }}" class="q-step{{ ' on' if active_step == 4 }}">
+    <span class="q-num">04 Expected Val</span><span class="q-name">EV = p&middot;d &minus; 1</span>
+  </a>
+  <a href="{{ url_for('leagues.singles') }}" class="q-step{{ ' on' if active_step == 5 }}">
+    <span class="q-num">05 Gate</span><span class="q-name">Gap &gt; Error</span>
+  </a>
+  <a href="{{ url_for('results.index') }}" class="q-step{{ ' on' if active_step == 6 }}">
+    <span class="q-num">06 Sizing</span><span class="q-name">&frac14;&ndash;&frac12; Kelly</span>
+  </a>
+  <a href="{{ url_for('results.index') }}" class="q-step{{ ' on' if active_step == 7 }}">
+    <span class="q-num">07 Proof</span><span class="q-name">CLV &amp; Sample</span>
+  </a>
+</nav>
+{% endmacro %}
+
+{% macro quant_ladder(odds, prob, reason=None, push_prob=0.0) %}
+{% set be = ((1.0 - (push_prob or 0.0)) / odds) if odds and odds > 1 else None %}
+<div class="q-ladder">
+  <div class="q-cell"><span>Quote d</span><b>{{ '%.2f'|format(odds) }}</b></div>
+  <div class="q-cell"><span>Break-Even</span><b>{{ be|pct(1) if be is not none else '-' }}</b></div>
+  <div class="q-cell">
+    <span>{{ 'Model ± Err' if reason and reason.est_error is defined else 'Fair / Est.' }}</span>
+    <b>{% if reason %}{{ reason.reasoned_prob|pct(1) }}{% if reason.est_error is defined %} <small class="muted">&plusmn;{{ '%.1f'|format(reason.est_error * 100) }}</small>{% endif %}{% else %}{{ prob|pct(1) }}{% endif %}</b>
+  </div>
+  <div class="q-cell">
+    <span>Net EV</span>
+    {% if reason %}
+      <b class="{{ 'good' if reason.reasoned_ev > 0 else ('bad' if reason.reasoned_ev < -0.03 else '') }}">{{ '%+.1f%%'|format(reason.ev_pct) }}</b>
+    {% else %}
+      <b class="muted">-</b>
+    {% endif %}
+  </div>
+</div>
+{% endmacro %}
+
 {% macro basketball_flow_tracker(active_step=1) %}
 <nav class="flow-tracker" aria-label="Basketball Betting Pipeline">
   <a href="{{ url_for('basketball.index') }}" class="flow-step{{ ' active' if active_step == 1 else (' done' if active_step > 1 else '') }}" title="Step 1: Pick and import Basketball leagues from SportyBet">

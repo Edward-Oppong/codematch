@@ -3,50 +3,22 @@
 {% block title %}Leagues · CodeMatch{% endblock %}
 {% block body %}
 {{ m.sport_switch("fb") }}
-{{ m.flow_tracker(1) }}
+{{ m.quant_pipeline(1) }}
 
 <h1>Leagues &amp; One Pick per Game</h1>
-<p class="lede">One pick per game across the leagues and dates you choose, and what happens to the chance as you combine them.</p>
+<p class="lede">One pick per game across the leagues and dates you choose, and how compounded margin grows as you combine legs.</p>
 
 {{ m.hunt_tabs('leagues', start, end) }}
 {% set zl = {} %}{% for k, label, lo, hi in zones %}{% set _ = zl.update({k: label}) %}{% endfor %}
 
 {% if imported %}
 <form method="get" class="card filters" id="pickfilters">
-  <div class="row" style="align-items:center; justify-content:space-between;">
-    <span><b>Filter by League:</b> <small class="muted">({{ imported|length }} imported)</small></span>
-    <span class="small" style="display:flex; gap:8px;">
-      {% if not all_chosen %}<a href="{{ show_all_url }}">Show all</a>{% else %}<span class="muted">all shown; tick one or more to narrow it down</span>{% endif %} · 
-      <a href="#get-leagues" style="color:var(--accent); font-weight:600;">+ Get More Leagues</a>
-    </span>
-  </div>
-  <div class="league-filter-box" role="group" aria-label="Leagues">
-    {% for l in imported %}<label class="chip"><input type="checkbox" name="tid" value="{{ l.tournament_id }}"
-      {{ 'checked' if l.tournament_id in chosen and not all_chosen }} onchange="this.form.requestSubmit()">{{ l.tournament }} <small>{{ l.n }}</small></label>{% endfor %}
-  </div>
-  <div class="row" style="margin-top:14px;">
-    <span class="small" style="font-weight:600; color:var(--ink-2);">Markets:</span>
-    {% for fam in all_fams %}<label class="chip"><input type="checkbox" name="fam" value="{{ fam }}" {{ 'checked' if fam in fams }}> {{ fam|capitalize }}</label>{% endfor %}
-  </div>
-  <div class="filter-grid">
-    <label class="filter-field">Date Window
-      <div class="filter-range">
-        <input type="date" name="start" value="{{ start.isoformat() }}" aria-label="From">
-        <input type="date" name="end" value="{{ end.isoformat() }}" aria-label="To">
-      </div>
-    </label>
+  <div class="filter-tier-1">
     <label class="filter-field">Odds Zone
       <select name="zone">
         {% for k, label, lo, hi in zones %}<option value="{{ k }}" {{ 'selected' if zone == k }}>{{ label }} ({{ '%.2f'|format(lo) }}{{ ' to %.2f'|format(hi - 0.01) if hi < 100 else '+' }})</option>{% endfor %}
         <option value="any" {{ 'selected' if zone == 'any' }}>Any odds</option>
       </select>
-    </label>
-    <label class="filter-field">Chance Range (%)
-      <div class="filter-range">
-        <input name="minp" value="{{ '%g'|format(f.minp) }}" aria-label="Min chance">
-        <span>to</span>
-        <input name="maxp" value="{{ '%g'|format(f.maxp) }}" aria-label="Max chance">
-      </div>
     </label>
     <label class="filter-field">Rank by
       <select name="by">
@@ -62,17 +34,52 @@
         <option value="over" {{ 'selected' if f.dir == 'over' }}>Over Lines Only</option>
       </select>
     </label>
-    <label class="filter-field">Target Win Chance (%)
-      <input name="target" value="{{ target }}" placeholder="e.g. 70" inputmode="decimal">
-    </label>
     <label class="filter-field">Target Total Odds (&ge;)
       <input name="todds" value="{{ todds }}" placeholder="e.g. 2.5" inputmode="decimal">
     </label>
-  </div>
-  <div class="filter-footer">
-    <label><input type="checkbox" name="upcoming" value="1" {{ 'checked' if f.upcoming }}> Only games not yet started</label>
     <button>Show picks</button>
   </div>
+
+  <details class="q-adv-drawer">
+    <summary>Leagues ({{ imported|length }}), Markets, Dates &amp; Chance Target</summary>
+    <div class="row" style="align-items:center; justify-content:space-between; margin-top:10px;">
+      <span><b>Filter by League:</b> <small class="muted">({{ imported|length }} imported)</small></span>
+      <span class="small" style="display:flex; gap:8px;">
+        {% if not all_chosen %}<a href="{{ show_all_url }}">Show all</a>{% else %}<span class="muted">all shown; tick one or more to narrow it down</span>{% endif %} ·
+        <a href="#get-leagues" style="font-weight:600;">+ Get More Leagues</a>
+      </span>
+    </div>
+    <div class="league-filter-box" role="group" aria-label="Leagues">
+      {% for l in imported %}<label class="chip"><input type="checkbox" name="tid" value="{{ l.tournament_id }}"
+        {{ 'checked' if l.tournament_id in chosen and not all_chosen }} onchange="this.form.requestSubmit()">{{ l.tournament }} <small>{{ l.n }}</small></label>{% endfor %}
+    </div>
+    <div class="row" style="margin-top:12px;">
+      <span class="small" style="font-weight:650; color:var(--ink-2);">Markets:</span>
+      {% for fam in all_fams %}<label class="chip"><input type="checkbox" name="fam" value="{{ fam }}" {{ 'checked' if fam in fams }}> {{ fam|capitalize }}</label>{% endfor %}
+    </div>
+    <div class="filter-grid">
+      <label class="filter-field">Date Window
+        <div class="filter-range">
+          <input type="date" name="start" value="{{ start.isoformat() }}" aria-label="From">
+          <input type="date" name="end" value="{{ end.isoformat() }}" aria-label="To">
+        </div>
+      </label>
+      <label class="filter-field">Chance Range (%)
+        <div class="filter-range">
+          <input name="minp" value="{{ '%g'|format(f.minp) }}" aria-label="Min chance">
+          <span>to</span>
+          <input name="maxp" value="{{ '%g'|format(f.maxp) }}" aria-label="Max chance">
+        </div>
+      </label>
+      <label class="filter-field">Target Win Chance (%)
+        <input name="target" value="{{ target }}" placeholder="e.g. 70" inputmode="decimal">
+      </label>
+    </div>
+    <div class="filter-footer">
+      <label><input type="checkbox" name="upcoming" value="1" {{ 'checked' if f.upcoming }}> Only games not yet started</label>
+      <button class="secondary">Apply All</button>
+    </div>
+  </details>
 </form>
 
 {% if best %}

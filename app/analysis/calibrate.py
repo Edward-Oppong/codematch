@@ -14,6 +14,8 @@ Key outputs:
 import math
 from collections import defaultdict
 
+from . import devig
+
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -150,6 +152,9 @@ def market_edge(settled_legs: list) -> list[dict]:
         wins = sum(1 for l in legs if l["status"] == "won")
         avg_stated = sum(l["prob"] for l in legs) / n if n else 0.0
         v = significance_verdict(n, wins, avg_stated)
+        avg_odds = (sum(float(l["odds"]) for l in legs if l.get("odds") and l["odds"] > 1.0) / n) if all(l.get("odds") and l["odds"] > 1.0 for l in legs) else (1.0 / max(1e-4, avg_stated))
+        unit_edge = (v["win_rate"] * avg_odds - 1.0) if v["win_rate"] > avg_stated else 0.0
+        ss = devig.sample_size_check(edge=unit_edge, prob=avg_stated, odds=avg_odds)
 
         # Kelly boost: if we have a confident positive edge, scale Kelly up
         # (but cap at 2× to prevent wild oversizing from small samples)
@@ -172,6 +177,7 @@ def market_edge(settled_legs: list) -> list[dict]:
             "tier": v["tier"],
             "message": v["message"],
             "kelly_boost": boost,
+            "n_required": ss["n_required"],
         })
 
     return rows
@@ -250,6 +256,9 @@ def overall_edge_summary(market_rows: list) -> dict:
 
     avg_stated = sum(r["avg_stated"] * r["n"] for r in market_rows) / total_n
     v = significance_verdict(total_n, total_wins, avg_stated)
+    est_odds = 1.0 / max(1e-4, avg_stated)
+    unit_edge = max(0.0, v["win_rate"] * est_odds - 1.0)
+    ss = devig.sample_size_check(edge=unit_edge, prob=avg_stated, odds=est_odds)
     return {
         "n": total_n,
         "win_rate": v["win_rate"],
@@ -260,6 +269,7 @@ def overall_edge_summary(market_rows: list) -> dict:
         "significant": v["significant"],
         "tier": v["tier"],
         "message": v["message"],
+        "n_required": ss["n_required"],
     }
 
 

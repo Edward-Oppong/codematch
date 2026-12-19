@@ -3,7 +3,10 @@
 {% import "simple/_parts.html" as s with context %}
 {% block title %}Build a slip · CodeMatch{% endblock %}
 {% block body %}
+{{ m.quant_pipeline(4) }}
 <h1>Build a slip</h1>
+<p class="lede">Combining legs multiplies bookmaker margin. Keep legs minimal, or hunt <a href="{{ url_for('leagues.singles') }}">Value Singles</a>.</p>
+
 <form method="get" class="card goal" id="build-form">
   <label>Build by <select name="by" id="by"><option value="chance"{{ ' selected' if by == 'chance' }}>Win chance first</option><option value="odds"{{ ' selected' if by == 'odds' }}>Odds I want</option></select></label>
   <span class="by-chance">
@@ -30,8 +33,11 @@
 })();
 </script>
 {% if legs %}
-<div class="card verdict">
-  <p class="big">This slip wins <b>{{ chance(total.prob) }}</b></p>
+<div class="q-box verdict">
+  <div class="q-box-head">
+    <p class="big" style="margin:0;">This slip wins <b>{{ chance(total.prob) }}</b></p>
+    {% if total.margin_pct is defined %}<span class="pill {{ 'good' if total.margin_pct < 12 else 'warn' }}">Compounded margin: {{ '%.1f%%'|format(total.margin_pct) }}</span>{% endif %}
+  </div>
   <p>Total odds {{ '%.2f'|format(total.odds) }} from {{ total.n }} pick{{ 's' if total.n != 1 }}. One wrong pick loses the whole slip.</p>
   {% if by == 'chance' and short %}<p class="muted small">You asked for {{ want }} picks but only {{ total.n }} game{{ 's' if total.n != 1 }} had a pick that wins at least {{ (minp * 100)|round|int }}% of the time. A weaker pick would lower the chance, so none was added.</p>{% endif %}
   {% if ladder|length > 1 %}<p class="small muted">What each extra pick costs you:

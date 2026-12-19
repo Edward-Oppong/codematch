@@ -316,8 +316,10 @@ def my_results(msgs=()):
         for leg in s["legs"]:
             if leg["status"] == "pending" and (leg.get("start_ms") or 0) + settle.AFTER_KICKOFF_MS < now:
                 waiting[leg["event_id"]] = leg["match"]
+    shown_clv = record.clv_summary(con)
     return render_template(
         "simple/results.html", groups=groups, money=money["total"], month=money["this_month"], bets=money["rows"],
+        shown_clv=shown_clv,
         codes=[c["code"] for c in store.codes(con)], limit=store.settings(con).get("monthly_limit"), msgs=msgs,
         scores=snippets.events_snippet(sorted(waiting.items())[:40]) if waiting else None, n_waiting=len(waiting))
 

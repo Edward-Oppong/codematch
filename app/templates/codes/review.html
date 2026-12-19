@@ -3,10 +3,10 @@
 {% block title %}{{ code }} · CodeMatch{% endblock %}
 {% block body %}
 <a class="back" href="{{ url_for('codes.index') }}">&larr; Codes</a>
+{{ m.quant_pipeline(6) }}
 <h1>{{ code }}</h1>
 <p class="lede">{{ s.n_legs }} leg{{ 's' if s.n_legs != 1 }} on {{ s.n_games }} game{{ 's' if s.n_games != 1 }}, kicking off
 {{ s.first|kickoff }}{% if s.last and s.last != s.first %} to {{ s.last|kickoff }}{% endif %}.</p>
-{{ m.flow_tracker(2) }}
 
 {% if outcome %}<p class="msg {{ 'bad' if outcome.code == 'lost' else ('ok' if outcome.code == 'won' else '') }}">
   {% if outcome.code == 'lost' %}This code has lost.{% elif outcome.code == 'won' %}This code has won.{% else %}Running.{% endif %}

@@ -2,18 +2,35 @@
 {% import "_macros.html" as m with context %}
 {% block title %}My results · CodeMatch{% endblock %}
 {% block body %}
+{{ m.quant_pipeline(7) }}
 <h1>My results</h1>
 {{ m.messages(msgs) }}
-<h2>How our suggestions did</h2>
+
+<div class="q-grid">
 {% for key, name in [('strong', 'Strong picks'), ('all', 'All suggestions')] %}{% set g = groups[key] %}
-<div class="card verdict">
+<div class="q-box verdict">
+  <div class="q-box-head"><h3>{{ name }}</h3><span class="q-box-tag">Track record</span></div>
   {% set n = g.won + g.lost %}
   {% if n %}<p class="big">{{ name }}: won <b>{{ g.won }} of {{ n }}</b></p>
-  <p>SportyBet's chances said about {{ g.expected|round|int }} would win.
+  <p class="muted">SportyBet's chances said about {{ g.expected|round|int }} would win.
   {% if n < 100 %}Too few results to say whether we do better than that.{% endif %}</p>
   {% else %}<p class="big">{{ name }}: no results yet</p>{% endif %}
 </div>
 {% endfor %}
+</div>
+
+{% if shown_clv and shown_clv.n_tracked > 0 %}
+<div class="q-box" style="margin:12px 0;">
+  <div class="q-box-head"><h3>Closing-price proof (Section 08)</h3><span class="q-box-tag">CLV</span></div>
+  <div class="figures" style="margin:0;">
+    {{ m.figure("Tracked picks", shown_clv.n_tracked ~ " / " ~ shown_clv.n_shown) }}
+    {{ m.figure("Beat close", shown_clv.beat ~ " (" ~ '%.0f%%'|format(shown_clv.beat_pct) ~ ")", cls='good' if shown_clv.beat_pct > 50 else '') }}
+    {{ m.figure("Avg CLV", '%+.2f%%'|format(shown_clv.avg_clv_pct), cls='good' if shown_clv.avg_clv_pct > 0 else 'bad') }}
+    {{ m.figure("Prob shift", '%+.2f pp'|format(shown_clv.avg_prob_shift_pp)) }}
+  </div>
+</div>
+{% endif %}
+
 {% if scores %}
 <div class="card fetch">
   <p>{{ n_waiting }} finished game{{ 's' if n_waiting != 1 }} still need a score.</p>
@@ -21,6 +38,7 @@
   <span class="cm-status muted small" aria-live="polite"></span>
 </div>
 {% endif %}
+
 <h2>Your money</h2>
 {% if bets %}
 <div class="card verdict">
@@ -29,16 +47,20 @@
   Staked this month: {{ '%.2f'|format(month.staked) }}{% if limit %} of your {{ '%g'|format(limit) }} limit{% endif %}.</p>
 </div>
 {% else %}<p class="muted">No bets recorded yet.</p>{% endif %}
+
+<div class="q-grid">
 {% if codes %}
-<form method="post" action="{{ url_for('simple.add_bet') }}" class="card goal">
+<form method="post" action="{{ url_for('simple.add_bet') }}" class="q-box goal">
   <label>Code <select name="code">{% for c in codes %}<option>{{ c }}</option>{% endfor %}</select></label>
   <label>Stake <input name="stake" inputmode="decimal" required></label><button>Record bet</button>
 </form>
 {% endif %}
-<form method="post" action="{{ url_for('simple.set_limit') }}" class="card goal">
+<form method="post" action="{{ url_for('simple.set_limit') }}" class="q-box goal">
   <label>My monthly staking limit <input name="limit" inputmode="decimal" placeholder="none" value="{{ '%g'|format(limit) if limit else '' }}"></label>
   <button class="secondary">Save limit</button>
 </form>
+</div>
+
 {% if bets %}<ul class="rows bets">{% for b in bets %}
   <li><div><b>{{ b.code }}</b> <span>{{ '%.2f'|format(b.stake) }} · {{ b.status }}{% if b.payout_calc is not none %} · paid {{ '%.2f'|format(b.payout_calc) }}{% endif %}</span></div>
     <form method="post" action="{{ url_for('simple.edit_bet', bet_id=b.id) }}">

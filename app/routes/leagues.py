@@ -3,7 +3,7 @@ from flask import Blueprint, jsonify, redirect, render_template, request, url_fo
 
 from . import day_range, now_ms, num
 from .. import store
-from ..analysis import calibrate, features, markets, picks, poisson, reasoning
+from ..analysis import calibrate, devig, features, markets, picks, poisson, reasoning
 from ..analysis import flow
 from ..analysis import target as reach
 from ..db import get_db
@@ -364,6 +364,7 @@ def singles():
 
     cfg = store.settings(con)
     bankroll = cfg.get("bankroll")
+    user_kf = float(cfg.get("kelly_fraction") or 0.25)
     # Load all eligible candidates across games first so all analyses collaborate BEFORE choosing 1 pick per game
     cand_limit = 5000 if (one or by in ("reasoned", "sharp")) else 200
     rows = store.value_singles(con, ids, mino=mino, maxo=maxo, minp=minp, min_ret=min_ret,
@@ -398,12 +399,7 @@ def singles():
         r["sel"] = {"eventId": r["event_id"], "marketId": r["mid"], "specifier": r["spec"] or "", "outcomeId": r["oid"]}
         r["zone"] = picks.zone(r["odds"])
         r["margin"] = (1.0 - r["ret"]) * 100 if r.get("ret") is not None else None
-        b = r["odds"]
         p = r["prob"]
-        edge = (p * b) - 1.0
-        r["edge"] = edge * 100.0
-        r["kelly_q"] = max(0.0, (edge / (b - 1.0)) * 25.0) if edge > 0 and b > 1.0 else 0.0
-        r["kelly_cash"] = (bankroll * (r["kelly_q"] / 100.0)) if bankroll and r["kelly_q"] > 0 else ((bankroll * 0.01) if bankroll else None)
 
         # Combined signals: Steam + Poisson + Calibration + Consensus + SportyBet Reasoning
         r["steam_pct"] = steam.get((r["event_id"], r["label"]))
@@ -454,6 +450,22 @@ def singles():
                 if c_mp is not None:
                     r["poisson_edge"] = round(c_mp - p, 4)
         r["reason"] = r_obj
+        b = r["odds"]
+        p = r["prob"]
+        r_ev = r_obj["reasoned_ev"] if r_obj else ((p * b) + (r.get("push_prob") or 0.0) - 1.0)
+        r["edge"] = r_ev * 100.0
+        if r_obj and r_obj.get("kelly_frac", 0.0) > 0:
+            kf_frac = devig.kelly_fraction(
+                r_obj["reasoned_prob"], b, push_prob=r.get("push_prob") or 0.0,
+                fraction=user_kf, max_kelly=0.05,
+            )
+            # Keep half-size dampening if reasoning flagged a large divergence vs market
+            if r_obj["kelly_frac"] < devig.kelly_fraction(r_obj["reasoned_prob"], b, push_prob=r.get("push_prob") or 0.0, fraction=0.25, max_kelly=0.05) - 1e-6:
+                kf_frac *= 0.5
+        else:
+            kf_frac = 0.0
+        r["kelly_q"] = round(kf_frac * 100.0, 2)
+        r["kelly_cash"] = (bankroll * kf_frac) if (bankroll and kf_frac > 0) else None
 
         score = (r.get("ret") or 0.9) * 0.85 + (r_obj["reasoned_ev"] * 1.2 if r_obj else 0.0)
         if r["sharp_steam"]:
@@ -481,6 +493,18 @@ def singles():
             rows = reasoning.interleave_by_zone(rows, limit=100)
     else:
         rows = rows[:100]
+
+    # Cap total Kelly exposure per event (Section 11)
+    ev_kelly: dict[str, float] = {}
+    for r in rows:
+        ev_kelly[r["event_id"]] = ev_kelly.get(r["event_id"], 0.0) + r["kelly_q"]
+    for r in rows:
+        tot_ev_k = ev_kelly[r["event_id"]]
+        if tot_ev_k > 5.0 and r["kelly_q"] > 0:
+            scale = 5.0 / tot_ev_k
+            r["kelly_q"] = round(r["kelly_q"] * scale, 2)
+            if r["kelly_cash"] is not None:
+                r["kelly_cash"] = r["kelly_cash"] * scale
 
     return render_template("leagues/singles.html", rows=rows, n_games=len(ids),
                            start=start, end=end, upcoming=upcoming, imported=imported, chosen=set(chosen),

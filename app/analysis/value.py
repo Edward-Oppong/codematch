@@ -6,7 +6,7 @@ sample-size uncertainty and Quarter-Kelly stake sizing.
 """
 import math
 
-from . import dc_model, elo, features
+from . import dc_model, devig, elo, features
 
 
 def ensemble_1x2(
@@ -72,6 +72,12 @@ def evaluate_selection(
 
     b = odds - 1.0
     raw_kelly = (b * eff_prob - (1.0 - eff_prob)) / b
+    # Model estimation error band shrinks with sample size (Section 03 / 09)
+    est_error = max(0.012, 0.08 / math.sqrt(max(0, sample_n) + 4.0))
+    prob_gap = eff_prob - (1.0 / float(odds))
+    clears_error = prob_gap > est_error
+    req_sample = devig.sample_size_check(edge=ev, prob=eff_prob, odds=float(odds))["n_required"] if ev > 0 else None
+
     blocked = (
         extreme_disagreement or is_stale or anti_steam or unproven_league
         or tail_odds or inj_hold or not market_supported or sample_n < 5
@@ -79,7 +85,9 @@ def evaluate_selection(
     if blocked or raw_kelly <= 0:
         stake_frac = 0.0
     else:
-        stake_frac = max(0.0, min(max_kelly, kelly_fraction * raw_kelly))
+        # Shrink Kelly when edge barely exceeds estimation error (Section 03 / 11)
+        conf_scale = 1.0 if clears_error else 0.35
+        stake_frac = max(0.0, min(max_kelly, kelly_fraction * raw_kelly * conf_scale))
 
     if sample_n >= 10:
         confidence = "high"
@@ -97,6 +105,10 @@ def evaluate_selection(
         "ev": round(ev, 5),
         "adj_ev": round(adj_ev, 5),
         "edge": round(edge, 5),
+        "prob_gap": round(prob_gap, 5),
+        "est_error": round(est_error, 5),
+        "clears_error": clears_error,
+        "n_required": req_sample,
         "kelly_frac": round(stake_frac, 5),
         "confidence": confidence,
         "extreme_disagreement": extreme_disagreement,
@@ -166,9 +178,7 @@ def evaluate_match_1x2(
     if abs(temp - 1.0) > 1e-6:
         ens = v5_cal.apply_temp_scale(ens, temp)
 
-    invs = [1.0 / odds_h, 1.0 / odds_d, 1.0 / odds_a]
-    s_inv = sum(invs)
-    mkt_probs = [x / s_inv for x in invs]
+    mkt_probs = devig.shin((odds_h, odds_d, odds_a))
     sb = steam_by_side or {}
 
     return {

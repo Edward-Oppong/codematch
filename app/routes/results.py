@@ -4,8 +4,8 @@ from flask import Blueprint, redirect, render_template, request, url_for
 
 from . import back_to, now_ms
 from .. import store
-from ..analysis import settle
 from ..analysis import calibrate as calib_engine
+from ..analysis import record, settle
 from ..db import get_db
 from ..sources.sportybet import snippets
 
@@ -129,6 +129,7 @@ def index(msgs=()):
     bankroll = cfg.get("bankroll")
     kelly_fraction = cfg.get("kelly_fraction", 0.25)
     clv = settle.clv_analysis(bets_, legs_by_code, con)
+    shown_clv = record.clv_summary(con)
 
     started = lambda l: (l.get("start_ms") or 0) + settle.AFTER_KICKOFF_MS < now
     all_legs = [l for s in settled.values() for l in s["legs"]]
@@ -215,7 +216,7 @@ def index(msgs=()):
     need_manual.sort(key=lambda cl: (cl[0] not in played, cl[1].get("start_ms") or 0))
     return render_template(
         "results/index.html", m=m, limit=limit, bankroll=bankroll, kelly_fraction=kelly_fraction, clv=clv,
-        codes=codes, msgs=msgs, settled=settled, played=played,
+        shown_clv=shown_clv, codes=codes, msgs=msgs, settled=settled, played=played,
         need_score=len(need_score), score_snippet=snippets.events_snippet(sorted(need_score)[:40]) if need_score else None,
         need_manual=need_manual[:60], n_manual=len(need_manual), calib=settle.calibration(all_legs),
         n_settled=sum(1 for l in all_legs if l["status"] in ("won", "lost")), hub_rec=hub_rec, n_hub=len(hub),

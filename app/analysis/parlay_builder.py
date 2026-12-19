@@ -302,6 +302,8 @@ def build_round_robin(
         combo_legs = [selected_pool[i] for i in idx_tuple]
         c_odds = math.prod(l["odds"] for l in combo_legs)
         c_prob = math.prod(l.get("prob") or 1.0 for l in combo_legs)
+        c_ret = math.prod(l.get("ret") if l.get("ret") is not None else (l["odds"] * (l.get("prob") or 1.0)) for l in combo_legs)
+        c_rprob = math.prod(_rp(l) for l in combo_legs)
         payout = c_odds * unit_stake
         combo_payouts.append(payout)
         combos.append({
@@ -309,6 +311,9 @@ def build_round_robin(
             "legs": combo_legs,
             "odds": round(c_odds, 2),
             "prob": round(c_prob, 3),
+            "exp_return": round(c_ret, 4),
+            "margin_kept_pct": round(max(0.0, (1.0 - c_ret) * 100.0), 2),
+            "ev_pct": round((c_rprob * c_odds - 1.0) * 100.0, 2),
             "payout": round(payout, 2),
             "selections": [l.get("sel") for l in combo_legs if l.get("sel")]
         })
@@ -318,11 +323,15 @@ def build_round_robin(
     min_profit_w = None
 
     for w in range(k, m + 1):
-        # Average payout if exactly w games win
-        sub_combos = list(itertools.combinations(range(w), k))
-        n_winning_slips = len(sub_combos)
-        avg_slip_odds = (sum(c["odds"] for c in combos) / len(combos)) if combos else 0
-        est_return = n_winning_slips * avg_slip_odds * unit_stake
+        # Exact expected return over all (m choose w) winning subsets, plus min/max range
+        n_winning_slips = math.comb(w, k)
+        win_subsets = list(itertools.combinations(range(m), w))
+        subset_returns = []
+        for ws in win_subsets:
+            wset = set(ws)
+            ret_ws = sum(c["payout"] for c in combos if set(c["indices"]).issubset(wset))
+            subset_returns.append(ret_ws)
+        est_return = sum(subset_returns) / len(subset_returns) if subset_returns else 0.0
         profit = est_return - total_staked
 
         if profit > 0 and min_profit_w is None:
@@ -332,11 +341,14 @@ def build_round_robin(
             "wins": w,
             "winning_slips": n_winning_slips,
             "estimated_return": round(est_return, 2),
+            "min_return": round(min(subset_returns), 2) if subset_returns else 0.0,
+            "max_return": round(max(subset_returns), 2) if subset_returns else 0.0,
             "net_profit": round(profit, 2),
             "is_profitable": profit > 0
         })
 
     max_payout = sum(combo_payouts) if combo_payouts else 0.0
+    avg_margin_kept = round(sum(c["margin_kept_pct"] for c in combos) / len(combos), 2) if combos else 0.0
 
     return {
         "strategy": "round_robin",
@@ -347,6 +359,7 @@ def build_round_robin(
         "unit_stake": unit_stake,
         "total_staked": round(total_staked, 2),
         "max_payout": round(max_payout, 2),
+        "avg_margin_kept_pct": avg_margin_kept,
         "break_even_wins": min_profit_w or k,
         "combinations": combos,
         "scenarios": scenarios

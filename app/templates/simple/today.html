@@ -3,6 +3,7 @@
 {% import "simple/_parts.html" as s with context %}
 {% block title %}Today · CodeMatch{% endblock %}
 {% block body %}
+{{ m.quant_pipeline(1) }}
 <h1>Today</h1>
 {% set keep = {'sport': sport, 'mode': mode, 'days': days} %}
 <div class="switches">
@@ -10,9 +11,10 @@
   {{ s.switch('mode', modes.items()|list, mode, keep) }}
   {{ s.switch('days', [('today', 'Today'), ('tomorrow', 'Tomorrow'), ('3', '3 days')], days, keep) }}
 </div>
-<p class="muted small">{{ 'Safer picks win more often and pay less.' if mode == 'safe' else 'These pay more and lose more often.' }}
-Chances are SportyBet's own. On average every bet returns less than it costs.</p>
-<p class="small">Want to tick and compare yourself? <a href="{{ url_for('leagues.singles') }}">Football value singles</a> · <a href="{{ url_for('basketball.singles') }}">Basketball value singles</a> · <a href="{{ url_for('leagues.index', mode='screen') }}">Choose the bet, find the teams</a></p>
+<div class="q-rule-banner">
+  <span><span class="q-rule-label">Note</span> &nbsp;{{ 'Safer picks win more often and pay less.' if mode == 'safe' else 'These pay more and lose more often.' }} Chances are SportyBet's own; every bet carries margin.</span>
+  <span class="small"><a href="{{ url_for('leagues.singles') }}">Football value singles</a> · <a href="{{ url_for('basketball.singles') }}">Basketball value singles</a> · <a href="{{ url_for('leagues.index', mode='screen') }}">Choose the bet, find the teams</a></span>
+</div>
 
 {% if refresh %}
 <div class="fetch refresh">
@@ -35,9 +37,9 @@ Chances are SportyBet's own. On average every bet returns less than it costs.</p
 {% elif n_games %}
 <p>No game has a pick we'd suggest in this setting. Try {{ 'Pays more' if mode == 'safe' else 'Safer' }} or more days.</p>
 {% else %}
-<div class="card">
+<div class="q-box">
   <p><b>No upcoming games yet.</b></p>
-  <p>Add the leagues you follow and fetch their games.</p>
+  <p class="muted">Add the leagues you follow and fetch their games.</p>
   <p><a class="button" href="{{ url_for('leagues.index', sport=sport) }}">Add leagues</a></p>
 </div>
 {% endif %}

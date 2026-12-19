@@ -121,7 +121,7 @@ def game(event_id):
     history = store.price_history(con, event_id, pick) if pick else []
     movers = sorted(((k, first[k], v["odds"]) for k, v in priced.items() if first.get(k) and first[k] != v["odds"]),
                     key=lambda m: -abs(m[2] / m[1] - 1))[:8]
-    from ..analysis import features, reasoning, settle
+    from ..analysis import devig, features, reasoning, settle
     from .leagues import _settled_calibration
     result = store.results(con).get(event_id)
     periods = store.result_periods(con).get(event_id)
@@ -144,9 +144,38 @@ def game(event_id):
         tournament=info.get("tournament"),
     )
     pick_reasoning = match_reasoning["by_label"].get(pick) if pick else None
+    shin_compare = None
+    if is_bb:
+        anchor_keys = ("Winner (incl. OT): Home", "Winner (incl. OT): Away")
+        if not all(k in all_priced for k in anchor_keys):
+            anchor_keys = ("Winner: Home", "Winner: Away")
+    else:
+        anchor_keys = ("1X2: Home", "1X2: Draw", "1X2: Away")
+    if all(k in all_priced and (all_priced[k].get("odds") or 0) > 1.0 for k in anchor_keys):
+        a_odds = [float(all_priced[k]["odds"]) for k in anchor_keys]
+        cmp = devig.compare_methods(a_odds)
+        if cmp:
+            shin_compare = {
+                "market": "Moneyline" if is_bb else "1X2",
+                "overround_pct": cmp["overround"] * 100.0,
+                "max_spread_pp": cmp["max_spread"] * 100.0,
+                "rows": [
+                    {
+                        "label": k.split(": ", 1)[-1],
+                        "odds": o,
+                        "breakeven": 1.0 / o,
+                        "proportional": p_pr,
+                        "power": p_pw,
+                        "shin": p_sh,
+                    }
+                    for k, o, p_pr, p_pw, p_sh in zip(
+                        anchor_keys, a_odds, cmp["proportional"], cmp["power"], cmp["shin"]
+                    )
+                ],
+            }
     return render_template(
         "games/game.html", info=info, ev=ev, saved=saved, n_markets=n_markets, present=present, fam=fam,
-        fams=fam_list, default_fam=default_fam, is_bb=is_bb, bb_fit=bb_fit,
+        fams=fam_list, default_fam=default_fam, is_bb=is_bb, bb_fit=bb_fit, shin_compare=shin_compare,
         rows=rows[:300], n_rows=len(rows), pick=pick, base=base, safer=safer or [],
         riskier=riskier or [], minp="" if minp is None else f"{minp:g}", maxo="" if maxo is None else f"{maxo:g}",
         zone=z, zones=picks.ZONES, zone_counts=zone_counts, zone_of=picks.zone, zone_label=picks.ZONE_LABEL,

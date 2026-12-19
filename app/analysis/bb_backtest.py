@@ -3,16 +3,15 @@ from __future__ import annotations
 
 import math
 
-from . import basketball_model, bb_elo, bb_features, bb_rating, features, v5_cal, value
+from . import basketball_model, bb_elo, bb_features, bb_rating, devig, features, v5_cal, value
 
 _BB_BT_CACHE: dict[tuple, dict] = {}
 
 
 def _devig_2way(oa: float | None, ob: float | None) -> tuple[float, float] | None:
     if oa and ob and oa > 1.0 and ob > 1.0:
-        ia, ib = 1.0 / oa, 1.0 / ob
-        s = ia + ib
-        return ia / s, ib / s
+        p = devig.normalize((oa, ob), method="smart")
+        return p[0], p[1]
     return None
 
 
@@ -444,11 +443,29 @@ def run_backtest(
 
     flat_roi = round(100.0 * flat_profit / flat_staked, 2) if flat_staked > 0 else None
     roi_ci = None
+    t_stat = None
+    n_required = None
     if len(bet_returns) >= 5:
         mean_r = sum(bet_returns) / len(bet_returns)
         var_r = sum((x - mean_r) ** 2 for x in bet_returns) / (len(bet_returns) - 1)
         se_pct = 100.0 * math.sqrt(var_r / len(bet_returns))
         roi_ci = (round(100.0 * mean_r - 1.96 * se_pct, 2), round(100.0 * mean_r + 1.96 * se_pct, 2))
+        ss = devig.sample_size_check(returns=bet_returns)
+        t_stat = ss["t_stat"]
+        n_required = ss["n_required"]
+
+    holdout = None
+    if n_eval >= 40:
+        h_cut = int(n_eval * 0.8)
+        h_mb = model_brier[h_cut:]
+        h_bets = bets[int(len(bets) * 0.8):] if len(bets) >= 10 else []
+        h_rets = bet_returns[int(len(bet_returns) * 0.8):] if len(bet_returns) >= 10 else []
+        holdout = {
+            "n_eval": len(h_mb),
+            "model_brier": round(sum(h_mb) / len(h_mb), 5),
+            "n_bets": len(h_bets),
+            "flat_roi_pct": round(100.0 * sum(h_rets) / len(h_rets), 2) if h_rets else None,
+        }
 
     by_season = [
         {"season": s, "n_bets": int(v[0]), "roi_pct": round(100.0 * v[1] / v[0], 2)}
@@ -475,6 +492,9 @@ def run_backtest(
         "n_bets": len(bets),
         "flat_roi_pct": flat_roi,
         "roi_ci_95": roi_ci,
+        "t_stat": t_stat,
+        "n_required": n_required,
+        "holdout": holdout,
         "kelly_final_equity": round(equity, 4),
         "max_drawdown_pct": round(100.0 * max_dd, 2),
         "avg_clv_pct": round(100.0 * sum(clvs) / len(clvs), 2) if clvs else None,

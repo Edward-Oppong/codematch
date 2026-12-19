@@ -15,6 +15,8 @@ from __future__ import annotations
 import math
 import re
 
+from . import devig
+
 DEFAULT_SIGMA_DIFF = 12.0
 DEFAULT_SIGMA_TOTAL = 17.5
 
@@ -59,8 +61,7 @@ def norm_ppf(p: float) -> float:
 
 def _devig_two_way(o_a: float | None, o_b: float | None, p_a: float | None, p_b: float | None) -> float | None:
     if o_a and o_a > 1.0 and o_b and o_b > 1.0:
-        ia, ib = 1.0 / o_a, 1.0 / o_b
-        return ia / (ia + ib)
+        return devig.normalize((o_a, o_b), method="smart")[0]
     if p_a is not None and p_b is not None and (p_a + p_b) > 0:
         return p_a / (p_a + p_b)
     if p_a is not None and 0 < p_a < 1:

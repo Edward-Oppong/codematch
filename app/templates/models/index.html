@@ -118,7 +118,23 @@
   {% if report.v5_temp is defined %}
   {{ m.figure("v5 Calibration", "T=" ~ '%.2f'|format(report.v5_temp), small="DC wt " ~ '%.0f%%'|format(report.v5_primary_weight * 100)) }}
   {% endif %}
+  {% if report.t_stat is not none %}
+  {{ m.figure("ROI t-stat", '%.2f'|format(report.t_stat), small=('Need ~' ~ report.n_required ~ ' bets (t≥2.33)') if report.n_required else 'Target t ≥ 2.33', cls='good' if report.t_stat >= 2.33 else '') }}
+  {% endif %}
 </div>
+{% if report.holdout %}
+<div class="q-box" style="margin:12px 0;">
+  <div class="q-box-head">
+    <h3>Section 09 · Untouched Holdout Slice (Last 20%)</h3>
+    <span class="q-box-tag">{{ report.holdout.n_eval }} matches · {{ report.holdout.n_bets }} bets</span>
+  </div>
+  <div class="figures" style="margin:0;">
+    {{ m.figure("Holdout Model Brier", '%.4f'|format(report.holdout.model_brier), small=('vs Mkt ' ~ '%.4f'|format(report.holdout.market_brier)) if report.holdout.market_brier else None) }}
+    {% if report.holdout.flat_roi_pct is not none %}{{ m.figure("Holdout Flat ROI", '%+.1f%%'|format(report.holdout.flat_roi_pct), cls='good' if report.holdout.flat_roi_pct > 0 else 'bad') }}{% endif %}
+    {% if report.holdout.avg_clv_pct is not none %}{{ m.figure("Holdout Avg CLV", '%+.2f%%'|format(report.holdout.avg_clv_pct), cls='good' if report.holdout.avg_clv_pct > 0 else 'bad') }}{% endif %}
+  </div>
+</div>
+{% endif %}
 <p class="muted">
   Verdict:
   {% if report.verdict == 'beats_market' %}<span class="pill good">Beats Market Baseline</span>

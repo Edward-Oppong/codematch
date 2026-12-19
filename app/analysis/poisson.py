@@ -9,6 +9,8 @@ import math
 import re
 from functools import lru_cache
 
+from . import devig
+
 MAX_GOALS = 12
 _FACTORIALS = [math.factorial(k) for k in range(MAX_GOALS + 1)]
 DC_RHO = -0.11  # Dixon-Coles low-score correlation (raises 0-0 / 1-1 draw mass, trims 1-0 / 0-1)
@@ -76,16 +78,14 @@ def _extract_anchor_probs(picks_list: list[dict]) -> tuple[float, float, float, 
         elif low in ("1x2: away", "1x2: 2", "1x2 - away", "match result: away"):
             p_a, o_a = prob, odds
         elif "over 2.5" in low and ("total" in low or "o/u" in low or low.startswith("over 2.5") or ": over 2.5" in low):
-            if "1st" not in low and "2nd" not in low and "1h " not in low and "2h " not in low and "corner" not in low and "card" not in low and "booking" not in low:
+            if not any(x in low for x in ("1st", "2nd", "1h ", "2h ", "corner", "card", "booking", "home total", "away total", " & ")):
                 p_o25, o_o25 = prob, odds
         elif "under 2.5" in low and ("total" in low or "o/u" in low or low.startswith("under 2.5") or ": under 2.5" in low):
-            if "1st" not in low and "2nd" not in low and "1h " not in low and "2h " not in low and "corner" not in low and "card" not in low and "booking" not in low:
+            if not any(x in low for x in ("1st", "2nd", "1h ", "2h ", "corner", "card", "booking", "home total", "away total", " & ")):
                 p_u25, o_u25 = prob, odds
 
     if o_h and o_h > 1.0 and o_d and o_d > 1.0 and o_a and o_a > 1.0:
-        ih, id_, ia = 1.0 / o_h, 1.0 / o_d, 1.0 / o_a
-        s = ih + id_ + ia
-        th, td, ta = ih / s, id_ / s, ia / s
+        th, td, ta = devig.shin((o_h, o_d, o_a))
     elif p_h and p_d and p_a and (p_h + p_d + p_a) > 0:
         s = p_h + p_d + p_a
         th, td, ta = p_h / s, p_d / s, p_a / s
@@ -93,8 +93,7 @@ def _extract_anchor_probs(picks_list: list[dict]) -> tuple[float, float, float, 
         return None
 
     if o_o25 and o_o25 > 1.0 and o_u25 and o_u25 > 1.0:
-        io, iu = 1.0 / o_o25, 1.0 / o_u25
-        to25 = io / (io + iu)
+        to25 = devig.normalize((o_o25, o_u25), method="smart")[0]
     elif p_o25 is not None:
         to25 = p_o25
     elif p_u25 is not None:
@@ -123,8 +122,8 @@ def _extract_extra_total_anchors(picks_list: list[dict]) -> dict[float, float]:
             oo, po = side["over"]
             ou, pu = side["under"]
             if oo and oo > 1.0 and ou and ou > 1.0:
-                io, iu = 1.0 / oo, 1.0 / ou
-                out[line] = min(max(io / (io + iu), 0.02), 0.98)
+                po_fair = devig.normalize((oo, ou), method="smart")[0]
+                out[line] = min(max(po_fair, 0.02), 0.98)
             elif po is not None and pu is not None and (po + pu) > 0:
                 out[line] = min(max(po / (po + pu), 0.02), 0.98)
     return out
@@ -424,11 +423,8 @@ def _fit_half_event(picks_list: list[dict]) -> tuple[float, float] | None:
             o_un, line_target = odds, 0
     if not (o_h and o_d and o_a and o_ov and o_un and line_target is not None):
         return None
-    ih, id_, ia = 1.0 / o_h, 1.0 / o_d, 1.0 / o_a
-    s = ih + id_ + ia
-    th, td, ta = ih / s, id_ / s, ia / s
-    io, iu = 1.0 / o_ov, 1.0 / o_un
-    t_ov = io / (io + iu)
+    th, td, ta = devig.shin((o_h, o_d, o_a))
+    t_ov = devig.normalize((o_ov, o_un), method="smart")[0]
 
     def loss_1h(lh: float, la: float) -> float:
         mat = _score_matrix(lh, la, rho=-0.06)
@@ -475,8 +471,9 @@ def _devig_by_market(priced: dict) -> dict[str, float]:
         invs = [(lbl, 1.0 / o) for lbl, o in items]
         total_inv = sum(x for _, x in invs)
         if total_inv >= 1.0 and _is_partition(items, priced):
-            for lbl, inv in invs:
-                out[lbl] = inv / total_inv
+            probs = devig.normalize([o for _, o in items], method="smart")
+            for (lbl, _), p in zip(items, probs):
+                out[lbl] = p
     return out
 
 
@@ -575,9 +572,7 @@ def fit_count_market(picks_list: list[dict], family: str = "corners") -> dict | 
                 ou_pairs.setdefault(float(m.group(2)), {})[m.group(1).lower()] = (odds, prob)
 
     if len(p_1x2) == 3 and all(p_1x2[k][0] and p_1x2[k][0] > 1.0 for k in ("home", "draw", "away")):
-        invs = {k: 1.0 / p_1x2[k][0] for k in ("home", "draw", "away")}
-        s = sum(invs.values())
-        th, td, ta = invs["home"] / s, invs["draw"] / s, invs["away"] / s
+        th, td, ta = devig.shin((p_1x2["home"][0], p_1x2["draw"][0], p_1x2["away"][0]))
     else:
         th = td = ta = None
 
@@ -587,8 +582,7 @@ def fit_count_market(picks_list: list[dict], family: str = "corners") -> dict | 
             oo, po = sides["over"]
             ou, pu = sides["under"]
             if oo and oo > 1.0 and ou and ou > 1.0:
-                io, iu = 1.0 / oo, 1.0 / ou
-                anchors.append((line, io / (io + iu)))
+                anchors.append((line, devig.normalize((oo, ou), method="smart")[0]))
             elif po is not None and pu is not None and (po + pu) > 0:
                 anchors.append((line, po / (po + pu)))
     if not anchors and th is None:

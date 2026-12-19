@@ -1,7 +1,7 @@
 """Models & Backtest: historical CSV ingestion, walk-forward backtesting, and independent EV scanning."""
 from flask import Blueprint, redirect, render_template, request, url_for
 
-from ..analysis import backtest, dc_model, elo, features, markets, reasoning, value
+from ..analysis import backtest, dc_model, devig, elo, features, markets, reasoning, value
 from ..db import get_db
 from ..sources.espn import importer as espn_importer
 from ..sources.football_data import importer
@@ -185,8 +185,8 @@ def index(msgs=()):
                 for lbl_a, lbl_b in (("Total: Over 2.5", "Total: Under 2.5"), ("BTTS: Yes", "BTTS: No")):
                     oa_, ob_ = odds_map.get(lbl_a), odds_map.get(lbl_b)
                     if oa_ and ob_ and oa_ > 1.0 and ob_ > 1.0:
-                        s_inv = (1.0 / oa_) + (1.0 / ob_)
-                        for lbl, o_val in ((lbl_a, oa_), (lbl_b, ob_)):
+                        fair_pair = devig.normalize((oa_, ob_), method="smart")
+                        for (lbl, o_val), mkt_p in zip(((lbl_a, oa_), (lbl_b, ob_)), fair_pair):
                             mp = dc_model.predict_label(
                                 dc_cache[lg], h, a, lbl, con=con,
                                 home_rest=ev_eval.get("home_rest"), away_rest=ev_eval.get("away_rest"),
@@ -194,7 +194,7 @@ def index(msgs=()):
                                 home_standing=h_stand, away_standing=a_stand,
                             )
                             s = value.evaluate_selection(
-                                mp, o_val, (1.0 / o_val) / s_inv, ev_eval["sample_n"],
+                                mp, o_val, mkt_p, ev_eval["sample_n"],
                                 odds_age_hours=odds_age_hours,
                                 steam_pct=steam.get((eid, lbl)),
                                 league_proven=is_proven,

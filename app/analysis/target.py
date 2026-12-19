@@ -256,12 +256,13 @@ def stack_safest(games, target):
 
 
 def totals(legs):
-    """Total odds, chance and return of picks on different games."""
+    """Total odds, chance, expected return and compounded margin of picks on different games."""
     if not legs:
         return None
     odds = math.prod(l["odds"] for l in legs)
     prob = math.prod(l["prob"] for l in legs)
-    return {"odds": odds, "prob": prob, "ret": odds * prob, "n": len(legs)}
+    ret = math.prod(l["ret"] if l.get("ret") is not None else l["odds"] * l["prob"] for l in legs)
+    return {"odds": odds, "prob": prob, "ret": ret, "margin_pct": round((1.0 - ret) * 100.0, 2), "n": len(legs)}
 
 
 def from_priced(event_id, match, priced, minp=0.0, maxp=1.0, mino=1.0, maxo=1000.0, cal_adj=None, use_model=True):

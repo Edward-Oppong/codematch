@@ -2,9 +2,12 @@
 {% import "_macros.html" as m with context %}
 {% block title %}Mixed Football + Basketball Slip · CodeMatch{% endblock %}
 {% block body %}
+{{ m.quant_pipeline(4) }}
 <h1>🔀 Mixed Football + Basketball Booking Code</h1>
 <p class="lede">Pull Football and Basketball fixtures together with their independent model odds and build one combined SportyBet booking code.</p>
-<p class="msg warn">Discipline note: Multi-leg accumulators compound bookmaker margin. Use this page for controlled low-stake tickets; for long-term profit, prioritize Singles / verified <code>+EV</code> bets on <a href="{{ url_for('models.index') }}">FB Models</a> and <a href="{{ url_for('basketball.models') }}">BB Models</a>.</p>
+<div class="q-rule-banner">
+  <span><span class="q-rule-label">Rule</span> &nbsp;Add up the margin on every leg before entering. Multi-leg accumulators multiply bookmaker drag; prioritize <a href="{{ url_for('leagues.singles') }}">Value Singles</a> or <a href="{{ url_for('models.index') }}">FB Models</a> / <a href="{{ url_for('basketball.models') }}">BB Models</a>.</span>
+</div>
 
 {{ m.slip_tabs('combo') }}
 

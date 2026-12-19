@@ -6,7 +6,7 @@ calibration, simulated ROI, max drawdown, and CLV against the bookmaker baseline
 """
 import math
 
-from . import dc_model, elo, v5_cal, value
+from . import dc_model, devig, elo, v5_cal, value
 
 _BT_CACHE: dict[tuple, dict] = {}
 
@@ -20,9 +20,8 @@ def _logloss_1x2(probs: tuple[float, float, float], actual_idx: int) -> float:
 
 
 def _devig_1x2(oh: float, od: float, oa: float) -> tuple[float, float, float]:
-    invs = (1.0 / oh, 1.0 / od, 1.0 / oa)
-    s = sum(invs)
-    return invs[0] / s, invs[1] / s, invs[2] / s
+    p = devig.shin((oh, od, oa))
+    return p[0], p[1], p[2]
 
 
 def run_backtest(
@@ -266,11 +265,34 @@ def run_backtest(
 
     flat_roi = round(100.0 * flat_profit / flat_staked, 2) if flat_staked > 0 else None
     roi_ci = None
+    t_stat = None
+    n_required = None
     if len(bet_returns) >= 5:
         mean_r = sum(bet_returns) / len(bet_returns)
         var_r = sum((x - mean_r) ** 2 for x in bet_returns) / (len(bet_returns) - 1)
         se_pct = 100.0 * math.sqrt(var_r / len(bet_returns))
         roi_ci = (round(100.0 * mean_r - 1.96 * se_pct, 2), round(100.0 * mean_r + 1.96 * se_pct, 2))
+        ss = devig.sample_size_check(returns=bet_returns)
+        t_stat = ss["t_stat"]
+        n_required = ss["n_required"]
+
+    # Holdout slice (Section 09): last 20% of evaluated matches & bets
+    holdout = None
+    if n_eval >= 40:
+        h_cut = int(n_eval * 0.8)
+        h_mb = model_brier[h_cut:]
+        h_mkb = mkt_brier[h_cut:] if len(mkt_brier) == n_eval else []
+        h_bets = bets[int(len(bets) * 0.8):] if len(bets) >= 10 else []
+        h_rets = bet_returns[int(len(bet_returns) * 0.8):] if len(bet_returns) >= 10 else []
+        h_clvs = [b["clv"] for b in h_bets if b.get("clv") is not None]
+        holdout = {
+            "n_eval": len(h_mb),
+            "model_brier": round(sum(h_mb) / len(h_mb), 5),
+            "market_brier": round(sum(h_mkb) / len(h_mkb), 5) if h_mkb else None,
+            "n_bets": len(h_bets),
+            "flat_roi_pct": round(100.0 * sum(h_rets) / len(h_rets), 2) if h_rets else None,
+            "avg_clv_pct": round(100.0 * sum(h_clvs) / len(h_clvs), 2) if h_clvs else None,
+        }
 
     by_season = [
         {"season": s, "n_bets": int(v[0]), "roi_pct": round(100.0 * v[1] / v[0], 2)}
@@ -301,6 +323,9 @@ def run_backtest(
         "n_bets": len(bets),
         "flat_roi_pct": flat_roi,
         "roi_ci_95": roi_ci,
+        "t_stat": t_stat,
+        "n_required": n_required,
+        "holdout": holdout,
         "kelly_final_equity": round(equity, 4),
         "max_drawdown_pct": round(100.0 * max_dd, 2),
         "avg_clv_pct": round(100.0 * sum(clvs) / len(clvs), 2) if clvs else None,

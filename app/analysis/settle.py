@@ -7,7 +7,7 @@ import datetime
 import math
 from collections import defaultdict
 
-from . import markets
+from . import devig, markets
 
 AFTER_KICKOFF_MS = 2.5 * 3600 * 1000      # a game is assumed finished this long after kick-off
 
@@ -199,17 +199,25 @@ def hub_record(codes_):
 
 
 def clv_analysis(bets_, legs_by_code, con):
-    """Analyze Closing Line Value (CLV) across recorded bets: compare placed odds against closing odds.
-    Beating the closing line consistently (+CLV) is the statistical proof of positive expected value."""
+    """Analyze Closing Line Value (CLV) across recorded bets: compare placed odds against pre-kickoff closing odds.
+    Tracks both price ratio (d_entry / d_close - 1) and probability shift (p_close - p_entry), plus t-stat & sample size."""
     if not bets_:
-        return {"n": 0, "beat": 0, "beat_pct": 0.0, "avg_clv": 0.0, "expected_pnl": 0.0, "realized_pnl": 0.0, "items": []}
+        return {
+            "n": 0, "n_tracked": 0, "beat": 0, "beat_pct": 0.0,
+            "avg_clv": 0.0, "avg_prob_shift": 0.0,
+            "expected_pnl": 0.0, "realized_pnl": 0.0,
+            "t_stat": 0.0, "n_required": None, "items": [],
+        }
 
     items = []
     tot_stake = 0.0
     tot_weighted_clv = 0.0
+    tot_weighted_shift = 0.0
     tot_exp_pnl = 0.0
     tot_real_pnl = 0.0
     beat_count = 0
+    tracked_count = 0
+    clv_ratios = []
 
     for b in bets_:
         code = b["code"]
@@ -221,32 +229,49 @@ def clv_analysis(bets_, legs_by_code, con):
             continue
 
         close_odds_list = []
+        had_close_quote = False
         for l in legs:
             eid = l["event_id"]
             lbl = f'{l["market"]}: {l["pick"]}'
-            r = con.execute("""
-                SELECT odds FROM history WHERE event_id=? AND label=? ORDER BY ts DESC LIMIT 1
-            """, (eid, lbl)).fetchone()
+            start_ms = l.get("start_ms")
+            if start_ms:
+                r = con.execute("""
+                    SELECT odds FROM history WHERE event_id=? AND label=? AND ts <= ? ORDER BY ts DESC LIMIT 1
+                """, (eid, lbl, float(start_ms) / 1000.0)).fetchone()
+            else:
+                r = con.execute("""
+                    SELECT odds FROM history WHERE event_id=? AND label=? ORDER BY ts DESC LIMIT 1
+                """, (eid, lbl)).fetchone()
             if not r:
                 r = con.execute("""
                     SELECT odds FROM picks WHERE event_id=? AND label=?
                 """, (eid, lbl)).fetchone()
-            close_odds = r[0] if r else l["odds"]
+            if r and r[0] and r[0] > 1.0:
+                close_odds = float(r[0])
+                had_close_quote = True
+            else:
+                close_odds = l["odds"]
             close_odds_list.append(close_odds)
 
         closing_odds = math.prod(close_odds_list)
         if closing_odds <= 0:
             continue
 
+        if had_close_quote:
+            tracked_count += 1
         clv_ratio = (placed_odds / closing_odds) - 1.0
         clv_pct = clv_ratio * 100.0
+        prob_shift_pp = ((1.0 / closing_odds) - (1.0 / placed_odds)) * 100.0
         beat = placed_odds > closing_odds + 1e-4
         if beat:
             beat_count += 1
+        if had_close_quote:
+            clv_ratios.append(clv_ratio)
 
         stake = b["stake"]
         tot_stake += stake
         tot_weighted_clv += stake * clv_pct
+        tot_weighted_shift += stake * prob_shift_pp
         exp_pnl = stake * clv_ratio
         tot_exp_pnl += exp_pnl
         pnl = (b["payout"] - stake) if b.get("payout") is not None else 0.0
@@ -257,23 +282,31 @@ def clv_analysis(bets_, legs_by_code, con):
             "placed_odds": placed_odds,
             "closing_odds": closing_odds,
             "clv_pct": clv_pct,
+            "prob_shift_pp": prob_shift_pp,
+            "had_close": had_close_quote,
             "beat": beat,
             "stake": stake,
             "payout": b.get("payout"),
             "exp_pnl": exp_pnl,
-            "real_pnl": pnl
+            "real_pnl": pnl,
         })
 
     n = len(items)
     avg_clv = (tot_weighted_clv / tot_stake) if tot_stake > 0 else 0.0
+    avg_shift = (tot_weighted_shift / tot_stake) if tot_stake > 0 else 0.0
     beat_pct = (beat_count / n * 100.0) if n > 0 else 0.0
+    ss = devig.sample_size_check(returns=clv_ratios) if len(clv_ratios) >= 2 else {"t_stat": 0.0, "n_required": None}
 
     return {
         "n": n,
+        "n_tracked": tracked_count,
         "beat": beat_count,
         "beat_pct": beat_pct,
         "avg_clv": avg_clv,
+        "avg_prob_shift": avg_shift,
         "expected_pnl": tot_exp_pnl,
         "realized_pnl": tot_real_pnl,
-        "items": items
+        "t_stat": ss["t_stat"],
+        "n_required": ss["n_required"],
+        "items": items,
     }

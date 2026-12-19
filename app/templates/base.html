@@ -10,7 +10,7 @@
 </script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600..800&family=Plus+Jakarta+Sans:wght@400..700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600..800&family=Newsreader:ital,opsz,wght@0,6..72,500;1,6..72,400..600&family=Plus+Jakarta+Sans:wght@400..700&display=swap">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/simple.css') }}">
 <script src="{{ url_for('static', filename='js/simple.js') }}" defer></script>
@@ -24,7 +24,7 @@
   <aside class="cm-sidebar" id="cm-sidebar" aria-label="Main Navigation">
     <div class="sidebar-header">
       <a class="brand" href="{{ url_for('codes.index') }}">Code<span>Match</span></a>
-      <span class="sidebar-badge">v6.2</span>
+      <span class="sidebar-badge">Quant</span>
       <button type="button" class="sidebar-close" id="cm-sidebar-close" aria-label="Close menu">&times;</button>
     </div>
 
@@ -38,16 +38,21 @@
         ('Build a slip', '🧾', url_for('simple.build'), ep == 'simple.build'),
         ('My results', '📈', url_for('simple.my_results'), ep == 'simple.my_results')] %}
       <div class="nav-group">
-        <div class="nav-heading">Quick view (simple)</div>
+        <div class="nav-heading">1. Everyday Edge</div>
         {% for name, icon, href, on in main %}<a href="{{ href }}" class="nav-item{{ ' active' if on }}"><span class="nav-icon">{{ icon }}</span> {{ name }}</a>
         {% endfor %}
-        <a href="{{ url_for('imports.index') }}" class="nav-item{{ ' active' if ep.startswith('imports.') }}"><span class="nav-icon">⚙️</span> Settings</a>
       </div>
       {% if advanced %}
-      <!-- BY HAND -->
+      <!-- PICK BY HAND -->
       <div class="nav-group">
-        <div class="nav-heading">Pick by hand</div>
-        <a href="{{ url_for('leagues.index') }}" class="nav-item{{ ' active' if ep in ('leagues.index', 'leagues.league', 'leagues.screen', 'leagues.singles', 'basketball.index', 'basketball.league', 'basketball.singles') else '' }}">
+        <div class="nav-heading">2. Pick by hand &amp; Match Lab</div>
+        <a href="{{ url_for('leagues.singles') }}" class="nav-item{{ ' active' if ep == 'leagues.singles' else '' }}">
+          <span class="nav-icon">🎯</span> FB Value Singles
+        </a>
+        <a href="{{ url_for('basketball.singles') }}" class="nav-item{{ ' active' if ep == 'basketball.singles' else '' }}">
+          <span class="nav-icon">🏀</span> BB Value Singles
+        </a>
+        <a href="{{ url_for('leagues.index') }}" class="nav-item{{ ' active' if ep in ('leagues.index', 'leagues.league', 'leagues.screen', 'basketball.index', 'basketball.league') else '' }}">
           <span class="nav-icon">📊</span> Leagues (football and basketball)
         </a>
         <a href="{{ url_for('games.index') }}" class="nav-item{{ ' active' if ep in ('games.index', 'games.steam') or (ep == 'games.game' and not is_bb) else '' }}">
@@ -58,26 +63,31 @@
         </a>
       </div>
 
-      <!-- SLIPS SECTION -->
+      <!-- MARGIN & SLIP AUDIT -->
       <div class="nav-group">
-        <div class="nav-heading">Slips</div>
+        <div class="nav-heading">3. Margin &amp; Slip Audit</div>
         <a href="{{ url_for('codes.index') }}" class="nav-item{{ ' active' if ep in ('codes.index', 'codes.hub', 'codes.fixtures') else '' }}">
           <span class="nav-icon">📋</span> Codes &amp; Hub
-        </a>
-        <a href="{{ url_for('codes.combo') }}" class="nav-item{{ ' active' if ep == 'codes.combo' else '' }}">
-          <span class="nav-icon">🔀</span> Mixed FB + BB Slip
         </a>
         <a href="{{ url_for('codes.batch_surgeon') }}" class="nav-item{{ ' active' if ep == 'codes.batch_surgeon' else '' }}">
           <span class="nav-icon">🩺</span> Batch Surgeon
         </a>
+        <a href="{{ url_for('codes.combo') }}" class="nav-item{{ ' active' if ep == 'codes.combo' else '' }}">
+          <span class="nav-icon">🔀</span> Mixed FB + BB Slip
+        </a>
       </div>
 
-      <div class="nav-group"><a href="{{ url_for('codes.guide') }}" class="nav-item">Full guide</a></div>
-      <!-- MONEY -->
+      <!-- PROOF & BANKROLL -->
       <div class="nav-group">
-        <div class="nav-heading">Money</div>
+        <div class="nav-heading">4. Proof &amp; Bankroll</div>
         <a href="{{ url_for('results.index') }}" class="nav-item{{ ' active' if ep.startswith('results.') else '' }}">
-          <span class="nav-icon">💰</span> Bankroll
+          <span class="nav-icon">💰</span> Bankroll, CLV &amp; Sizing
+        </a>
+        <a href="{{ url_for('imports.index') }}" class="nav-item{{ ' active' if ep.startswith('imports.') else '' }}">
+          <span class="nav-icon">⚙️</span> Import &amp; Settings
+        </a>
+        <a href="{{ url_for('codes.guide') }}" class="nav-item{{ ' active' if ep == 'codes.guide' else '' }}">
+          <span class="nav-icon">📖</span> Full guide
         </a>
       </div>
       {% endif %}
