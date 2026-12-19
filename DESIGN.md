@@ -10,66 +10,70 @@
 
 ## 1. Information & Navigation Architecture
 
-CodeMatch structures the entire betting journey around an intuitive, linear 4-stage pipeline:
+CodeMatch (`v7.0`) structures the entire pricing workflow around the **7-Step Quantitative Edge Pipeline** rendered at the top of core analytical views (`quant_pipeline` in `_macros.html`):
 
 ```mermaid
 flowchart LR
-    A["1. Pick Leagues\n(/leagues/fetch)"] --> B["2. Hunt & Build Slips\n(/leagues/singles | /parlay)"]
-    B --> C["3. Audit & Code Surgeon\n(/ | /codes/batch-surgeon)"]
-    C --> D["4. Track & Calibration\n(/results/)"]
+    S1["1. Quote 1/d"] --> S2["2. Normalize\n(Shin / Power)"]
+    S2 --> S3["3. Estimate\n(Poisson + Stats)"]
+    S3 --> S4["4. Compute EV\n(p*d + push - 1)"]
+    S4 --> S5["5. Clear Error\n(gap > est_error)"]
+    S5 --> S6["6. Fractional Kelly\n(<= 5% match cap)"]
+    S6 --> S7["7. Track CLV\n(n_req & t-stat)"]
 
-    style A fill:#e2efe7,stroke:#1f6b4a,stroke-width:2px,color:#16211c
-    style B fill:#e2efe7,stroke:#1f6b4a,stroke-width:2px,color:#16211c
-    style C fill:#e2efe7,stroke:#1f6b4a,stroke-width:2px,color:#16211c
-    style D fill:#e2efe7,stroke:#1f6b4a,stroke-width:2px,color:#16211c
+    style S1 fill:#efece3,stroke:#184e45,stroke-width:1.5px,color:#161b1d
+    style S2 fill:#efece3,stroke:#184e45,stroke-width:1.5px,color:#161b1d
+    style S3 fill:#e3efec,stroke:#184e45,stroke-width:2px,color:#161b1d
+    style S4 fill:#e3efec,stroke:#184e45,stroke-width:2px,color:#161b1d
+    style S5 fill:#e3efec,stroke:#184e45,stroke-width:2px,color:#161b1d
+    style S6 fill:#e3efec,stroke:#184e45,stroke-width:2px,color:#161b1d
+    style S7 fill:#efece3,stroke:#184e45,stroke-width:1.5px,color:#161b1d
 ```
 
 ### Site Hierarchy & Routing Map
 
 ```mermaid
 flowchart TD
-    ROOT["CodeMatch Shell (base.html)"]
+    ROOT["CodeMatch Quant Shell (base.html)"]
     
-    subgraph HUNT ["1. Hunt (Market Discovery)"]
-        H1["Value Singles Scanner (/leagues/singles)"]
-        H2["Custom Parlay Builder (/leagues/parlay)"]
-        H3["Market Screener (/leagues/?mode=screen)"]
-        H4["One Pick Per Game (/leagues/)"]
-        H5["Models & Backtest (/models/)"]
+    subgraph EDGE ["1. Everyday Edge"]
+        E1["Today (/today)"]
+        E2["Check a code (/check)"]
+        E3["Build a slip (/build)"]
+        E4["My results (/my-results)"]
     end
 
-    subgraph LAB ["2. Slip Lab (Audit & Surgery)"]
-        L1["All Saved Codes (/)"]
-        L2["Code Hub Community Feed (/codes/hub)"]
-        L3["Code Review & Hero (/code/<CODE>)"]
-        L4["Batch Code Surgeon (/codes/batch-surgeon)"]
-        L5["Fixtures Across Codes (/codes/fixtures)"]
+    subgraph LAB ["2. Pick by hand & Match Lab"]
+        H1["FB Value Singles (/leagues/singles)"]
+        H2["BB Value Singles (/basketball/singles)"]
+        H3["Leagues & Screener (/leagues/ | /basketball/)"]
+        H4["FB & BB Games & Steam (/games/ | /basketball/games)"]
     end
 
-    subgraph GAMES ["3. Games & Live Markets"]
-        G1["Match Directory (/games/)"]
-        G2["Odds Steam & Movement (/games/steam)"]
-        G3["Game Inspector (/games/<event_id>)"]
+    subgraph AUDIT ["3. Margin & Slip Audit"]
+        L1["Codes & Hub (/codes/ | /codes/hub)"]
+        L2["Batch Code Surgeon (/codes/batch-surgeon)"]
+        L3["Mixed FB + BB Slip (/codes/combo)"]
     end
 
-    subgraph TRACK ["4. Track & Settle"]
-        T1["Results & Predictions Settlement (/results/settlement)"]
-        T2["Bankroll & Kelly Sizing (/results/)"]
-        T3["Closing Line Value / CLV (/results/)"]
-        T4["Personal Calibration Engine (/results/)"]
-        T5["Rollover Tracker (/rollover/)"]
+    subgraph PROOF ["4. Proof & Bankroll"]
+        T1["Bankroll, CLV & Sizing (/results/)"]
+        T2["Import & Settings (/import/)"]
+        T3["Full guide (/codes/guide)"]
+        T4["Models & Backtest (/models/ | /basketball/models)"]
     end
 
-    ROOT --> HUNT
+    ROOT --> EDGE
     ROOT --> LAB
-    ROOT --> GAMES
-    ROOT --> TRACK
+    ROOT --> AUDIT
+    ROOT --> PROOF
 ```
 
-### Modern Sidebar Navigation Architecture
-Replacing crowded top horizontal navigation bars, CodeMatch (`v3.0`) uses an institutional, persistent **Left Sidebar Navigation** (`aside.cm-sidebar`) streamlined to 8 focused workspaces across 4 groups (`Discover`, `Slips`, `Markets`, `Bankroll & System`):
-- **Desktop ($\ge 900\text{px}$):** 250px fixed left panel with clear visual groupings (`Scanner & Leagues`, `Parlay Builder`, `Models & Backtest`, `Codes & Hub`, `Batch Surgeon`, `Games & Steam`, `Bankroll & Rollover`, `Sync & Guide`), active left-border indicator, workspace sub-tabs (`hunt_tabs`, `slip_tabs`, `bankroll_tabs`), and integrated timezone / theme controls.
-- **Mobile ($< 900\text{px}$):** Collapses into a sticky top bar with hamburger menu (`☰`), sliding out as a smooth off-canvas drawer with backdrop blur.
+### Quant Workbench Navigation Architecture
+CodeMatch (`v7.0`) uses an institutional, persistent **Left Sidebar Navigation** (`aside.cm-sidebar`) labeled `Quant` and organized into 4 decision-oriented workspace groups (`1. Everyday Edge`, `2. Pick by hand & Match Lab`, `3. Margin & Slip Audit`, `4. Proof & Bankroll`):
+- **Desktop ($\ge 900\text{px}$):** Fixed left rail grouping Everyday Edge routes (`Today`, `Check a code`, `Build a slip`, `My results`), Football/Basketball Singles & Leagues, Codes/Hub/Surgeon/Combo, and Bankroll/CLV/Import/Guide, plus integrated timezone and light/dark theme controls.
+- **Mobile ($< 900\text{px}$):** Collapses into a sticky top bar with hamburger menu (`☰`), sliding out as an off-canvas drawer with backdrop.
+- **Two-Tier Progressive Disclosure:** Every heavy scanner and workbench keeps only primary decision controls visible above the fold and folds secondary tuning knobs (min edge, confidence tiers, zone/sport filters) inside a native collapsible `.q-adv-drawer`.
 
 ---
 
@@ -106,21 +110,23 @@ sequenceDiagram
 
 All design tokens are defined on `:root` and automatically adapt between Light Mode (Chalk White) and Dark Mode (Night Pitch). Every combination passes **WCAG AA (4.5:1)** with primary reading text exceeding **WCAG AAA (7:1)**.
 
-### Core Interface Tokens (v6.2 Nordic Alabaster & Emerald Ledger)
+### Core Interface Tokens (v7.0 Quant Paper & Deep Slate)
 
 | Token | Swatch | Light Hex | Dark Hex | Semantic Usage |
 |---|:---:|---|---|---|
-| `--paper` | ⬜ | `#F7F8F6` | `#0B110E` | Airy canvas background (warm alabaster / deep pitch slate) |
-| `--surface` | ◽ | `#FFFFFF` | `#131C18` | Elevated cards, tables, forms, hero containers |
-| `--surface-subtle` | ▫️ | `#F0F3F0` | `#18231E` | Recessed table headers, filter wells, neutral telemetry pills |
-| `--ink` | ⬛ | `#111C17` | `#ECF1EE` | Primary typography (`>14:1` contrast) |
-| `--ink-2` | ◾ | `#52615A` | `#96A69E` | Secondary labels, captions, neutral chips (`>5.8:1` AA) |
-| `--rule` | ➖ | `#E3E7E3` | `#212E28` | Hairline structural borders |
-| `--accent` | 🟩 | `#0D7A53` | `#34D399` | Brand primary emerald-pine, action buttons, win indicators |
-| `--accent-soft` | 🟢 | `#E4F3EC` | `#123326` | Active navigation, better-odds callout, hover tints |
-| `--info` / `--info-bg` | 🟦 | `#1D5A96` / `#E9F1FA` | `#60A5FA` / `#13263B` | Consensus / contextual info telemetry pill |
-| `--sel` | 🟨 | `#F6E79C` | `#3D3518` | Selected market row highlight |
-| `--high` / `--high-bg` | 🟥 | `#C0362C` / `#FCE9E7` | `#F87171` / `#331817` | Trap alerts, Grade D/F warnings, loss pills |
+| `--paper` | ⬜ | `#f7f5ef` | `#0d1416` | Editorial warm paper / deep slate background canvas |
+| `--surface` | ◽ | `#ffffff` | `#131d20` | Elevated `.q-box` cards, tables, forms, hero containers |
+| `--surface-subtle` | ▫️ | `#efece3` | `#1a272b` | Recessed table headers, `.q-rule-banner`, `.q-ladder` cells, neutral telemetry |
+| `--ink` | ⬛ | `#161b1d` | `#ece9df` | Primary typography (`>14:1` contrast) |
+| `--ink-2` | ◾ | `#545d60` | `#9ba8a7` | Secondary labels, captions, neutral chips (`>5.8:1` AA) |
+| `--rule` / `--rule-2` | ➖ | `#e2ddd0` / `#c9c2b2` | `#233237` / `#33474d` | Hairline structural borders and card outlines |
+| `--accent` | 🟩 | `#184e45` | `#7ec8ba` | Brand deep pine accent, CTAs, active step & `✓` win indicators |
+| `--accent-soft` | 🟢 | `#e3efec` | `#173432` | Active navigation, better-odds callout, hover tints |
+| `--info` / `--info-bg` | 🟦 | `#1d4f82` / `#e7eff8` | `#7db4f0` / `#15283d` | Consensus / contextual info telemetry pill |
+| `--sel` | 🟨 | `#f4e6d8` | `#352b22` | Selected market row highlight |
+| `--low` / `--low-bg` | 🟩 | `#17694b` / `#dff1e9` | `#7cd4b0` / `#133529` | Lower-risk zone, clears-error / positive-EV indicators |
+| `--med` / `--med-bg` | 🟧 | `#9a5416` / `#faeedc` | `#eab676` / `#362816` | Medium-risk / inside-error caution pills |
+| `--high` / `--high-bg` | 🟥 | `#b0332a` / `#fae5e3` | `#f28b82` / `#3b1c1c` | Trap alerts, failed error gate, Grade D/F warnings, loss pills |
 
 ---
 
@@ -217,8 +223,9 @@ Surfaces before-and-after metrics in a single view:
 
 ## 5. Typography Specification
 
-* **Primary Heading Typeface:** `Bricolage Grotesque` (Weights: 500, 650, 800) — Wide, characterful numerals and clear editorial authority.
-* **Interface & Data Typeface:** `Public Sans` (Weights: 400, 500, 700) with `font-variant-numeric: tabular-nums` to guarantee odds and prices align vertically down tables.
+* **Primary Display Typeface:** `Bricolage Grotesque` (Weights: 600–800) — Editorial authority for page headlines and large quantitative callouts.
+* **Editorial Serif Typeface:** `Newsreader` (Optical size italic & roman, 400–600) — Used for worked quantitative rule callouts (`.q-rule-banner`) and institutional subtitles.
+* **Interface & Data Typeface:** `Plus Jakarta Sans` (Weights: 400–700) with `font-variant-numeric: tabular-nums` to guarantee odds, break-even probabilities, and error bands align cleanly down tables.
 * **Type Scale:**
   - Hero Chance: `44px - 72px` (fluid clamp)
   - Page Title (`h1`): `34px` (desktop), `27px` (mobile)
@@ -236,15 +243,17 @@ skipped when the device asks for reduced motion.
 
 | Component | Class | Where |
 |---|---|---|
-| Sidebar Shell | `aside.cm-sidebar` | persistent 250px left navigation shell (Hunt, Slip Lab, Games, Track & Settle, System) |
+| Sidebar Shell | `aside.cm-sidebar` | persistent left navigation shell (`Quant` badge; 4 workspace groups) |
+| 7-Step Quant Pipeline | `.quant-pipeline` | top of Value Singles, Game Inspector, Results & Models: steps 1–7 interactive highlight bar |
+| Quant Grid & Boxes | `.q-grid`, `.q-box`, `.q-box-head` | multi-column institutional card grid across `codes`, `leagues`, `results`, `models`, `simple` |
+| Pricing Ladder & Pick Strip | `.q-ladder`, `.pick-strip` | 4-to-5 column quantitative breakdown (`Quote 1/d`, `Norm Fair`, `Model ± Err`, `EV / Gap`, `Stake / Pass`) |
+| Error Gate & Stake Pills | `.q-stake`, `.q-pass` | separates picks clearing estimation error (`0.8% stake`) from failed picks (`Pass`) |
+| Two-Tier Filter Drawer | `.q-adv-drawer` | folds secondary edges, min-odds, zone, and market controls cleanly below main actions |
+| Rule Callout & Sample Meter | `.q-rule-banner`, `.q-progress` | serif quantitative axioms and `n / n_required` sample-size progress bar |
 | Mobile Top Bar | `.mobile-header` > `.mobile-toggle` | mobile viewports (<900px): top brand bar with off-canvas hamburger toggle |
-| Flow Stepper | `.flow-tracker` > `.flow-step` | top of core pages: 4-step betting pipeline with clickable stage jumps |
 | Floating Booking Dock | `.floating-dock` | docks to screen bottom when ≥1 leg is ticked: live stats & 1-click booking dispatch |
-| Strategy Cards | `.strategy-bar` > `.strategy-card` | Custom Parlay Builder: clear interactive cards for algorithmic parlay modes |
-| League Box | `.league-filter-box` | clean scrollable container for selecting from 200+ imported leagues |
-| Toxicity Badge | `.tox-badge` | Slip Lab & Batch Surgeon: Grades A through F indicating house margin drag |
+| Toxicity Badge | `.tox-badge` | Codes & Batch Surgeon: Grades A through F indicating compounded house margin |
 | Figures strip | `.figures` > `.figure` | numbers in a row split by thin rules (not boxes): hero, results, raise-the-chance |
-| Form box | `.card.filters` with `.row` | every filter and entry form |
 | Table | `table` inside `.scroll` | everywhere; `.stack` to restack on phones |
 | Selected row | `tr.sel` | the pick being looked at |
 | Kicked-off row | `tr.past` | greyed text |

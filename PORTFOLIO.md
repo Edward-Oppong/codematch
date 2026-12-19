@@ -5,23 +5,23 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/CodeMatch-v6.0-1f6b4a?style=for-the-badge" alt="CodeMatch v6.0" />
-  <img src="https://img.shields.io/badge/Python%20%7C%20Flask%20%7C%20NumPy-16211c?style=for-the-badge" alt="Stack" />
-  <img src="https://img.shields.io/badge/Pytest-41%20Files%20%7C%20229%20Tests-276c44?style=for-the-badge" alt="Tests" />
+  <img src="https://img.shields.io/badge/CodeMatch-v7.0-184e45?style=for-the-badge" alt="CodeMatch v7.0" />
+  <img src="https://img.shields.io/badge/Python%20%7C%20Flask%20%7C%20NumPy-161b1d?style=for-the-badge" alt="Stack" />
+  <img src="https://img.shields.io/badge/Pytest-46%20Files%20%7C%20304%20Tests-184e45?style=for-the-badge" alt="Tests" />
 </p>
 
-> **One-Line Summary:** A full-stack quantitative sports-odds analytics platform built in Python, Flask, SQLite, and NumPy to audit bookmaker booking codes, synthesize live odds + Sportradar statistics via a reasoning engine, cure Grade F accumulators into Grade B/A slips, and surface balanced +EV singles without single-odds bias.
+> **One-Line Summary:** A full-stack quantitative sports-pricing workbench (`Quant Paper & Deep Slate v7.0`) built in Python, Flask, SQLite, and NumPy to strip bookmaker overrounds via Shin/Power normalization (`devig.py`), gate bets against model estimation error, size stakes with push-aware fractional Kelly, cure Grade F accumulators into Grade B/A slips, and audit price quality via pre-kickoff CLV and sample-size proofs.
 
 ---
 
 ## CV / Resume Bullets
 
-- **Designed and developed a full-stack quantitative analytics platform** (`v6.0`) for football & basketball bookmaker odds analysis, SportyBet-native reasoning, accumulator curing, and constrained selection optimization using Python 3.12, Flask, SQLite (WAL mode), and NumPy.
-- **Built a SportyBet-native Reasoning & Better-Odds Engine** (`reasoning.py`) combining de-vigged Poisson/Gaussian anchors, enriched Sportradar form/goals/O2.5%/BTTS%/H2H/venue standings (`features.py`), line steam, and calibration into `fair_odds`, `reasoned_ev`, trap verdicts, and bitmask-verified `Safer Value` / `Better Odds` swaps (`find_better_alternative`).
-- **Eliminated short-odds bias & duplicate match recommendations** (`dedupe_by_game`, `interleave_by_zone`) by evaluating all eligible markets per match *before* selecting 1 pick per fixture, using odds-neutral EV scoring and balanced interleaving across odds zones.
-- **Engineered a Grade-Upgrading Code Surgeon** (`cure_code` in `codes.py`) that transforms Grade F/D/C slips into Grade B/A slips via return-preserving market swaps and compounded house-drag trimming.
-- **Automated live Sportradar GISMO stats ingestion** via Bookmarklet Bridge `v6` (`bridge.py`, `snippets.py`), auto-queuing `stats_match_stats`, `stats_team_lastx`, `stats_versus_recent`, and `season_livetable` for both single-game and league fetches with server-side short-lived token sharing.
-- **Implemented probability and bookmaker-margin calculations**, outcome-based market logic (`markets.py`, `alternatives.py`), combinatorial target-odds knapsack optimization (`target.py`), Dixon–Coles/Elo & Basketball models (`dc_model.py`, `elo.py`, `bb_rating.py`, `bb_elo.py`), walk-forward backtesting (`backtest.py`, `bb_backtest.py`), Quarter-Kelly sizing, CLV tracking, and an automated `pytest` suite (**41 test modules, 229 tests**).
+- **Designed and engineered a full-stack quantitative sports-pricing workbench** (`v7.0`) for football & basketball market de-vigging, estimation-error gating, accumulator surgery, and constrained optimization using Python 3.12, Flask, SQLite (WAL mode), and NumPy.
+- **Built a Market Normalization & Error-Gated Reasoning Engine (`devig.py`, `reasoning.py`, `value.py`)** combining **Shin**, **Power**, and **Proportional** de-vigged Poisson/Gaussian anchors with enriched Sportradar GISMO telemetry (`features.py`), >10pp divergence dampening, estimation-error clearance checks (`prob_gap > est_error`), `reasoned_ev`, and bitmask-verified `Safer Value` / `Better Odds` swaps (`find_better_alternative`).
+- **Implemented Push-Aware Fractional Kelly & Per-Match Exposure Caps (`devig.py`, `leagues.py`, `basketball.py`)** replacing raw single-event scaling with push-adjusted $f^*$ capped at `5%` per match, zero Kelly on negative EV or `prices only`, and 1-per-game deduplication across balanced odds zones (`dedupe_by_game`, `interleave_by_zone`).
+- **Engineered a Grade-Upgrading Code Surgeon** (`cure_code` in `codes.py`) that transforms Grade F/D/C slips into Grade B/A slips via return-preserving market swaps and compounded house-drag trimming, alongside Target Odds knapsack and Round-Robin exact win/loss bounds (`parlay_builder.py`).
+- **Added Pre-Kickoff CLV, Sample-Size Proof & Walk-Forward Holdout Validation (`settle.py`, `record.py`, `backtest.py`, `bb_backtest.py`)** measuring entry-to-close probability shift (`prob_shift_pp` at `ts <= start_ms / 1000`), one-sided $t$-statistics vs $n = (2.33 \cdot \sigma / \text{edge})^2$, 95% Wilson CI calibration, and a 20% chronological out-of-sample holdout slice.
+- **Verified quantitative & UI correctness** across **46 pytest modules (304 automated tests)** covering de-vigging solvers, error gating, push-aware Kelly, pre-kickoff CLV, Quant Workbench templates, security perimeter, and Bridge v6 Sportradar ingestion.
 
 ---
 
@@ -45,14 +45,14 @@ Given a match pool $\mathcal{M}$ and candidate market selections $\mathcal{C}_j$
 $$\max \prod_{j \in \mathcal{S}} P(c_j) \quad \text{subject to} \quad \prod_{j \in \mathcal{S}} \text{Odds}(c_j) \ge T, \quad |\mathcal{S} \cap \text{Match}_k| \le 1$$
 Where $T$ is the target odds threshold. NumPy vectorization enables sub-10ms combinatorial search across thousands of permutations.
 
-### 3. Quarter-Kelly Stake Sizing
-To prevent Gambler's Ruin while capitalizing on positive edge ($b p - q > 0$):
-$$f^* = 0.25 \times \frac{b \cdot p - (1 - p)}{b}$$
-Where $b = \text{odds} - 1$, $p = \text{probability}$, and the 0.25 dampening factor restricts drawdown to acceptable risk tolerances.
+### 3. Push-Aware Fractional Kelly & Estimation-Error Gate
+To prevent overbetting noisy estimates while accounting for push/refund legs (such as Draw No Bet and Asian Handicaps):
+$$f^* = \alpha \cdot \frac{p \cdot d + p_{\text{push}} - 1}{(d - 1)(1 - p_{\text{push}})} \quad \text{and} \quad \text{gap} = p - \frac{1}{d}$$
+Where $\alpha \in [0.25, 0.50]$, total stake across markets on one match is capped at `5%`, and if $\text{gap} \le \text{est\_error}$, Kelly sizing is dampened by `0.35x` (and zeroed on negative EV or `prices only`).
 
-### 4. Closing Line Value (CLV) & Price-Quality Evidence
-$$\text{CLV} = \frac{\text{Odds}_{\text{placed}}}{\text{Odds}_{\text{closing}}} - 1$$
-By archiving the odds movement timeline up to kickoff, CodeMatch provides quantitative **evidence of price quality** relative to closing market prices (combined with walk-forward Brier Skill Score and calibration tracking to evaluate true edge).
+### 4. Pre-Kickoff CLV, Sample Size & Significance
+$$\text{CLV}_{\text{shift}} = p_{\text{close}} - p_{\text{entry}}, \quad n_{\text{req}} = \left(\frac{2.33 \cdot \sigma}{\text{edge}}\right)^2, \quad t = \frac{\sqrt{n} \cdot \bar{r}}{\sigma}$$
+By filtering snapshots strictly before kickoff (`ts <= start_ms / 1000`), evaluating one-sided $t$-statistics against required sample thresholds, and splitting backtests with a **20% chronological holdout slice**, CodeMatch separates genuine price-beating skill from small-sample variance.
 
 ---
 
@@ -126,23 +126,23 @@ flowchart LR
 
 ---
 
-## Design System & Semantic Color Tokens
+## Design System & Semantic Color Tokens (**Quant Paper & Deep Slate — `v7.0`**)
 
-CodeMatch pairs mathematical rigor with an institutional, distraction-free visual design system passing **WCAG AAA** standards:
+CodeMatch pairs editorial typography (**Bricolage Grotesque** display, **Newsreader** serif pipeline rules, and **Plus Jakarta Sans** tabular figures) with WCAG AA/AAA tokens across its **7-Step Quant Workbench** (`quant_pipeline`, `.q-grid`, `.q-box`, `.q-ladder`):
 
 <p align="center">
   <img src="docs/images/palette.svg" alt="CodeMatch Semantic Color System" width="100%" />
 </p>
 
-| Token / Grade | Light Hex | Dark Hex | Visual Role |
+| Token / Grade | Light Mode (Quant Paper) | Dark Mode (Deep Slate) | Visual Role |
 |---|---|---|---|
-| **Pitch Green (`--accent`)** | `#1f6b4a` | `#6fcf9f` | Primary brand accent, positive expectation, winning indicators |
-| **Chalk Canvas (`--paper`)** | `#f2f4f1` | `#121815` | Low-strain background canvas (light chalk / deep pitch dark) |
-| **Surface Card (`--surface`)**| `#ffffff` | `#1a221e` | High-contrast data containers and table cards |
-| **Grade A Toxicity** | `#276c44` | `#7ed3a0` | Ultra-low house drag ($<10\%$), sharp bettor standard |
-| **Grade C Toxicity** | `#b57a1e` | `#e8b75c` | High drag warning ($20\% - 35\%$), actionable for Code Surgeon |
-| **Grade F Toxicity** | `#a33a2b` | `#f29a8c` | Severe toxic drag ($>55\%$ cut), alerts bettor to irrational accumulator pricing |
-| **Selection Highlight (`--sel`)**| `#f1e08a` | `#4a4220` | Restrained golden highlight for currently evaluated market row |
+| **Pine Accent (`--accent`)** | `#184e45` | `#7ec8ba` | Primary brand accent, positive expectation, active step & `✓` pills |
+| **Paper Canvas (`--paper`)** | `#f7f5ef` | `#0d1416` | Low-strain warm editorial paper / deep slate canvas |
+| **Surface Card (`--surface`)**| `#ffffff` | `#131d20` | Quant grid boxes (`.q-box`), tables & elevated panels |
+| **Grade A Toxicity** | `#17694b` | `#7cd4b0` | Ultra-low house drag ($<10\%$), sharp bettor standard |
+| **Grade C Toxicity** | `#9a5416` | `#eab676` | High drag warning ($20\% - 35\%$), actionable for Code Surgeon |
+| **Grade F Toxicity** | `#b0332a` | `#f28b82` | Severe toxic drag ($>55\%$ cut) or failed error gate |
+| **Selection Highlight (`--sel`)**| `#f4e6d8` | `#352b22` | Warm parchment highlight for currently evaluated market row |
 
 ---
 
@@ -156,7 +156,7 @@ CodeMatch pairs mathematical rigor with an institutional, distraction-free visua
 | **Frontend Architecture** | Zero npm dependencies, 100% vanilla CSS custom tokens, system dark mode support (`color-scheme: dark`), responsive fluid layout, floating action dock. |
 | **Security Engineering** | Mitigated DNS rebinding, enforced strict Origin / Referer validation, constant-time authentication tokens, cross-site fetch refusal (`Sec-Fetch-Site`). |
 | **DevOps & Cloud** | Ready for 1-click cloud deployment via `render.yaml`, multi-stage Docker containerization (`Dockerfile`), Windows batch launcher (`start.bat`), Unix shell script (`start.sh`). |
-| **Testing & Reliability** | 229 automated tests across 41 test modules using `pytest`, covering market models, SportyBet reasoning, Grade F curing, bridge v6, independent prediction (Elo, Dixon-Coles, Basketball), value detection, backtesting, security, and UI routes. |
+| **Testing & Reliability** | 304 automated tests across 46 test modules using `pytest`, covering de-vigging (`devig.py`), error-gated reasoning, push-aware Kelly, Grade F curing, bridge v6, independent prediction (Elo, Dixon-Coles, Basketball), 20% holdout backtesting, security, and UI routes. |
 
 ---
 
@@ -165,30 +165,31 @@ CodeMatch pairs mathematical rigor with an institutional, distraction-free visua
 ```text
 ├── app/
 │   ├── analysis/             # Quantitative algorithms (pure mathematical models)
-│   │   ├── reasoning.py      # SportyBet-native reasoning, better-odds swaps, zone mix & dedupe
-│   │   ├── parlay_builder.py # Target odds & round-robin parlay generation
-│   │   ├── target.py         # Dynamic programming knapsack optimization
+│   │   ├── devig.py          # Break-even 1/d, Proportional/Power/Shin de-vig, push-aware Kelly & sample n
+│   │   ├── reasoning.py      # SportyBet-native reasoning, est_error gating, divergence guard & swaps
+│   │   ├── parlay_builder.py # Target odds, Round-Robin & exact min/max return + EV% scenarios
+│   │   ├── target.py         # Dynamic programming knapsack optimization & margin_pct totals
+│   │   ├── settle.py         # Pre-kickoff CLV, prob_shift_pp, t_stat & refund leg settlement
 │   │   ├── codes.py          # Booking-code review & Grade F -> B/A cure_code
-│   │   ├── settle.py         # Automatic scoreline & refund leg settlement
 │   │   ├── alternatives.py   # Safer/riskier line substitution & pricing consistency check
 │   │   ├── markets.py        # 4-coordinate scoreline outcome state engine
 │   │   ├── features.py       # Leak-free feature store + Sportradar stats overlay
 │   │   ├── elo.py            # Independent Elo ratings (home +65, goal-diff K-factor)
 │   │   ├── dc_model.py       # Dixon-Coles model (time-decay, Empirical-Bayes, rest-day adj.)
-│   │   ├── poisson.py        # Implied Dixon-Coles Poisson model from SportyBet odds
+│   │   ├── poisson.py        # Implied Dixon-Coles Poisson model + non-goal Shin/smart de-vigging
 │   │   ├── basketball_model.py / bb_rating.py / bb_elo.py / bb_backtest.py
-│   │   ├── value.py          # EV = p*O - 1 detection, market-prior shrinkage, Kelly caps
+│   │   ├── value.py          # EV = p*O - 1, est_error clearance, 0.35x dampening & Kelly caps
 │   │   ├── acca.py           # Correlation-aware accumulator builder
-│   │   └── backtest.py       # Walk-forward chronological backtester
-│   ├── routes/               # Flask blueprints (codes, leagues, games, results, bridge, models, basketball)
+│   │   └── backtest.py       # Walk-forward chronological backtester with 20% holdout slice
+│   ├── routes/               # Flask blueprints (codes, leagues, games, results, bridge, models, basketball, simple)
 │   ├── sources/              # SportyBet bridge v6, Sportradar GISMO, football-data.co.uk, ESPN, Basketball
-│   ├── templates/            # Jinja2 templates & unified 4-step betting pipeline
-│   ├── static/css/           # Design system (tokens, floating dock, responsive layout)
+│   ├── templates/            # Jinja2 templates (Quant Workbench v7.0 + Light/Dark modes)
+│   ├── static/css/           # Design system (Quant Paper & Slate tokens, ladders, 2-tier drawers)
 │   ├── config.py             # Host authorization, database paths, and upload limits
 │   ├── db.py                 # SQLite schema migration and WAL performance configuration
 │   └── store.py              # Repository pattern for entities and odds history
 ├── docs/images/              # Banners, architecture visuals, and SVG color/grade cards
-├── tests/                    # 41 automated test modules (229 tests) covering all modules
+├── tests/                    # 46 automated test modules (304 tests) covering all modules
 ├── Dockerfile                # Production multi-stage container build
 ├── render.yaml               # 1-click Render blueprint specification
 ├── start.bat / start.sh      # Zero-config local execution scripts
