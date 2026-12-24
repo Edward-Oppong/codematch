@@ -1,0 +1,418 @@
+"""Groq as the judge: it chooses among picks already in the running, or passes. Any failure falls back to the rules.
+The HTTP call is replaced, so no key or network is used."""
+import json
+
+import pytest
+
+from app.analysis import llm
+from app.db import connect
+from conftest import future, make_code, make_league, upload
+from test_simple_pages import loaded  # noqa: F401
+
+
+def _save(app, **kw):
+    from app import store
+    con = connect(app.config["DB_PATH"])
+    store.save_settings(con, **kw)
+    con.commit()
+
+
+def test_no_key_means_rules_decide(client, loaded):
+    r = client.get("/quick")
+    assert r.status_code == 200
+    assert "Reviewed" not in r.get_data(as_text=True) and "Groq says" not in r.get_data(as_text=True)
+
+
+def test_judge_choice_is_validated():
+    assert llm._clean({"choice": 2, "reason": "ok", "confidence": "high"}, 3)["choice"] == 1
+    assert llm._clean({"choice": 5, "reason": "x"}, 3) is None
+    assert llm._clean({"choice": "1"}, 3) is None
+    assert llm._clean({"choice": True}, 3) is None
+    assert llm._clean({"choice": None, "reason": "bad lineup"}, 3)["choice"] is None
+    assert len(llm._clean({"choice": 1, "reason": "x" * 999}, 1)["reason"]) <= llm.MAX_REASON
+
+
+def test_groq_pass_and_pick_show_on_today(client, app, loaded, monkeypatch):
+    _save(app, groq_key="test-key", groq_on=True)
+    seen = {}
+
+    def fake(cfg, messages, **kw):
+        data = json.loads(messages[1]["content"])
+        seen["data"] = data
+        return json.dumps({"games": [{"id": g["id"], "choice": 1, "reason": "Fits the price and nothing warns against it.",
+                                       "confidence": "high"} for g in data["games"]]})
+    monkeypatch.setattr(llm, "_call", fake)
+    html = client.get("/quick").get_data(as_text=True)
+    assert "Groq" in html and "Fits the price" in html
+    assert seen["data"]["games"] and seen["data"]["games"][0]["options"][0]["odds"]
+    assert "test-key" not in html
+
+    def veto(cfg, messages, **kw):
+        data = json.loads(messages[1]["content"])
+        return json.dumps({"games": [{"id": g["id"], "choice": None, "reason": "Odds moved against it.", "confidence": "high"}
+                                      for g in data["games"]]})
+    monkeypatch.setattr(llm, "_call", veto)
+    _save(app, groq_model="other-model")                  # new model, so the cache is not used
+    html = client.get("/quick").get_data(as_text=True)
+    assert "Groq left out" in html and "Odds moved against it." in html
+
+
+def test_failure_falls_back_with_a_note(client, app, loaded, monkeypatch):
+    _save(app, groq_key="test-key", groq_on=True)
+
+    def boom(cfg, messages, **kw):
+        raise llm.LLMError("Groq's free limit is used up for now")
+    monkeypatch.setattr(llm, "_call", boom)
+    html = client.get("/quick").get_data(as_text=True)
+    assert "built-in rules chose" in html
+    assert "Arsenal" in html                              # the picks still show
+
+
+def test_settings_save_hides_key_and_tests_connection(client, app, monkeypatch):
+    r = client.post("/import/groq", data={"key": "gsk_secretvalue1234", "model": "m1", "on": "1"})
+    html = r.get_data(as_text=True)
+    assert "gsk_secretvalue1234" not in html and "1234" in html
+    monkeypatch.setattr(llm, "_call", lambda cfg, m, **kw: '{"ok": true}')
+    r = client.post("/import/groq-test", data={"model": "m1", "on": "1"})
+    assert "Groq answered" in r.get_data(as_text=True)
+    assert llm.active(connect(app.config["DB_PATH"]))
+
+
+def test_prompt_is_built_from_the_agent_files():
+    p = llm.system_prompt()
+    for word in ("final reviewer", "Boundaries", "Decision process", "disguise", "Output"):
+        assert word.lower() in p.lower()
+    assert "slip review" in llm.system_prompt("slip").lower()
+
+
+def test_prompt_survives_missing_files(monkeypatch, tmp_path):
+    monkeypatch.setattr(llm, "AGENT_DIR", tmp_path / "nothing")
+    assert llm.system_prompt() == llm._FALLBACK
+
+
+def test_trust_rules():
+    g = {"stats": {"found": False}, "web_notes": None}
+    v = {"choice": 0, "reason": "ok", "confidence": "high"}
+    assert llm._trust_rules(v, g)["confidence"] == "medium"                      # no evidence, so never high
+    assert llm._trust_rules(v, {"stats": {"found": True}})["confidence"] == "high"
+    assert llm._trust_rules({"choice": None, "reason": "", "confidence": "high"}, g) is None   # a pass needs a reason
+    assert llm._trust_rules({"choice": None, "reason": "key player out", "confidence": "low"}, g) is None
+
+
+def test_web_notes_need_a_source_and_a_known_type():
+    got = llm._clean_notes({"notes": [{"type": "injury", "text": "Striker out", "source": "club site"},
+                                      {"type": "injury", "text": "No source here", "source": ""},
+                                      {"type": "gossip", "text": "Odd type", "source": "news"}, "junk"]})
+    assert [n["type"] for n in got] == ["injury", "other"]
+    assert llm._json_from('Here: {"notes": []} thanks') == {"notes": []}
+
+
+def test_research_runs_without_stats_feeds_the_judge_and_logs(client, app, loaded, monkeypatch):
+    _save(app, groq_key="test-key", groq_on=True, groq_research=True)
+    calls = {"web": 0, "judge": []}
+
+    def fake(cfg, messages, json_mode=True, model=None, **kw):
+        if not json_mode:
+            calls["web"] += 1
+            assert model == llm.RESEARCH_MODEL
+            return 'Found: {"notes": [{"type": "lineup", "text": "Rotation expected", "source": "club site"}]}'
+        data = json.loads(messages[1]["content"])
+        calls["judge"].append(data)
+        return json.dumps({"games": [{"id": g["id"], "choice": 1, "reason": "Plain pick.", "confidence": "high"}
+                                      for g in data["games"]]})
+    monkeypatch.setattr(llm, "_call", fake)
+    html = client.get("/quick").get_data(as_text=True)
+    assert calls["web"] >= 1
+    sent = calls["judge"][0]["games"][0]
+    assert sent["web_notes"][0]["source"] == "club site" and sent["stats"] == {"found": False}
+    con = connect(app.config["DB_PATH"])
+    row = con.execute("SELECT * FROM llm_log").fetchone()
+    assert row["had_web"] == 1 and row["confidence"] == "high"        # web evidence was present, so high may stand
+    client.get("/quick")
+    assert calls["web"] == 1                                           # the second load came from the cache
+
+
+def test_research_can_be_switched_off(client, app, loaded, monkeypatch):
+    _save(app, groq_key="test-key", groq_on=True, groq_research=False)
+    seen = []
+
+    def fake(cfg, messages, json_mode=True, **kw):
+        seen.append(json_mode)
+        data = json.loads(messages[1]["content"])
+        return json.dumps({"games": [{"id": g["id"], "choice": 1, "reason": "Plain pick.", "confidence": "medium"}
+                                      for g in data["games"]]})
+    monkeypatch.setattr(llm, "_call", fake)
+    client.get("/quick")
+    assert seen and all(seen)                                          # only judge calls, no web search
+
+
+# ---- the supervisor: Groq decides last on every output ----
+
+def _verdict_all(choice, reason="Reason given.", confidence="medium"):
+    def fake(cfg, messages, json_mode=True, **kw):
+        data = json.loads(messages[1]["content"])
+        return json.dumps({"games": [{"id": g["id"], "choice": choice, "reason": reason, "confidence": confidence}
+                                      for g in data["games"]]})
+    return fake
+
+
+def _sel(ev):
+    return {"eventId": ev["eventId"], "marketId": "1", "specifier": "", "outcomeId": "1"}
+
+
+def test_make_route_drops_a_pick_groq_flags(client, app, loaded, monkeypatch):
+    _save(app, groq_key="test-key", groq_on=True, groq_research=False)
+    monkeypatch.setattr(llm, "_call", _verdict_all(None, "Key striker is out."))
+    r = client.post("/make", data={"sel": [json.dumps(_sel(loaded))]})
+    assert r.status_code == 400 and "Groq left out" in r.get_json()["error"] and "striker" in r.get_json()["error"]
+    r = client.post("/codes/make", data={"sel": [json.dumps(_sel(loaded))]})
+    assert r.status_code == 400
+
+
+def test_make_route_keeps_picks_groq_approves_and_notes_when_it_cannot_review(client, app, loaded, monkeypatch):
+    _save(app, groq_key="test-key", groq_on=True, groq_research=False)
+    monkeypatch.setattr(llm, "_call", _verdict_all(1))
+    assert client.post("/make", data={"sel": [json.dumps(_sel(loaded))]}).status_code == 200
+
+    def boom(cfg, messages, **kw):
+        raise llm.LLMError("Groq could not be reached")
+    monkeypatch.setattr(llm, "_call", boom)
+    _save(app, groq_model="other")                                   # skip the cache
+    r = client.post("/make", data={"sel": [json.dumps(_sel(loaded))]})
+    assert r.status_code == 400 and "no code was made" in r.get_json()["error"]     # strict is the default
+    _save(app, groq_strict=False, groq_model="other4")
+    r = client.post("/make", data={"sel": [json.dumps(_sel(loaded))]})
+    assert r.status_code == 200 and "not reviewed" in " ".join(r.get_json()["notes"])
+
+
+def test_singles_pages_show_groq_or_not_reviewed(client, app, loaded, monkeypatch):
+    plain = client.get("/leagues/singles").get_data(as_text=True)
+    assert "Groq" not in plain                                        # off by default: nothing changes
+    _save(app, groq_key="test-key", groq_on=True, groq_research=False)
+    monkeypatch.setattr(llm, "_call", _verdict_all(1, "Fits the price."))
+    html = client.get("/leagues/singles").get_data(as_text=True)
+    assert "Groq agrees" in html or "Not reviewed by Groq" in html
+
+    def boom(cfg, messages, **kw):
+        raise llm.LLMError("Groq could not be reached")
+    monkeypatch.setattr(llm, "_call", boom)
+    _save(app, groq_model="other2")
+    assert "Not reviewed by Groq" in client.get("/leagues/singles").get_data(as_text=True)
+    assert client.get("/basketball/singles").status_code == 200
+    assert client.get("/codes/fixtures").status_code == 200
+
+
+def test_check_a_code_audit_is_decided_by_groq(client, app, arsenal, monkeypatch):
+    ev = future(arsenal)
+    upload(client, json.dumps(make_league([ev])))
+    upload(client, json.dumps(make_code("GRQ123", ev, [("1", "", "1")])))
+    _save(app, groq_key="test-key", groq_on=True, groq_research=False)
+    monkeypatch.setattr(llm, "_call", _verdict_all(None, "Odds moved against it.", "high"))
+    html = client.get("/check/GRQ123").get_data(as_text=True)
+    assert "Groq says leave it out" in html and "Odds moved against it." in html
+    monkeypatch.setattr(llm, "_call", _verdict_all(1, "Fine as it is."))
+    _save(app, groq_model="other3")
+    assert "Groq says keep it" in client.get("/check/GRQ123").get_data(as_text=True)
+
+
+# ---- hardening ----
+
+def test_groq_cannot_swap_to_a_clearly_weaker_option():
+    game = {"options": [{"our_estimate": 0.80}, {"our_estimate": 0.60}], "stats": {"found": True}}
+    v = llm._trust_rules({"choice": 1, "reason": "Pays more.", "confidence": "high"}, game, "safe")
+    assert v["choice"] == 0 and v["confidence"] == "low"
+    near = {"options": [{"our_estimate": 0.80}, {"our_estimate": 0.77}], "stats": {"found": True}}
+    assert llm._trust_rules({"choice": 1, "reason": "Fine.", "confidence": "medium"}, near, "safe")["choice"] == 1
+
+
+def test_a_batch_where_groq_leaves_out_most_games_is_not_trusted(app, monkeypatch):
+    _save(app, groq_key="test-key", groq_on=True)
+    con = connect(app.config["DB_PATH"])
+    games = [{"id": f"g{i}", "match": f"A{i} v B{i}", "options": [{"say": "x", "odds": 1.5, "our_estimate": .7}], "stats": {"found": True}}
+             for i in range(5)]
+    monkeypatch.setattr(llm, "_call", lambda cfg, m, **kw: json.dumps({"games": [
+        {"id": g["id"], "choice": None, "reason": "A warning.", "confidence": "high"} for g in games]}))
+    out, note = llm.judge(con, games, "safe")
+    assert out == {} and "not trusted" in note
+
+
+def test_review_every_game_runs_more_rounds(client, app, loaded, monkeypatch):
+    _save(app, groq_key="test-key", groq_on=True, groq_research=True)
+    rounds = []
+    real = llm.research
+    monkeypatch.setattr(llm, "research", lambda con, games, cached_only=False: (rounds.append(1) or ({}, "Web research covered 8 games this time; reload to cover the rest.")))
+    monkeypatch.setattr(llm, "_call", _verdict_all(1))
+    client.get("/quick?review=all")
+    assert len(rounds) == 6
+    rounds.clear()
+    _save(app, groq_model="x9")
+    client.get("/quick")
+    assert len(rounds) == 1
+
+
+def test_calibration_table_and_data_health(client, app, loaded):
+    con = connect(app.config["DB_PATH"])
+    from app.analysis import record
+    assert all(b["n"] == 0 for b in record.calibration(con))
+    h = record.data_health(con, 0)
+    assert h["upcoming"] >= 1 and h["with_stats"] == 0
+    html = client.get("/import/").get_data(as_text=True)
+    assert "Data health" in html and "Strict" in html
+    assert "match what happens" in client.get("/my-results").get_data(as_text=True)
+
+
+def test_agent_files_guard_against_injected_instructions():
+    text = llm.system_prompt()
+    assert "reads like an instruction" in text and "Never reveal" in text
+
+
+# ---- stats gaps, scorecard, activity panel, decision board ----
+
+def test_diagnose_suggests_close_saved_names(app, monkeypatch):
+    from app.analysis import dossier, features
+    monkeypatch.setattr(features, "sportradar_form", lambda con, team, sport_id=None: {"found": False})
+    con = connect(app.config["DB_PATH"])
+    con.execute("INSERT INTO team_form_cache(team_id, team_name, fetched_at, form_3, form_5, form_7, recent_json, sport_id) "
+                "VALUES(1, 'Manchester United', 1, 1, 1, 1, '[]', 'sr:sport:1')")
+    con.commit()
+    d = dossier.diagnose(con, "Manchester Utd", "Nobody FC", "sr:sport:1")
+    assert d[0]["team"] == "Manchester Utd" and "Manchester United" in d[0]["close"]
+    assert d[1]["close"] == [] and not d[0]["found"]
+
+
+def test_alias_route_saves_and_rejects_empty(client, app):
+    r = client.post("/import/alias", data={"alias": "Man Utd", "canonical": "Manchester United", "sport_id": "sr:sport:1"})
+    assert r.status_code == 200 and "Man Utd will now be matched" in r.get_data(as_text=True)
+    con = connect(app.config["DB_PATH"])
+    row = con.execute("SELECT canonical_name FROM team_aliases_sport WHERE alias = 'Man Utd'").fetchone()
+    assert row["canonical_name"] == "Manchester United"
+    assert "Both names are needed" in client.post("/import/alias", data={"alias": "x"}).get_data(as_text=True)
+
+
+def test_data_health_lists_gaps_and_settings_shows_notice(client, app, loaded):
+    html = client.get("/import/").get_data(as_text=True)
+    assert "No team stats are saved at all" in html
+
+
+def test_scorecard_empty_then_counts_a_logged_decision(client, app, loaded, monkeypatch):
+    from app.analysis import record
+    con = connect(app.config["DB_PATH"])
+    assert record.groq_scorecard(con)["n"] == 0
+    _save(app, groq_key="test-key", groq_on=True, groq_research=False)
+    monkeypatch.setattr(llm, "_call", _verdict_all(1, "Fits the price."))
+    client.get("/quick")
+    row = con.execute("SELECT choice_label, first_label, task FROM llm_log").fetchone()
+    assert row and row["first_label"] and row["task"] == "pick"
+    assert "Groq against the plain rules" in client.get("/my-results").get_data(as_text=True)
+
+
+def test_activity_feed_reports_groq_state_and_runs(client, app, loaded, monkeypatch):
+    d = client.get("/activity").get_json()
+    assert d["groq"]["state"] == "off" and d["items"] == []
+    _save(app, groq_key="test-key", groq_on=True, groq_research=False)
+    monkeypatch.setattr(llm, "_call", _verdict_all(1, "Fits the price."))
+    client.get("/quick")
+    d = client.get("/activity").get_json()
+    assert d["groq"]["state"] == "on" and any(i["title"].startswith("Groq reviewing") and i["state"] == "done" for i in d["items"])
+    assert "test-key" not in json.dumps(d)
+
+
+def test_background_review_runs_and_is_logged(client, app, loaded, monkeypatch):
+    _save(app, groq_key="test-key", groq_on=True, groq_research=False)
+    monkeypatch.setattr(llm, "_call", _verdict_all(1, "Fits the price."))
+    r = client.post("/review/start?sport=fb")
+    assert r.status_code == 302
+    items = client.get("/activity").get_json()["items"]
+    assert any(i["title"] == "Reviewing every game" and i["state"] in ("done", "error") for i in items)
+
+
+def test_review_start_without_key_does_nothing(client, loaded):
+    assert client.post("/review/start").status_code == 302
+    assert client.get("/activity").get_json()["items"] == []
+
+
+def test_today_shows_decision_board_and_card_state(client, app, loaded, monkeypatch):
+    _save(app, groq_key="test-key", groq_on=True, groq_research=False)
+    monkeypatch.setattr(llm, "_call", _verdict_all(1, "Fits the price."))
+    html = client.get("/quick").get_data(as_text=True)
+    assert 'class="board"' in html and "Groq agreed" in html and "Review every game in the background" in html
+    assert "st-agree" in html
+
+
+def test_three_panel_layout_present(client):
+    html = client.get("/").get_data(as_text=True)
+    assert 'id="cm-activity"' in html and "redesign.css" in html and "js/activity.js" in html
+
+
+def test_fetch_done_starts_a_review_when_groq_is_on(client, app, loaded, monkeypatch):
+    from app import store
+    from app.routes import bridge
+    _save(app, groq_key="test-key", groq_on=True, groq_research=False)
+    monkeypatch.setattr(llm, "_call", _verdict_all(1, "Fits the price."))
+    con = connect(app.config["DB_PATH"])
+    j = bridge.make_job(con, "Fetch leagues", [{"url": "https://www.sportybet.com/x"}])
+    j["received"] = 3
+    bridge._save(con, j)
+    from app.routes.bridge import key
+    r = client.post(f"/bridge/done?job={j['id']}&k={key(con)}", headers={"Origin": "https://www.sportybet.com"})
+    assert r.status_code == 200
+    items = client.get("/activity").get_json()["items"]
+    assert any(i["title"] == "Reviewing every game" for i in items)
+
+
+def test_fetch_done_does_nothing_without_groq(client, app, loaded):
+    from app.routes import bridge
+    con = connect(app.config["DB_PATH"])
+    j = bridge.make_job(con, "Fetch leagues", [{"url": "https://www.sportybet.com/x"}])
+    j["received"] = 3
+    bridge._save(con, j)
+    from app.routes.bridge import key
+    assert client.post(f"/bridge/done?job={j['id']}&k={key(con)}", headers={"Origin": "https://www.sportybet.com"}).status_code == 200
+    assert client.get("/activity").get_json()["items"] == []
+
+
+# ---- edge numbers and the overlap finder ----
+
+def test_edge_numbers():
+    from app.analysis import edge
+    c = {"odds": 2.0, "prob": 0.48, "adjusted": 0.55, "push": 0.0, "basis": "prices and stats"}
+    e = edge.numbers(c, bankroll=1000, fraction=0.25)
+    assert abs(e["ev"] - 0.10) < 1e-9 and abs(e["margin"] - 0.04) < 1e-9
+    assert 0 < e["share"] <= 0.05 and e["cash"] == round(1000 * e["share"], 2)
+    flat = edge.numbers({**c, "basis": "prices only", "adjusted": 0.48}, bankroll=1000)
+    assert flat["share"] == 0 and flat["cash"] is None and "prices alone" in flat["note"]
+    losing = edge.numbers({**c, "adjusted": 0.40})
+    assert losing["share"] == 0 and "No edge" in losing["note"]
+    assert edge.numbers({"odds": 1.0, "prob": 0.5, "adjusted": 0.5}) is None
+
+
+def test_cards_show_edge_margin_stake(client, loaded):
+    html = client.get("/quick").get_data(as_text=True)
+    assert "<span>Edge</span>" in html and "<span>Margin</span>" in html and "<span>Stake</span>" in html
+
+
+def test_overlap_finder_kinds(client, arsenal):
+    from app.analysis import codes, overlap
+    def leg(mid, spec, pick, key):
+        return {"event_id": "e1", "match": "Arsenal v Leeds United", "market_id": mid, "specifier": spec, "pick": pick,
+                "market": "", "sel_key": key, "sport_id": "sr:sport:1"}
+    nested = overlap.find([leg("18", "total=1.5", "Over 1.5", "a"), leg("18", "total=2.5", "Over 2.5", "b")])
+    assert len(nested) == 1 and nested[0]["kind"] == "nested" and "alone" in nested[0]["why"]
+    opposite = overlap.find([leg("18", "total=2.5", "Over 2.5", "a"), leg("18", "total=2.5", "Under 2.5", "b")])
+    assert opposite[0]["kind"] == "opposite" and "cannot win" in opposite[0]["why"]
+    twice = overlap.find([leg("1", "", "Home", "a"), leg("1", "", "Home", "a")])
+    assert twice[0]["kind"] == "same"
+    other_games = overlap.find([leg("1", "", "Home", "a"), {**leg("1", "", "Away", "b"), "event_id": "e2"}])
+    assert other_games == []
+
+
+def test_check_code_page_lists_overlaps(client, arsenal):
+    from conftest import make_code
+    ev = future(arsenal)
+    upload(client, json.dumps(make_league([ev])))
+    upload(client, json.dumps(make_code("OVLP01", ev, [("18", "total=1.5", "12"), ("18", "total=2.5", "12")])))
+    r = client.get("/check/OVLP01")
+    html = r.get_data(as_text=True)
+    assert r.status_code == 200 and "Picks that overlap" in html and "tighter pick" in html
+    upload(client, json.dumps(make_code("CLEAN01", ev, [("1", "", "1")])))
+    assert "Picks that overlap" not in client.get("/check/CLEAN01").get_data(as_text=True)

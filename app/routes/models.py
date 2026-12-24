@@ -51,19 +51,31 @@ def index(msgs=()):
     # Scan upcoming SportyBet events (both historical DC/Elo EV when loaded, and SportyBet-native Reasoning)
     import datetime
     from .. import store
-    from . import now_ms
+    from . import day_range, now_ms
     from .leagues import _settled_calibration
 
     today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     cur_ms = now_ms()
-    upcoming = con.execute(
-        """SELECT e.event_id, e.home, e.away, e.tournament, e.start_ms, e.saved_at
-           FROM events e
-           WHERE (e.start_ms IS NULL OR e.start_ms >= ?)
-             AND (e.sport_id = 'sr:sport:1' OR e.sport_id IS NULL)
-           ORDER BY e.start_ms ASC LIMIT 80""",
-        (cur_ms,),
-    ).fetchall()
+    has_dates = bool(request.args.get("start") or request.args.get("end") or request.args.get("date"))
+    start, end, start_ms, end_ms = day_range(request.args, default_days=7)
+    if has_dates:
+        upcoming = con.execute(
+            """SELECT e.event_id, e.home, e.away, e.tournament, e.start_ms, e.saved_at
+               FROM events e
+               WHERE e.start_ms >= ? AND e.start_ms < ?
+                 AND (e.sport_id = 'sr:sport:1' OR e.sport_id IS NULL)
+               ORDER BY e.start_ms ASC LIMIT 80""",
+            (max(start_ms, cur_ms), end_ms),
+        ).fetchall()
+    else:
+        upcoming = con.execute(
+            """SELECT e.event_id, e.home, e.away, e.tournament, e.start_ms, e.saved_at
+               FROM events e
+               WHERE (e.start_ms IS NULL OR e.start_ms >= ?)
+                 AND (e.sport_id = 'sr:sport:1' OR e.sport_id IS NULL)
+               ORDER BY e.start_ms ASC LIMIT 80""",
+            (cur_ms,),
+        ).fetchall()
     ev_ids = [u["event_id"] for u in upcoming]
     if ev_ids:
         store.ensure_picks(con, ev_ids[:40])
@@ -267,6 +279,9 @@ def index(msgs=()):
         report=report,
         ev_rows=ev_rows,
         sb_rows=sb_rows[:40],
+        start=start,
+        end=end,
+        all_dates=not has_dates,
     )
 
 

@@ -43,6 +43,8 @@
     {% endfor %}
   </div>
 
+  {{ m.date_filter(start, end) }}
+
   <div class="filter-tier-1">
     <label class="filter-field">Rank by
       <select name="by" onchange="this.form.requestSubmit()">
@@ -76,7 +78,7 @@
   </div>
 
   <details class="q-adv-drawer">
-    <summary>Leagues ({{ imported|length }}), Date Window, Odds &amp; Thresholds</summary>
+    <summary>Leagues ({{ imported|length }}), Odds &amp; Thresholds</summary>
     <div class="row" style="align-items:center; justify-content:space-between; margin-top:10px;">
       <span><b>Filter by League:</b> <small class="muted">({{ imported|length }} imported)</small></span>
       <span class="small" style="display:flex; gap:8px;">
@@ -89,12 +91,6 @@
         {{ 'checked' if l.tournament_id in chosen and not all_chosen }} onchange="this.form.requestSubmit()">{{ l.tournament }} <small>{{ l.n }}</small></label>{% endfor %}
     </div>
     <div class="filter-grid">
-      <label class="filter-field">Date Window
-        <div class="filter-range">
-          <input type="date" name="start" value="{{ start.isoformat() }}" aria-label="Start date">
-          <input type="date" name="end" value="{{ end.isoformat() }}" aria-label="End date">
-        </div>
-      </label>
       <label class="filter-field">Odds Range
         <div class="filter-range">
           <input name="mino" value="{{ '%.2f'|format(mino) }}" inputmode="decimal" aria-label="Min odds">
@@ -166,7 +162,7 @@
       </td>
       <td data-label="Pick">
         <div class="pick-head">
-          <b>{{ r.label }}</b>
+          <b>{{ r.label }}</b> {{ m.ai_tag(r.ai) }}
           {{ m.zone_badge(r.zone, zl) }}
           {% if r.reason %}
             <span class="pill {{ 'good' if r.reason.verdict in ('STRONG', 'GOOD') else ('warn' if r.reason.verdict == 'CAUTION' else ('bad' if r.reason.verdict == 'AVOID' else '')) }}">{{ r.reason.verdict }}</span>
@@ -211,6 +207,7 @@
   </table>
 </div>
 
+{% if ai_note %}<p class="muted small">{{ ai_note }}</p>{% endif %}
 {{ m.make_bar("Make a SportyBet booking code from ticked basketball single(s)", split=True) }}
 </form>
 {% endif %}

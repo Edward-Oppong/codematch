@@ -41,9 +41,8 @@
   </div>
   {% endif %}
 
+  {{ m.date_filter(start, end) }}
   <div class="row">
-    <label>From <input type="date" name="start" value="{{ start.isoformat() }}"></label>
-    <label>To <input type="date" name="end" value="{{ end.isoformat() }}"></label>
     <label><input type="checkbox" name="upcoming" value="1" {{ 'checked' if upcoming }}> Only upcoming</label>
     <label>Mix Mode <select name="mix">
       <option value="balanced" {{ 'selected' if mix == 'balanced' }}>Balanced (require both Football &amp; Basketball)</option>

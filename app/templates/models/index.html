@@ -192,6 +192,7 @@
   <input type="hidden" name="league" value="{{ bt_league }}">
   <input type="hidden" name="warmup" value="{{ warmup }}">
   <input type="hidden" name="min_ev" value="{{ min_ev }}">
+  {{ m.date_filter(start, end, include_all=True, all_active=all_dates) }}
   <div class="row">
     <label><input type="checkbox" name="proven_only" value="1" {{ 'checked' if proven_only }} onchange="this.form.submit()"> Only Backtest-Proven +EV Bets (beats market Brier/Log-Loss, no anti-steam drift, odds 1.25–4.00)</label>
   </div>

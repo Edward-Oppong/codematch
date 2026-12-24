@@ -9,13 +9,34 @@
 <div class="switches">
   {{ s.switch('sport', [('fb', 'Football'), ('bb', 'Basketball')], sport, keep) }}
   {{ s.switch('mode', modes.items()|list, mode, keep) }}
-  {{ s.switch('days', [('today', 'Today'), ('tomorrow', 'Tomorrow'), ('3', '3 days')], days, keep) }}
+  {{ s.switch('days', [('today', 'Today'), ('tomorrow', 'Tomorrow'), ('weekend', 'Weekend'), ('3', '3 days'), ('7', '7 days')], days, {'sport': sport, 'mode': mode}) }}
+  <form method="get" class="date-pick-inline">
+    <input type="hidden" name="sport" value="{{ sport }}">
+    <input type="hidden" name="mode" value="{{ mode }}">
+    <label>Date <input type="date" name="date" value="{{ date_val }}" aria-label="Filter by exact date" onchange="this.form.submit()"></label>
+    {% if date_val %}<a href="{{ url_for('simple.today_page', sport=sport, mode=mode, days='3') }}" class="small">Clear</a>{% endif %}
+  </form>
 </div>
 <div class="q-rule-banner">
   <span><span class="q-rule-label">Note</span> &nbsp;{{ 'Safer picks win more often and pay less.' if mode == 'safe' else 'These pay more and lose more often.' }} Chances are SportyBet's own; every bet carries margin.</span>
-  <span class="small"><a href="{{ url_for('leagues.singles') }}">Football value singles</a> · <a href="{{ url_for('basketball.singles') }}">Basketball value singles</a> · <a href="{{ url_for('leagues.index', mode='screen') }}">Choose the bet, find the teams</a></span>
+  <span class="small">{{ 'Groq is reviewing these picks. ' if ai_on else '' }}<a href="{{ url_for('leagues.singles') }}">Football value singles</a> · <a href="{{ url_for('basketball.singles') }}">Basketball value singles</a> · <a href="{{ url_for('leagues.index', mode='screen') }}">Choose the bet, find the teams</a></span>
 </div>
 
+{% if ai_on or cards %}
+<section class="board" aria-label="Decision summary">
+  <div class="board-top"><span class="n">{{ summary.picks }}</span><span>pick{{ 's' if summary.picks != 1 }} from {{ n_games }} game{{ 's' if n_games != 1 }}</span>
+    {% if cover and cover[1] %}<span class="muted small">Stats for {{ cover[0] }} of {{ cover[1] }} games{% if cover[0] < cover[1] %}, the rest are judged on prices{{ ' and a web lookup' if ai_on else ' alone' }}{% endif %}</span>{% endif %}</div>
+  {% if ai_on %}<div class="board-chips">
+    <span class="chip agree"><b>{{ summary.agreed }}</b> Groq agreed</span>
+    <span class="chip swap"><b>{{ summary.swapped }}</b> Groq swapped</span>
+    <span class="chip out"><b>{{ summary.left_out }}</b> left out</span>
+    {% if summary.unreviewed %}<span class="chip unrev"><b>{{ summary.unreviewed }}</b> not reviewed</span>{% endif %}
+  </div>
+  <form method="post" action="{{ url_for('activity.review_start', sport=sport, mode=mode, days=days, date=date_val or None) }}">
+    <button type="submit" class="secondary">Review every game in the background</button>
+    <span class="muted small">Progress shows in the Activity panel. Reload when it finishes.</span></form>{% endif %}
+</section>
+{% endif %}
 {% if refresh %}
 <div class="fetch refresh">
   <button type="button" class="secondary" data-cm-job='{{ refresh.requests|tojson }}' data-label="Refresh odds">Refresh odds</button>
@@ -43,4 +64,7 @@
   <p><a class="button" href="{{ url_for('leagues.index', sport=sport) }}">Add leagues</a></p>
 </div>
 {% endif %}
+{% if passed %}<details class="muted small"><summary>Groq left out {{ passed|length }} game{{ 's' if passed|length != 1 }}</summary>
+    {% for p in passed %}<p>{{ p.match }}: {{ p.reason or 'no reason given' }}</p>{% endfor %}</details>{% endif %}
+{% if ai_note %}<p class="muted small">{{ ai_note }}</p>{% endif %}
 {% endblock %}

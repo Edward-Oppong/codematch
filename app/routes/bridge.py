@@ -579,6 +579,13 @@ def done():
 
     j, _ = _update_job(con, job_id, finish)
     store.save_settings(con, bridge_used=True)
+    if not made_codes(j) and j.get("received"):         # a fetch of games, not a code being made
+        try:
+            from .activity import review_after_fetch
+            from flask import current_app
+            review_after_fetch(current_app._get_current_object(), con)
+        except Exception:
+            pass                                         # the review is a convenience; the fetch result stands
     return jsonify(summary=summary(j))
 
 

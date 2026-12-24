@@ -431,6 +431,27 @@ details summary::marker { color: var(--accent); }
   gap: 10px 16px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--rule);
 }
 
+/* ---------- visible date filter bar ---------- */
+.date-bar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 8px 14px; padding: 8px 12px; margin-bottom: 12px;
+  background: var(--surface-subtle); border: 1px solid var(--rule); border-radius: var(--r-sm);
+}
+.date-presets { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.date-bar-label {
+  font-size: 11px; font-weight: 750; text-transform: uppercase;
+  letter-spacing: 0.05em; color: var(--ink-2); margin-right: 4px;
+}
+.date-preset-btn {
+  padding: 4px 10px; min-height: 28px; font-size: 12px; font-weight: 600;
+  border-radius: 5px; border: 1px solid var(--rule-2);
+  background: var(--surface); color: var(--ink); cursor: pointer;
+}
+.date-preset-btn:hover { border-color: var(--ink-2); background: var(--paper); filter: none; }
+.date-preset-btn.on { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.date-inputs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--ink-2); }
+.date-inputs input[type="date"] { min-height: 30px; padding: 3px 8px; font-size: 12.5px; width: auto; }
+
 /* chips */
 .chips { gap: 6px 8px; }
 .chip {

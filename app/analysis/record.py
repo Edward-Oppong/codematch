@@ -83,3 +83,97 @@ def clv_summary(con):
         "t_stat": ss["t_stat"],
         "n_required": ss["n_required"],
     }
+
+
+BANDS = ((0.0, 0.6, "under 60%"), (0.6, 0.7, "60 to 70%"), (0.7, 0.8, "70 to 80%"), (0.8, 0.9, "80 to 90%"), (0.9, 1.01, "90% and over"))
+
+
+def calibration(con):
+    """Settled suggestions grouped by the chance they were shown with: how many won against how many the chance
+    promised. A band that wins clearly less than it promised is a band the estimates cannot be trusted in."""
+    results, periods = store.results(con), store.result_periods(con)
+    rows = [{"band": b[2], "n": 0, "won": 0, "expected": 0.0} for b in BANDS]
+    for r in con.execute("SELECT * FROM shown_picks"):
+        leg = {"match": f'{r["home"]} v {r["away"]}', "market_id": r["mid"], "specifier": r["spec"], "pick": r["odesc"],
+               "market": r["label"].split(": ", 1)[0], "sport_id": "sr:sport:2" if r["sport"] == "bb" else "sr:sport:1"}
+        status = settle.leg_status(leg, results.get(r["event_id"]), periods=periods.get(r["event_id"]))
+        if status not in ("won", "lost") or not r["prob"]:
+            continue
+        for b, row in zip(BANDS, rows):
+            if b[0] <= r["prob"] < b[1]:
+                row["n"] += 1
+                row["won"] += status == "won"
+                row["expected"] += r["prob"]
+    for row in rows:
+        row["rate"] = row["won"] / row["n"] if row["n"] else None
+        row["promised"] = row["expected"] / row["n"] if row["n"] else None
+        row["enough"] = row["n"] >= 30        # fewer than 30 settled picks in a band says little
+    return rows
+
+
+def data_health(con, now_ms):
+    """How well fed each layer is, in counts, so a starved layer is visible instead of silent."""
+    from . import dossier
+    def count(table, where=""):
+        try:
+            return con.execute(f"SELECT COUNT(*) FROM {table} {where}").fetchone()[0]
+        except Exception:
+            return 0
+    ev = con.execute("SELECT event_id, home, away, COALESCE(sport_id, 'sr:sport:1') AS sport_id FROM events "
+                     "WHERE start_ms > ? ORDER BY start_ms LIMIT 60", (now_ms,)).fetchall()
+    with_stats, gaps, seen = 0, [], set()
+    for e in ev:
+        if dossier.build(con, e["home"], e["away"], e["sport_id"], e["event_id"]).get("found"):
+            with_stats += 1
+            continue
+        for d in dossier.diagnose(con, e["home"], e["away"], e["sport_id"]):
+            if not d["found"] and (d["team"], e["sport_id"]) not in seen and len(gaps) < 12:
+                seen.add((d["team"], e["sport_id"]))
+                gaps.append({**d, "sport_id": e["sport_id"]})
+    return {"upcoming": len(ev), "with_stats": with_stats, "gaps": gaps,
+            "form_teams": count("team_form_cache"), "standings": count("league_standings"), "h2h": count("h2h_cache"),
+            "settled_games": count("results"), "shown": count("shown_picks"), "groq_verdicts": count("llm_log")}
+
+
+def groq_scorecard(con):
+    """Groq against the plain rules, on settled games. For every logged decision: what the program's first pick did,
+    and what Groq's choice did. A pass counts as right when the first pick lost, and as a miss when it won."""
+    results, periods = store.results(con), store.result_periods(con)
+    cache = {}
+
+    def status(eid, label):
+        if not label:
+            return None
+        key = (eid, label)
+        if key not in cache:
+            r = con.execute("SELECT p.mid, p.spec, p.odesc, e.home, e.away, e.sport_id FROM picks p JOIN events e ON e.event_id = p.event_id "
+                            "WHERE p.event_id = ? AND p.label = ?", (eid, label)).fetchone()
+            if not r:
+                cache[key] = None
+            else:
+                leg = {"match": f'{r["home"]} v {r["away"]}', "market_id": r["mid"], "specifier": r["spec"], "pick": r["odesc"],
+                       "market": label.split(": ", 1)[0], "sport_id": r["sport_id"] or "sr:sport:1"}
+                cache[key] = settle.leg_status(leg, results.get(eid), periods=periods.get(eid))
+        return cache[key]
+
+    card = {"agreed_won": 0, "agreed_lost": 0, "pass_right": 0, "pass_missed": 0, "swap_right": 0, "swap_wrong": 0, "swap_same": 0}
+    try:
+        rows = con.execute("SELECT DISTINCT event_id, choice_label, first_label FROM llm_log WHERE first_label IS NOT NULL").fetchall()
+    except Exception:
+        return {**card, "n": 0}
+    for r in rows:
+        first = status(r["event_id"], r["first_label"])
+        chose = status(r["event_id"], r["choice_label"]) if r["choice_label"] else None
+        if first not in ("won", "lost"):
+            continue
+        if not r["choice_label"]:
+            card["pass_right" if first == "lost" else "pass_missed"] += 1
+        elif r["choice_label"] == r["first_label"]:
+            card["agreed_won" if first == "won" else "agreed_lost"] += 1
+        elif chose in ("won", "lost"):
+            if chose == first:
+                card["swap_same"] += 1
+            else:
+                card["swap_right" if chose == "won" else "swap_wrong"] += 1
+    card["n"] = sum(card.values())
+    return card

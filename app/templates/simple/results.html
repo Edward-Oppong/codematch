@@ -39,6 +39,19 @@
 </div>
 {% endif %}
 
+<h2>Does the chance shown match what happens?</h2>
+{% if bands|sum(attribute='n') %}
+<table class="plain"><tr><th>Chance shown<th>Settled<th>Won<th>Promised<th>Actual</tr>
+{% for b in bands if b.n %}<tr><td>{{ b.band }}<td>{{ b.n }}<td>{{ b.won }}<td>{{ (b.promised * 100)|round|int }}%<td>{{ (b.rate * 100)|round|int }}%{% if not b.enough %} <span class="muted small">too few to judge</span>{% endif %}</tr>{% endfor %}</table>
+<p class="muted small">If a band wins clearly less often than it promised, treat picks in that band with care.</p>
+{% else %}<p class="muted">No suggestion has a final score yet. When scores come in, this table shows whether the chances we show are honest.</p>{% endif %}
+<h2>Groq against the plain rules</h2>
+{% if scorecard.n %}
+<p>On {{ scorecard.n }} settled decision{{ 's' if scorecard.n != 1 }}: Groq agreed with the program's first pick {{ scorecard.agreed_won + scorecard.agreed_lost }} times
+({{ scorecard.agreed_won }} won). It left out {{ scorecard.pass_right + scorecard.pass_missed }} games: {{ scorecard.pass_right }} would have lost, {{ scorecard.pass_missed }} would have won.
+It swapped {{ scorecard.swap_right + scorecard.swap_wrong + scorecard.swap_same }} picks: {{ scorecard.swap_right }} swaps turned out better, {{ scorecard.swap_wrong }} worse.</p>
+{% if scorecard.n < 30 %}<p class="muted small">Under 30 settled decisions says little. Keep going before trusting either side.</p>{% endif %}
+{% else %}<p class="muted">Nothing to score yet. Once games Groq reviewed have final scores, this shows whether Groq beats the plain rules.</p>{% endif %}
 <h2>Your money</h2>
 {% if bets %}
 <div class="card verdict">

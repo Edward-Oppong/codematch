@@ -13,6 +13,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600..800&family=Newsreader:ital,opsz,wght@0,6..72,500;1,6..72,400..600&family=Plus+Jakarta+Sans:wght@400..700&display=swap">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/simple.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/redesign.css') }}">
 <script src="{{ url_for('static', filename='js/simple.js') }}" defer></script>
 </head>
 <body>
@@ -105,6 +106,17 @@
     </div>
   </aside>
 
+  <button type="button" class="act-toggle" id="act-toggle" aria-controls="cm-activity">Activity <span class="act-dot" id="act-dot2"></span></button>
+  <aside class="cm-activity" id="cm-activity" aria-label="Activity" data-feed="{{ url_for('activity.feed') }}">
+    <div class="act-head"><b>Activity</b><span class="act-dot" id="act-dot"></span><button type="button" class="act-close" id="act-close" aria-label="Close activity">&times;</button></div>
+    <div class="act-body">
+      <div class="act-block" id="act-groq"></div>
+      <div class="act-block" id="act-job" hidden></div>
+      <ol class="act-list" id="act-list"></ol>
+      <p class="muted small" id="act-empty">Nothing has run yet. Fetches, stats and reviews appear here as they happen.</p>
+    </div>
+  </aside>
+
   <!-- Mobile Top Header Bar -->
   <div class="app-main-wrap">
     <header class="mobile-header">
@@ -131,6 +143,7 @@
     </nav>
   </div>
 </div>
+<script src="{{ url_for('static', filename='js/activity.js') }}" defer></script>
 <script>
 (function () {
   const root = document.documentElement;

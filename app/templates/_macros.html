@@ -216,3 +216,28 @@
   <a href="{{ url_for('basketball.index', **qs) }}#get-leagues" class="{{ 'on' if active == 'leagues' else '' }}" style="margin-left:auto; font-weight:700;">📥 Get Leagues</a>
 </nav>
 {% endmacro %}
+
+{% macro date_filter(start=None, end=None, include_all=False, all_active=False, auto_submit=True) %}
+{% set s_iso = start.isoformat() if start and not all_active else '' %}
+{% set e_iso = end.isoformat() if end and not all_active else '' %}
+<div class="date-bar" role="group" aria-label="Filter by date">
+  <div class="date-presets">
+    <span class="date-bar-label">Date</span>
+    {% if include_all %}
+    <button type="button" class="date-preset-btn{{ ' on' if all_active else '' }}"
+      onclick="const f=this.form;f.querySelector('[name=start]').value='';f.querySelector('[name=end]').value='';f.requestSubmit?f.requestSubmit():f.submit();">All dates</button>
+    {% endif %}
+    {% for _k, label, ps, pe in date_presets() %}
+    <button type="button" class="date-preset-btn{{ ' on' if not all_active and s_iso == ps and e_iso == pe else '' }}"
+      onclick="const f=this.form;f.querySelector('[name=start]').value='{{ ps }}';f.querySelector('[name=end]').value='{{ pe }}';f.requestSubmit?f.requestSubmit():f.submit();">{{ label }}</button>
+    {% endfor %}
+  </div>
+  <div class="date-inputs">
+    <label>From <input type="date" name="start" value="{{ s_iso }}" aria-label="Start date"{% if auto_submit %} onchange="this.form.requestSubmit?this.form.requestSubmit():this.form.submit()"{% endif %}></label>
+    <label>To <input type="date" name="end" value="{{ e_iso }}" aria-label="End date"{% if auto_submit %} onchange="this.form.requestSubmit?this.form.requestSubmit():this.form.submit()"{% endif %}></label>
+  </div>
+</div>
+{% endmacro %}
+
+{# What Groq decided about one pick, from the supervisor. #}
+{% macro ai_tag(ai) %}{% if ai %}<span class="ai-tag{{ ' flag' if ai.flag }}">{% if ai.unreviewed %}Not reviewed by Groq{% elif ai.flag %}Groq: leave out{% else %}Groq agrees{% endif %}{% if ai.reason %}. {{ ai.reason }}{% endif %}</span>{% endif %}{% endmacro %}

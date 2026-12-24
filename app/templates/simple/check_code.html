@@ -17,16 +17,26 @@
   <span class="cm-status muted small" aria-live="polite"></span>
 </div>
 {% endif %}
+{% if ai_state == 'error' %}<p class="card warn">Groq could not review this code ({{ ai_note or 'no answer' }}), so no leg is marked as reviewed.</p>
+{% elif ai_note %}<p class="muted small">{{ ai_note }}</p>{% endif %}
+{% if pairs %}
+<section class="card {{ 'warn' if pairs|selectattr('kind', 'equalto', 'opposite')|list else '' }}" aria-label="Overlapping picks">
+  <h2 style="margin-top:0">Picks that overlap</h2>
+  <p class="muted small">Picks in the same game are not independent, so their chances cannot simply be multiplied.</p>
+  <ul>{% for p in pairs %}<li><b>{{ p.match }}</b>: {{ p.why }}</li>{% endfor %}</ul>
+</section>
+{% endif %}
 <form class="picker" onsubmit="return false">
   {{ s.tickbar() }}
   <div class="picks">{% for r in rows %}
     <article class="pick{{ ' weak' if r.weak }}">
-      {% if r.sel and not r.started %}<label class="tick"><input type="checkbox" name="sel" checked value='{{ r.sel|tojson }}'
-        data-odds="{{ r.new.odds }}"{% if r.new.prob %} data-prob="{{ r.new.prob }}"{% endif %} data-game="{{ r.leg.event_id }}" aria-label="Select {{ r.leg.match }}"></label>{% else %}<span class="tick"></span>{% endif %}
+      {% if r.sel and not r.started %}<label class="tick"><input type="checkbox" name="sel"{{ '' if (r.ai and r.ai.unreviewed) else ' checked' }} value='{{ r.sel|tojson }}'
+        data-odds="{{ (r.use or r.new).odds }}"{% if (r.use or r.new).prob %} data-prob="{{ (r.use or r.new).prob }}"{% endif %} data-game="{{ r.leg.event_id }}" aria-label="Select {{ r.leg.match }}"></label>{% else %}<span class="tick"></span>{% endif %}
       <div class="body">
       <header><b>{{ r.leg.match }}</b><span class="muted small">{{ r.leg.start_ms|kickoff }}</span></header>
       <p class="say">{{ r.say }}{% if r.weak %} <span class="tag warn">Weakest pick</span>{% endif %}</p>
       <p class="line">Odds {{ '%.2f'|format(r.leg.odds) }} · wins {{ r.leg.prob|pct if r.leg.prob else 'unknown' }}</p>
+      {% if r.ai %}<p class="ai{{ ' flag' if r.ai.flag }}"><b>{% if r.ai.unreviewed %}Not reviewed by Groq{% elif r.ai.flag %}Groq says leave it out{% else %}Groq says {{ r.ai.says }}{% endif %}</b>{% if r.ai.reason %}: {{ r.ai.reason }}{% endif %}</p>{% endif %}
       {% if r.say_new %}<p class="why">Safer: <b>{{ r.say_new }}</b> at {{ '%.2f'|format(r.new.odds) }}, wins {{ r.new.prob|pct }}</p>{% endif %}
       {% if r.started %}<p class="watch">This game has started.</p>{% endif %}
       </div>

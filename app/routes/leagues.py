@@ -4,7 +4,7 @@ from flask import Blueprint, jsonify, redirect, render_template, request, url_fo
 from . import day_range, now_ms, num
 from .. import store
 from ..analysis import calibrate, devig, features, markets, picks, poisson, reasoning
-from ..analysis import flow
+from ..analysis import flow, supervisor
 from ..analysis import target as reach
 from ..db import get_db
 from ..sources.sportybet import parse, snippets
@@ -506,7 +506,8 @@ def singles():
             if r["kelly_cash"] is not None:
                 r["kelly_cash"] = r["kelly_cash"] * scale
 
-    return render_template("leagues/singles.html", rows=rows, n_games=len(ids),
+    ai_note = supervisor.annotate_rows(con, rows, store.settings(con).get("mode", "safe"))
+    return render_template("leagues/singles.html", ai_note=ai_note, rows=rows, n_games=len(ids),
                            start=start, end=end, upcoming=upcoming, imported=imported, chosen=set(chosen),
                            all_chosen=set(chosen) == {l["tournament_id"] for l in imported},
                            mino=mino, maxo=maxo, minp=minp * 100.0, min_ret=min_ret * 100.0,
@@ -581,7 +582,14 @@ def delete():
 @bp.get("/<path:tid>")
 def league(tid):
     con = get_db()
-    games = store.list_events(con, tournament_ids=[tid])
+    has_dates = bool(request.args.get("start") or request.args.get("end") or request.args.get("date"))
+    start, end, start_ms, end_ms = day_range(request.args, default_days=7)
+    games = store.list_events(
+        con,
+        start_ms=start_ms if has_dates else None,
+        end_ms=end_ms if has_dates else None,
+        tournament_ids=[tid],
+    )
     blocked = store.banned_ids(con) | store.ensure_picks(con, [g["event_id"] for g in games])
     games = [g for g in games if g["event_id"] not in blocked]
     now = now_ms()
@@ -597,6 +605,7 @@ def league(tid):
         name = f'{games[0]["category"]} {name}'
     partial = [(g["event_id"], f'{g["home"]} v {g["away"]}') for g in upcoming if g["n_markets"] < 100]
     return render_template("leagues/league.html", tid=tid, name=name, games=games, n_upcoming=len(upcoming),
+                           start=start, end=end, all_dates=not has_dates,
                            league_snippet=snippets.leagues_snippet([(tid, name)]),
                            games_snippet=snippets.events_snippet(partial) if partial else None, n_partial=len(partial),
                            saved=max((g["saved_at"] for g in games), default=None))

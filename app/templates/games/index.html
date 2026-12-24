@@ -9,9 +9,9 @@
   <b>All Games</b>
   <a href="{{ url_for('games.steam', start=start.isoformat(), end=end.isoformat()) }}">Odds Steam & Line Movement</a>
 </nav>
-<form method="get" class="card filters"><div class="row">
-  <label>From <input type="date" name="start" value="{{ start.isoformat() }}"></label>
-  <label>To <input type="date" name="end" value="{{ end.isoformat() }}"></label>
+<form method="get" class="card filters">
+  {{ m.date_filter(start, end) }}
+  <div class="row">
   <label>Team <input name="q" value="{{ q }}" placeholder="Arsenal"></label>
   <button>Show</button></div>
   {% if leagues %}<div class="row chips" role="group" aria-label="Leagues">
