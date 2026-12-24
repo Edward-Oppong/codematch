@@ -51,7 +51,9 @@ SportyBet. Codes CodeMatch makes have already been through layers 1 to 7, so the
    (`kelly_frac`, push-aware and capped at 5% per match) require `prob_gap > est_error` — otherwise Kelly is dampened
    to `0.35x` (or `0` on `prices only` / negative EV). Every result carries `basis`, `n_required`, and a `trace`
    (posted, de-vigged, model, trust, final) so any number can be traced back.
-6. Selection. See the rules at the top of `disguise.py` and `today.py`.
+6. Selection. See the rules at the top of `disguise.py` and `today.py`. Audit (`tests/test_selection_layer.py`): the odds
+   search matches brute force on 120 random slips; a Safer pick needs both SportyBet's chance and the engine's adjusted
+   chance at 70% or more; identical bets keep the best price in either mode.
 7. Gate. Reasons are counted and shown on Today as "Held back before showing".
 8. Words. Known names first, then a description from the win set, then SportyBet's own name. The description is exact:
    it is the shortest set of plain conditions that wins on exactly the same scores.

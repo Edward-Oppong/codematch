@@ -6,7 +6,9 @@ from .. import store
 
 MODES = {"safe": "Safer", "pays": "Pays more"}
 TIE = 0.03      # scores closer than this are treated as equal, and the chosen mode decides
-_BAND = {"safe": lambda c: c["prob"] >= 0.70 and c["odds"] >= 1.15,
+# "Safer" must hold on both numbers: SportyBet's own chance and the engine's adjusted one (the lower of the two).
+_BAND = {"safe": lambda c: min(c["prob"], c.get("adjusted") if c.get("adjusted") is not None else c["prob"]) >= 0.70
+         and c["odds"] >= 1.15,
          "pays": lambda c: 0.35 <= c["prob"] < 0.70 and 1.60 <= c["odds"] <= 4.0}
 _PREFER = {"safe": lambda c: (c["prob"], c["score"]), "pays": lambda c: (c["odds"], c["score"])}
 

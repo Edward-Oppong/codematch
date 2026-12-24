@@ -46,6 +46,8 @@ def _groups(rows):
 
 
 def _pick_one(group, mode):
+    if all(r["info"]["win"] == group[0]["info"]["win"] and r["info"]["push"] == group[0]["info"]["push"] for r in group):
+        return max(group, key=lambda r: r["odds"])        # the same bet several times: the best price, whatever the mode
     top = max(r["ret"] for r in group)
     near = [r for r in group if r["ret"] >= top - TIE]
     key = (lambda r: (r["prob"], r["ret"])) if mode == "safe" else (lambda r: (r["odds"], r["ret"]))
