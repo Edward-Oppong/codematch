@@ -137,3 +137,10 @@ A league or game fetch brings fixtures only; it queues no stats (`_sr_add_for_ev
 `with_stats`). When it finishes, the page opens Games, where the person ticks the fixtures they want. The ticked games go to
 `/bridge/stats-games`, which asks Sportradar for each match first and then, from the match answer, the teams, head to head,
 lineups and table. When the stats are in, the page opens Today, where Groq and the council decide and the stakes are shown.
+
+## Games Sportradar has no stats for
+
+On Today's waiting card the person can tick games and press "Let the AI look up the ticked games online instead". That saves
+`ai_ok:<match id>`. Those games are no longer held for stats, but a pick appears only when the AI found usable web notes AND
+Groq (with the council) reviewed it. The card says "No stats". Without notes or a review the game stays on the waiting card.
+

@@ -107,6 +107,20 @@ def _with_research(con, facts, rounds=1):
     return page_note
 
 
+@bp.post("/ai-lookup")
+def ai_lookup():
+    """Let the AI look up the ticked games online and decide them without Sportradar stats. Shown on the card as such."""
+    con = get_db()
+    eids = [e for e in dict.fromkeys(request.form.getlist("eid")) if e.startswith("sr:match:") and e.split(":")[-1].isdigit()][:40]
+    if not eids:
+        return redirect(url_for("simple.today_page", ai="none"))
+    if not (llm.active(con) and llm.config(con)["research"]):
+        return redirect(url_for("simple.today_page", ai="off"))
+    for e in eids:
+        store.put_blob(con, f"ai_ok:{e.split(':')[-1]}", "meta", {"ts": int(time.time())})
+    return redirect(url_for("simple.today_page", ai="on"))
+
+
 @bp.get("/quick")
 def today_page():
     con = get_db()
@@ -140,8 +154,15 @@ def today_page():
         store.save_settings(con, last_cover=cover)
     except Exception:
         pass                                     # only feeds the Activity panel
+    web_by_id = {f["id"]: f.get("web_notes") for f in facts}
     for g, cands, best, short in plan:
         ai = verdicts.get(g["event_id"])
+        if g.get("ai_only") and (not ai or not web_by_id.get(g["event_id"])):
+            # no stats, so the AI's online lookup is the only evidence: without notes and a review there is no pick
+            waiting.append(f'{g["home"]} v {g["away"]}')
+            waiting_games.append({"eid": g["event_id"], "name": f'{g["home"]} v {g["away"]}', "state": "ai",
+                                  "words": "the AI found nothing usable online yet, or has not reviewed it"})
+            continue
         if ai and ai["choice"] is None:
             passed.append({"match": f'{g["home"]} v {g["away"]}', "reason": ai["reason"]})
             continue
@@ -152,7 +173,8 @@ def today_page():
             best = took
         chosen.append(best)
         saved.append(g.get("saved_at") or 0)
-        cards.append({**_card(best, sport == "bb"), "tournament": g.get("tournament"), "ai": note})
+        cards.append({**_card(best, sport == "bb"), "tournament": g.get("tournament"), "ai": note,
+                      "nostats": bool(g.get("ai_only"))})
     summary = {"picks": len(cards), "left_out": len(passed),
                "agreed": sum(1 for c in cards if c["ai"] and c["ai"].get("agrees")),
                "swapped": sum(1 for c in cards if c["ai"] and not c["ai"].get("agrees") and not c["ai"].get("unreviewed")),

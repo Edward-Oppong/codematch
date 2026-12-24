@@ -1140,3 +1140,51 @@ def test_a_finished_league_fetch_sends_you_to_the_fixtures_and_stats_to_today(cl
     j2 = {**j, "id": "j2", "league_import": False, "stats_job": True, "sr_received": 3}
     bridge._save(con, j2)
     assert client.get("/bridge/status?job=j2", headers={"Origin": "http://localhost"}).get_json()["redirect_to"] == "/quick"
+
+
+# ---- let the AI look up games Sportradar has no stats for ----
+
+@pytest.mark.stats_required
+def test_ai_lookup_route_saves_the_choice_and_needs_groq_on(client, app, loaded, monkeypatch):
+    from app import store
+    con = connect(app.config["DB_PATH"])
+    eid = con.execute("SELECT event_id FROM events WHERE event_id LIKE 'sr:match:%' LIMIT 1").fetchone()[0]
+    r = client.post("/ai-lookup", data={"eid": [eid, "junk"]})
+    assert r.status_code == 302 and "ai=off" in r.headers["Location"]          # no Groq key in the test
+    assert store.get_blob(con, f"ai_ok:{eid.split(':')[-1]}") is None
+    store.save_settings(con, groq_key="x" * 20, groq_on=True, groq_research=True)
+    r = client.post("/ai-lookup", data={"eid": [eid, "junk"]})
+    assert "ai=on" in r.headers["Location"] and store.get_blob(con, f"ai_ok:{eid.split(':')[-1]}")
+    assert "ai=none" in client.post("/ai-lookup", data={}).headers["Location"]
+
+
+@pytest.mark.stats_required
+def test_ai_allowed_games_are_no_longer_held_for_stats(client, app, loaded):
+    from app import store
+    from app.analysis import today
+    con = connect(app.config["DB_PATH"])
+    html = client.get("/quick").get_data(as_text=True)
+    assert "Waiting for stats" in html and "Let the AI look up the ticked games online instead" in html
+    eids = [e[0] for e in con.execute("SELECT event_id FROM events WHERE event_id LIKE 'sr:match:%'")]
+    for e in eids:
+        store.put_blob(con, f"ai_ok:{e.split(':')[-1]}", "meta", {"ts": 1})
+        assert today.ai_allowed(con, e)
+    # with the AI allowed but no Groq reply or web notes, nothing is picked on prices alone
+    html = client.get("/quick").get_data(as_text=True)
+    assert '<article class="pick' not in html
+    assert "found nothing usable online yet" in html
+
+
+@pytest.mark.stats_required
+def test_ai_only_game_is_picked_when_notes_and_a_review_exist_and_is_labelled(client, app, loaded, monkeypatch):
+    from app import store
+    con = connect(app.config["DB_PATH"])
+    store.save_settings(con, groq_key="x" * 20, groq_on=True, groq_research=True)
+    for e in con.execute("SELECT event_id FROM events WHERE event_id LIKE 'sr:match:%'").fetchall():
+        store.put_blob(con, f"ai_ok:{e[0].split(':')[-1]}", "meta", {"ts": 1})
+    monkeypatch.setattr(llm, "research", lambda con, need, cached_only=False: (
+        {f["id"]: [{"type": "form", "text": "won the last three", "source": "example"}] for f in need}, None))
+    monkeypatch.setattr(llm, "judge", lambda con, facts, mode, task="pick": (
+        {f["id"]: {"choice": 0, "reason": "notes support it", "confidence": "medium"} for f in facts}, None))
+    html = client.get("/quick").get_data(as_text=True)
+    assert '<article class="pick' in html and "<b>No stats.</b>" in html
