@@ -885,3 +885,39 @@ def test_league_window_leaves_out_leagues_with_no_game_soon(app, loaded):
 def test_buttons_for_leagues_soon_show(client, loaded):
     for url in ("/quick", "/leagues/"):
         assert "Fetch only leagues with games in the next 2 days" in client.get(url).get_data(as_text=True), url
+
+
+# ---- empty Sportradar answers are "no data", not "could not parse" (real shapes from Data health) ----
+
+def _doc(event, data, q="x/1"):
+    return {"queryUrl": q, "doc": [{"event": event, "_dob": 1, "_maxage": 3600, "data": data}]}
+
+
+def test_empty_sportradar_answers_are_no_data_not_failures():
+    from app.sources.sportybet.importer import nothing_to_read as n
+    assert n(_doc("stats_team_lastx", []), "team_lastx")
+    assert n(_doc("stats_team_usuallineup", []), "usual_lineup")
+    assert n(_doc("stats_season_teamdisciplinary", {"team": {"name": "A"}, "stats": {}}), "team_disciplinary")
+    assert n(_doc("stats_season_teamscoringconceding", {"team": {"name": "A"}}), "team_scoringconceding")
+    assert n(_doc("stats_season_topgoals", {"players": [], "teams": {}, "season": {}}), "season_topgoals")
+    assert n(_doc("season_livetable", {"tables": [], "name": "x"}), "standings")
+    assert "No such match" in n(_doc("exception", {"message": "No such match.", "code": 0}), "match_stats")
+    assert "Ups" in n(_doc("exception", {"message": "Ups! Something went wrong"}), "h2h")
+
+
+def test_full_answers_are_not_called_empty():
+    from app.sources.sportybet.importer import nothing_to_read as n
+    assert n(_doc("stats_season_teamdisciplinary", {"team": {}, "stats": {"yellow": 3}}), "team_disciplinary") is None
+    assert n(_doc("season_livetable", {"tables": [{"rows": []}]}), "standings") is None
+    assert n({"unexpected": 1}, "team_lastx") is None
+
+
+def test_empty_answer_arrives_through_the_bridge_without_a_failure(app, client):
+    from app.db import connect
+    from app.routes import bridge
+    from app.sources.sportybet import importer
+    con = connect(app.config["DB_PATH"])
+    kind, msgs = importer._handle_sportradar(con, _doc("stats_team_lastx", [], "stats_team_lastx/12978812"), "team_lastx")
+    assert msgs and all(ok for ok, _ in msgs) and msgs[0][1].startswith("Sportradar had no data")
+    j = {"sr_queued": ["u"], "sr_received": 0, "sr_empty": 3, "status": "done"}
+    assert not bridge.stats_skipped(j)

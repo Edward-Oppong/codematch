@@ -613,7 +613,10 @@ def import_one():
                     queued.append(item["url"])
             add = add + sr_add
         is_sr = bool(msgs) and all(m[1].startswith("Sportradar ") for m in msgs)
-        if is_sr:
+        if is_sr and all(m[1].startswith("Sportradar had no data") for m in msgs):
+            j["sr_empty"] = j.get("sr_empty", 0) + 1       # answered, but there is nothing to save
+            msgs = []
+        elif is_sr:
             j["sr_received"] = j.get("sr_received", 0) + 1
         else:
             j["received"] += 1
@@ -699,7 +702,8 @@ STATS_SKIPPED = ("Team stats were NOT fetched: SportyBet's stats service needs a
 
 def stats_skipped(j):
     """Stats were lined up but none arrived. The button skips them all when it has no valid stats pass (token)."""
-    return bool(j.get("sr_queued")) and not j.get("sr_received", 0) and j.get("status") == "done"
+    return (bool(j.get("sr_queued")) and not j.get("sr_received", 0) and not j.get("sr_empty", 0)
+            and j.get("status") == "done")
 
 
 @bp.get("/status")
