@@ -35,6 +35,11 @@ SportyBet. Codes CodeMatch makes have already been through layers 1 to 7, so the
    outcomes) and part-listed Correct Score. `analysis/devig.py` now checks exact meaning partitions and strips
    overround using **Shin**, **Power**, or **Proportional** normalization (preferring Shin on multi-way / lopsided
    books to correct favourite–longshot bias), feeding unbiased anchors into `poisson.py` and `basketball_model.py`.
+   Layer 4 audit fixes (`tests/test_fair_price_layer.py`): the Over 3.5 and Over 4.5 anchors were also reading combo and
+   time window prices ("Combo: Home/Away & Over 3.5", goals up to minute 80), which pulled the goal fit away from 1X2
+   and Over 2.5 (fit error 0.0106, now 0.0004). They now read only the full game total. Combos that mix full time with
+   one half ("Double Chance & 1H BTTS") were priced on the full time grid, up to 26 points off the bookmaker; they are
+   now left to the bookmaker's price. The test holds every goal pick within 6 points of the market.
 5. Reasoning. A model fitted only to SportyBet's own prices knows nothing the prices do not, so it is trusted only as
    far as independent evidence (team stats, lineups) goes: weight 0.15 with none, 1.0 with plenty. A model that lands
    more than 10pp from SportyBet's de-vigged chance triggers divergence dampening and rechecking rather than aggressive
