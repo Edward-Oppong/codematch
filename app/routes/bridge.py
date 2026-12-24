@@ -190,6 +190,7 @@ def _follow_hub(con, j, text):
 
 
 MAX_TICKED_STATS = 30
+MAX_STATS_QUEUE = 400     # the most stats requests one fetch may line up, whatever the answers ask for
 
 
 @bp.post("/stats-queue")
@@ -300,14 +301,31 @@ def _stats_catch_up_job(con):
     row = store.get_blob(con, "sr_pending")
     if not row or not isinstance(row[0], dict):
         return None
-    urls = [u for u in (row[0].get("urls") or []) if isinstance(u, str) and u.startswith(GISMO_BASE)][:300]
+    saved = [u for u in (row[0].get("urls") or []) if isinstance(u, str) and u.startswith(GISMO_BASE)]
     store.put_blob(con, "sr_pending", "meta", {"urls": []})
-    if not urls or time.time() - int(row[0].get("ts") or 0) > 12 * 3600:
+    if not saved or time.time() - int(row[0].get("ts") or 0) > 12 * 3600:
         return None
-    job = {"id": secrets.token_hex(6), "label": "Stats left over from the last fetch",
+    # Only the match requests of games that are still to be played, and no more than one ticked fetch holds. Each
+    # match answer brings its own team, table and lineup requests, so older leftovers must not be replayed whole.
+    now = int(time.time() * 1000)
+    matches, others = [], []
+    for u in saved:
+        m = re.search(r"/stats_match_stats/(\d+)$", u)
+        if not m:
+            if u not in others:
+                others.append(u)                  # a team or table request: it brings no further requests
+            continue
+        ev = con.execute("SELECT start_ms FROM events WHERE event_id=?", (f"sr:match:{m.group(1)}",)).fetchone()
+        if ev and (ev["start_ms"] or 0) > now and u not in matches:
+            matches.append(u)
+    matches = matches[:MAX_TICKED_STATS]
+    urls = matches + others[:300 - len(matches)]
+    if not urls:
+        return None
+    job = {"id": secrets.token_hex(6), "label": ("Stats left over from the last fetch" if not matches else f"Stats for {len(matches)} games left over from the last fetch"),
            "requests": [{"label": "stats", "url": u, "sr_gismo": True} for u in urls],
            "created": int(time.time()), "status": "fetching", "received": 0, "failed": 0, "msgs": [],
-           "sr_queued": list(urls)}
+           "sr_queued": list(urls), "stats_job": True}
     _save(con, job)
     return job
 
@@ -643,6 +661,13 @@ def import_one():
             j["msgs"].append([True, f"Fetching the {len(add)} games in these codes too, for their full odds"])
         # Auto-queue missing/stale Sportradar stats for the just-imported game(s)
         sr_add = _sr_add_for_event(con, text, j)
+        room = MAX_STATS_QUEUE - len(j.get("sr_queued") or [])
+        if sr_add and len(sr_add) > max(room, 0):
+            sr_add = sr_add[:max(room, 0)]
+            if not j.get("queue_capped"):
+                j["queue_capped"] = True
+                j["msgs"].append([False, f"Stopped adding stats requests at {MAX_STATS_QUEUE} for this fetch. "
+                                         "Tick fewer games at a time."])
         if sr_add:
             queued = j.setdefault("sr_queued", [])
             for item in sr_add:

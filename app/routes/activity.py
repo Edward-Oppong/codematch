@@ -27,7 +27,8 @@ def _fetch_job(con):
     return {"label": j.get("label") or "Fetch", "status": j.get("status"),
             "received": j.get("sr_received", 0) if j.get("stats_job") else j.get("received", 0),
             "total": len(j.get("requests") or []), "stats_received": j.get("sr_received", 0),
-            "stats_total": len(j.get("sr_queued") or []), "stats_empty": j.get("sr_empty", 0), "failed": j.get("failed", 0), "summary": text,
+            "stats_total": len(j.get("sr_queued") or []), "stats_job": bool(j.get("stats_job")),
+            "games": sum(1 for r in j.get("requests") or [] if "/stats_match_stats/" in (r.get("url") or "")), "stats_empty": j.get("sr_empty", 0), "failed": j.get("failed", 0), "summary": text,
             "stats_note": STATS_SKIPPED if stats_skipped(j) else None,
             "problems": _problems(j)}
 
