@@ -47,13 +47,19 @@
 {{ m.leagues_soon_button("2") }}
 {{ m.stats_button(sport, days, date_val or "") }}
 <p class="small muted every-market">One pick per game, already decided. <a href="{{ url_for('leagues.singles') }}">Every market, football</a> · <a href="{{ url_for('basketball.singles') }}">Every market, basketball</a> (the full list with stake sizes).</p>
+{% set aiq = request.args.get('ai') %}
+{% if aiq == 'on' %}<p class="msg">The AI will look up those games online. Picks appear below when it finds something usable.</p>
+{% elif aiq == 'off' %}<p class="msg err">Turn Groq on with a key, and allow web lookup, in Settings first.</p>
+{% elif aiq == 'none' %}<p class="msg err">Tick at least one game first.</p>{% endif %}
 {% if waiting %}
 <section class="card waiting-stats">
   <h3>Waiting for stats: {{ waiting|length }} game{{ 's' if waiting|length != 1 }}</h3>
   <p class="small">Groq and the rules only decide a game once its team stats are in, so these are not picked yet. Tick the games you want, open any match on SportyBet, tap its Statistics tab, click CodeMatch there, then press the button below. Stats are fetched only for the games you tick.</p>
-  <form class="fetch stats-games" onsubmit="return false">
+  <form class="fetch stats-games" method="post">
     <ul class="plain">{% for w in waiting_games %}<li><label><input type="checkbox" name="eid" value="{{ w.eid }}"{{ ' checked' if w.state in ('not asked', 'asked') and loop.index <= 30 }}{{ ' disabled' if w.state == 'none' }}> {{ w.name }}</label> <small class="muted">{{ w.words }}</small></li>{% endfor %}</ul>
     {{ m.tick_stats_button() }}
+    <p class="small" style="margin-top:10px"><button type="submit" formaction="{{ url_for('simple.ai_lookup') }}" class="secondary">Let the AI look up the ticked games online instead</button>
+    <span class="muted">For games Sportradar has no stats for. The AI reads what it can find online and decides from that and the prices. These picks are marked "No stats", and a game with nothing usable found stays out.</span></p>
   </form>
 </section>
 {% endif %}

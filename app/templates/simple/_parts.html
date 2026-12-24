@@ -29,6 +29,7 @@
     {% if c.move and c.move <= -1 %}<span class="muted" title="Odds have fallen since first seen"> · ▼ {{ '%.0f'|format(-c.move) }}%</span>
     {% elif c.move and c.move >= 1 %}<span class="muted" title="Odds have risen since first seen"> · ▲ {{ '%.0f'|format(c.move) }}%</span>{% endif %}</p>
   {% if c.ai %}<p class="ai{{ ' flag' if c.ai.flag }}"><b>{{ 'Not reviewed by Groq' if c.ai.unreviewed else ('Groq says leave it out' if c.ai.flag else ('Groq agrees' if c.ai.agrees else 'Groq took this one')) }}</b>{% if c.ai.reason %}: {{ c.ai.reason }}{% endif %}</p>{% endif %}
+  {% if c.nostats %}<p class="watch"><b>No stats.</b> Sportradar had none for this game, so it was decided from the prices and what the AI found online.</p>{% endif %}
   {% if c.why %}<p class="why">Why: {{ c.why|join('. ') }}</p>{% endif %}
   {% if c.watch %}<p class="watch">Watch out: {{ c.watch|join('. ') }}</p>{% endif %}
   <details><summary>More detail</summary>

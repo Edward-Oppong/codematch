@@ -62,9 +62,12 @@ def games_with_candidates(con, sport, start_ms, end_ms, cal_adj=None, limit=80):
             cal_adj=cal_adj, event_id=eid, tournament=g.get("tournament"))
         cands, held = [], {}
         now = int(time.time() * 1000)
+        ai_only = False
         if need_stats and not any(r.get("basis") == "prices and stats" for r in mr["by_label"].values()):
-            out.append(({**g, "held": {}, "waiting_stats": True}, []))   # no stats, so no decision yet
-            continue
+            if not ai_allowed(con, eid):
+                out.append(({**g, "held": {}, "waiting_stats": True}, []))   # no stats, so no decision yet
+                continue
+            ai_only = True                      # the person let the AI look this game up online instead
         for label, v in (priced.get(eid) or {}).items():
             r = mr["by_label"].get(label)
             if not r or v.get("cond"):
@@ -84,7 +87,7 @@ def games_with_candidates(con, sport, start_ms, end_ms, cal_adj=None, limit=80):
                 "move": steam.get((eid, label)),
                 "sel": {"eventId": eid, "marketId": v.get("mid"), "specifier": v.get("spec") or "",
                         "outcomeId": v.get("oid")}})
-        out.append(({**g, "held": held}, cands))
+        out.append(({**g, "held": held, "ai_only": ai_only}, cands))
     return out
 
 
@@ -104,6 +107,11 @@ def stats_state(con, g):
     if store.get_blob(con, f"sr_asked:{mid}"):
         return "asked", "asked, nothing came back to save"
     return "not asked", "stats not asked for yet"
+
+
+def ai_allowed(con, event_id):
+    """True when the person chose to let the AI look this game up online, because Sportradar has no stats for it."""
+    return bool(store.get_blob(con, f"ai_ok:{str(event_id).split(':')[-1]}"))
 
 
 def needs_stats(con):
