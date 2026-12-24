@@ -195,9 +195,9 @@ def test_restructured_quant_ui_surfaces(client, app, arsenal):
     upload(client, json.dumps(make_league([ev])))
     upload(client, json.dumps({"bizCode": 10000, "data": ev}))
 
-    # 1. Singles scanner has 7-step quant pipeline, 2-tier filter drawer, and pricing ladder
+    # 1. Singles scanner has a 2-tier filter drawer and pricing ladder (the internal workflow bar is no longer shown)
     s_html = client.get("/leagues/singles?minp=1&mino=1.01&maxo=50&minret=0").get_data(as_text=True)
-    assert 'class="quant-pipeline"' in s_html
+    assert 'class="quant-pipeline"' not in s_html
     assert 'class="q-adv-drawer"' in s_html
     assert 'class="q-ladder"' in s_html
     assert "Pass" in s_html
