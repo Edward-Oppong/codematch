@@ -755,3 +755,34 @@ def test_stats_queue_builds_one_job_for_all_games(client, app, loaded):
     assert j["requests"] and all(q["sr_gismo"] and q["url"].startswith(GISMO_BASE) for q in j["requests"])
     st = client.get(f"/bridge/status?job={j['id']}").get_json()
     assert st["sr_total"] == 0 and st["total"] == len(j["requests"])            # shown as one stats job, not 0 of N items
+
+
+# ---- stats before decisions, on every page that shows picks ----
+
+@pytest.mark.stats_required
+def test_value_singles_hold_games_until_their_stats_are_in(client, app, loaded):
+    for url in ("/leagues/singles",):
+        html = client.get(url).get_data(as_text=True)
+        assert "Waiting for stats" in html
+        assert "sig-chip" not in html                      # no pick rows were shown for games without stats
+
+
+def test_review_waits_for_stats(client, app, loaded, monkeypatch):
+    from app.routes import bridge
+    from app.routes.bridge import key
+    from app import store
+    _save(app, groq_key="test-key", groq_on=True, groq_research=False)
+    store.save_settings(connect(app.config["DB_PATH"]), need_stats=True)
+    monkeypatch.setattr(llm, "_call", _verdict_all(1, "ok"))
+    con = connect(app.config["DB_PATH"])
+    j = bridge.make_job(con, "Fetch leagues", [{"url": "https://www.sportybet.com/x"}])
+    j["received"] = 3
+    bridge._save(con, j)
+    client.post(f"/bridge/done?job={j['id']}&k={key(con)}", headers={"Origin": "https://www.sportybet.com"})
+    assert client.get("/activity").get_json()["items"] == []          # games came without stats: no review yet
+    j = bridge.make_job(con, "Fetch leagues", [{"url": "https://www.sportybet.com/x"}])
+    j["received"] = 3
+    j["sr_received"] = 5
+    bridge._save(con, j)
+    client.post(f"/bridge/done?job={j['id']}&k={key(con)}", headers={"Origin": "https://www.sportybet.com"})
+    assert any(i["title"] == "Reviewing every game" for i in client.get("/activity").get_json()["items"])

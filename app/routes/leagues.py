@@ -5,6 +5,7 @@ from . import day_range, now_ms, num
 from .. import store
 from ..analysis import calibrate, devig, features, markets, picks, poisson, reasoning
 from ..analysis import flow, supervisor
+from ..analysis import today as today_rules
 from ..analysis import target as reach
 from ..db import get_db
 from ..sources.sportybet import parse, snippets
@@ -506,8 +507,9 @@ def singles():
             if r["kelly_cash"] is not None:
                 r["kelly_cash"] = r["kelly_cash"] * scale
 
+    rows, waiting = today_rules.split_by_stats(con, rows)           # no decision on a game until its stats are in
     ai_note = supervisor.annotate_rows(con, rows, store.settings(con).get("mode", "safe"))
-    return render_template("leagues/singles.html", ai_note=ai_note, rows=rows, n_games=len(ids),
+    return render_template("leagues/singles.html", ai_note=ai_note, waiting=waiting, rows=rows, n_games=len(ids),
                            start=start, end=end, upcoming=upcoming, imported=imported, chosen=set(chosen),
                            all_chosen=set(chosen) == {l["tournament_id"] for l in imported},
                            mino=mino, maxo=maxo, minp=minp * 100.0, min_ret=min_ret * 100.0,

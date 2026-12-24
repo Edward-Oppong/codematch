@@ -127,6 +127,13 @@
 </div>
 {% endif %}
 
+{% if waiting %}
+<section class="card waiting-stats">
+  <h3>Waiting for stats: {{ waiting|length }} game{{ 's' if waiting|length != 1 }}</h3>
+  <p class="small">No odds or picks are shown for these until their team stats are in. Click Get stats for these games above, once a match's Statistics tab is open on SportyBet.</p>
+  <p class="muted small">{{ waiting[:12]|join(', ') }}{% if waiting|length > 12 %} and {{ waiting|length - 12 }} more{% endif %}</p>
+</section>
+{% endif %}
 {% if not rows %}
 <p class="msg">No single picks match these criteria in the chosen games. Try lowering the minimum chance or minimum return.</p>
 {% else %}
