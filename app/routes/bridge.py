@@ -619,7 +619,16 @@ def summary(j):
             out += f" (+{len(sr_good)} Sportradar stats)"
     if bad:
         out += f", {len(bad)} couldn't be read"
-    return out + "."
+    return out + "." + (" " + STATS_SKIPPED if stats_skipped(j) else "")
+
+
+STATS_SKIPPED = ("Team stats were NOT fetched: SportyBet's stats service needs a fresh pass that only a match page gives. "
+                 "Open any match on SportyBet, tap its Statistics tab, then click the button again.")
+
+
+def stats_skipped(j):
+    """Stats were lined up but none arrived. The button skips them all when it has no valid stats pass (token)."""
+    return bool(j.get("sr_queued")) and not j.get("sr_received", 0) and j.get("status") == "done"
 
 
 @bp.get("/status")

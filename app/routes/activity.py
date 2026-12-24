@@ -13,7 +13,7 @@ bp = Blueprint("activity", __name__)
 
 def _fetch_job(con):
     """The booking-button job in progress or just finished, in a form the panel can show."""
-    from .bridge import _job, summary
+    from .bridge import STATS_SKIPPED, _job, stats_skipped, summary
     j = _job(con)
     if not j:
         return None
@@ -26,7 +26,8 @@ def _fetch_job(con):
         text = ""
     return {"label": j.get("label") or "Fetch", "status": j.get("status"), "received": j.get("received", 0),
             "total": len(j.get("requests") or []), "stats_received": j.get("sr_received", 0),
-            "stats_total": len(j.get("sr_queued") or []), "failed": j.get("failed", 0), "summary": text}
+            "stats_total": len(j.get("sr_queued") or []), "failed": j.get("failed", 0), "summary": text,
+            "stats_note": STATS_SKIPPED if stats_skipped(j) else None}
 
 
 @bp.get("/activity")
@@ -37,7 +38,8 @@ def feed():
     return jsonify(
         job=_fetch_job(con), items=activity.recent(con),
         groq={"state": "off" if not cfg["key"] else ("paused" if not cfg["on"] else "on"), "strict": cfg["strict"],
-              "research": cfg["research"], "model": cfg["model"]},
+              "research": cfg["research"], "model": cfg["model"],
+              "paused_until": int(llm.paused_until(con)) or None},
         cover=st.get("last_cover"), now=int(time.time()))
 
 
@@ -45,6 +47,9 @@ def warm(db_path, sport, mode, start_ms, end_ms):
     """Review every upcoming game of one sport and save the answers, so the pages open already reviewed."""
     from . import simple
     con = connect(db_path)
+    if llm.paused_until(con):
+        con.close()
+        return
     aid = activity.start(con, "groq", "Reviewing every game", f"{'Basketball' if sport == 'bb' else 'Football'}, {mode}")
     try:
         games = today.games_with_candidates(con, sport, start_ms, end_ms, today.settled_calibration(con))
@@ -69,7 +74,7 @@ def review_after_fetch(app, con):
     """When a fetch finishes, review the next three days of both sports in the background, so Today opens already
     reviewed. Does nothing without a working Groq setup, or while a review is already running."""
     from . import now_ms, simple
-    if not llm.active(con) or activity.running(con, "groq"):
+    if not llm.active(con) or activity.running(con, "groq") or llm.paused_until(con):
         return False
     mode = store.settings(con).get("mode", "safe")
     start_ms, end_ms = simple._window("3", "")
@@ -91,7 +96,7 @@ def review_start():
     con = get_db()
     sport, mode, days, date_val = simple._choices(con)
     back = url_for("simple.today_page", sport=sport, mode=mode, days=days, date=date_val or None)
-    if not llm.active(con) or activity.running(con, "groq"):
+    if not llm.active(con) or activity.running(con, "groq") or llm.paused_until(con):
         return redirect(back)
     start_ms, end_ms = simple._window(days, date_val)
     args = (current_app.config["DB_PATH"], sport, mode, max(start_ms, now_ms()), end_ms)
