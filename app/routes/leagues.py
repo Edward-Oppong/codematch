@@ -581,13 +581,29 @@ def queue_soon():
     fb = store.leagues_playing(con, "sr:sport:1", now_ms, days)
     bb = store.leagues_playing(con, "sr:sport:2", now_ms, days)
     if not fb and not bb:
-        return jsonify(error="No saved games to go by yet. Tick your leagues below and fetch them once; after that this button fetches only the leagues that play soon."), 400
+        total = con.execute("SELECT COUNT(*) FROM events").fetchone()[0]
+        nxt = con.execute("SELECT MIN(start_ms) FROM events WHERE start_ms >= ?", (now_ms,)).fetchone()[0]
+        soon = con.execute("SELECT COUNT(*) FROM events WHERE start_ms >= ? AND start_ms < ?",
+                           (now_ms - 86400000, now_ms + days * 86400000)).fetchone()[0]
+        if soon:
+            why = (f"{soon} saved games kick off in the next {days} day{'s' if days != 1 else ''}, but they carry no league "
+                   "id, so the league cannot be fetched again from them. Tick the leagues below and fetch them once.")
+        elif not total:
+            why = "No games are saved yet. Tick your leagues below and fetch them once; after that this button fetches only the leagues that play soon."
+        elif nxt is None:
+            why = f"{total} games are saved, but all of them have already started. Fetch your leagues again to get new games."
+        else:
+            from datetime import datetime, timezone
+            when = datetime.fromtimestamp(nxt / 1000, timezone.utc).strftime("%d %b %H:%M UTC")
+            why = (f"{total} games are saved, but none kick off in the next {days} day{'s' if days != 1 else ''} "
+                   f"(the next is {when}). Fetch your leagues again to get newer games.")
+        return jsonify(error=why), 400
     reqs = (list(snippets.leagues_snippet(fb).requests) if fb else []) + (
         list(snippets.basketball_leagues_snippet(bb).requests) if bb else [])
     label = f"{len(fb)} football and {len(bb)} basketball leagues playing in {days} day{'s' if days != 1 else ''}"
     job = make_job(con, label, reqs)
     if not job:
-        return jsonify(error="nothing to fetch"), 400
+        return jsonify(error="The league requests could not be built from the saved games."), 400
     job["league_import"] = True
     _save(con, job)
     return jsonify(id=job["id"], n=len(job["requests"]))
