@@ -26,7 +26,7 @@ def _page(msgs=(), models=None):
     return render_template("imports/index.html", msgs=msgs, groq=groq, health=health, directory_snippet=snippets.directory_snippet(),
                            bb_directory_snippet=snippets.basketball_directory_snippet(),
                            counts=store.counts(con), models=models, bookmarklet=snippets.bookmarklet(request.host_url, key(con)),
-                           bridge_pinned=is_key_pinned())
+                           bridge_pinned=is_key_pinned(), need_stats=store.settings(con).get("need_stats", True) is not False)
 
 
 @bp.route("/", methods=["GET", "POST"])
@@ -88,6 +88,16 @@ def groq_model():
     store.save_settings(con, **{which: name})
     ok, msg = llm.test_connection(con)
     return _page([(True, f"Saved {name} for {'web lookup' if which == 'groq_research_model' else 'reviewing picks'}."), (ok, msg)])
+
+
+@bp.post("/need-stats")
+def need_stats():
+    """Choose whether games without stats are picked at all."""
+    con = get_db()
+    on = request.form.get("need") == "1"
+    store.save_settings(con, need_stats=on)
+    return _page([(True, "Games without stats are held back until their stats arrive." if on
+                   else "Games without stats are now judged on prices alone, with no edge claimed.")])
 
 
 @bp.post("/alias")

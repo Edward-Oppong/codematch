@@ -50,6 +50,7 @@ def games_with_candidates(con, sport, start_ms, end_ms, cal_adj=None, limit=80):
     steam = store.steam_map(con, ids)
     consensus = store.consensus_counts(con, ids)
     out = []
+    need_stats = store.settings(con).get("need_stats", True) is not False
     for g in games:
         eid = g["event_id"]
         sr = features.sportradar_match_context(con, g["home"], g["away"], sport_id=sport_id, event_id=eid)
@@ -61,6 +62,9 @@ def games_with_candidates(con, sport, start_ms, end_ms, cal_adj=None, limit=80):
             cal_adj=cal_adj, event_id=eid, tournament=g.get("tournament"))
         cands, held = [], {}
         now = int(time.time() * 1000)
+        if need_stats and not any(r.get("basis") == "prices and stats" for r in mr["by_label"].values()):
+            out.append(({**g, "held": {}, "waiting_stats": True}, []))   # no stats, so no decision yet
+            continue
         for label, v in (priced.get(eid) or {}).items():
             r = mr["by_label"].get(label)
             if not r or v.get("cond"):

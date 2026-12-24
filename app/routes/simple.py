@@ -115,10 +115,13 @@ def today_page():
     now = now_ms()
     games = today.games_with_candidates(con, sport, max(start_ms, now), end_ms, today.settled_calibration(con))
     other = "pays" if mode == "safe" else "safe"
-    cards, chosen, skipped, saved, held, plan, passed = [], [], 0, [], {}, [], []
+    cards, chosen, skipped, saved, held, plan, passed, waiting = [], [], 0, [], {}, [], [], []
     for g, cands in games:
         for k, n in (g.get("held") or {}).items():
             held[k] = held.get(k, 0) + n
+        if g.get("waiting_stats"):
+            waiting.append(f'{g["home"]} v {g["away"]}')
+            continue
         best = today.choose(cands, mode)
         if not best:
             skipped += 1
@@ -159,7 +162,7 @@ def today_page():
     return render_template(
         "simple/today.html", cards=cards, sport=sport, mode=mode, days=days, date_val=date_val,
         day_names=DAYS, modes=today.MODES,
-        other=other, skipped=skipped, passed=passed, everything=everything, cover=cover, summary=summary, ai_note=ai_note, ai_on=llm.active(con), n_games=len(games), oldest=min(saved) if saved else None, held=gate.held_text(held),
+        other=other, skipped=skipped, passed=passed, everything=everything, cover=cover, summary=summary, ai_note=ai_note, ai_on=llm.active(con), n_games=len(games), waiting=waiting, oldest=min(saved) if saved else None, held=gate.held_text(held),
         refresh=snippets.events_snippet(shown) if shown else None)
 
 

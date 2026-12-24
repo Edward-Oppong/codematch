@@ -52,6 +52,18 @@ def app(tmp_path):
     return create_app({"DB_PATH": str(tmp_path / "test.db"), "TESTING": True})
 
 
+@pytest.fixture(autouse=True)
+def _prices_only_games_allowed(request):
+    """The fixtures carry no team stats, so tests allow prices only games unless they test the stats rule."""
+    if "app" in request.fixturenames and "stats_required" not in request.keywords:
+        app = request.getfixturevalue("app")
+        from app import store
+        from app.db import connect
+        con = connect(app.config["DB_PATH"])
+        store.save_settings(con, need_stats=False)
+        con.close()
+
+
 @pytest.fixture
 def client(app):
     return app.test_client()
@@ -62,3 +74,7 @@ def upload(client, text, name="data.json"):
     r = client.post("/import/", data={"files": (io.BytesIO(text.encode()), name)}, content_type="multipart/form-data")
     assert r.status_code == 200
     return r.get_data(as_text=True)
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "stats_required: run with the 'only pick games that have stats' rule on")
