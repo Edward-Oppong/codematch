@@ -625,6 +625,7 @@ def test_skipped_stats_are_named_in_summary_and_panel(client, app, loaded):
     assert "Team stats were NOT fetched" in r.get_json()["summary"]
     job = client.get("/activity").get_json()["job"]
     assert job["stats_note"] and "Statistics tab" in job["stats_note"]
+    assert client.get("/bridge/job?v=6&k=" + key(con), headers={"Origin": "https://www.sportybet.com"}).get_json()["requests"] == []   # no pass yet, nothing to run
 
 
 def test_arrived_stats_give_no_warning(client, app, loaded):
@@ -638,3 +639,20 @@ def test_arrived_stats_give_no_warning(client, app, loaded):
     bridge._save(con, j)
     r = client.post(f"/bridge/done?job={j['id']}&k={key(con)}", headers={"Origin": "https://www.sportybet.com"})
     assert "NOT fetched" not in r.get_json()["summary"]
+
+
+def test_skipped_stats_are_fetched_when_a_pass_shows_up(client, app, loaded):
+    from app.routes import bridge
+    from app.routes.bridge import key, GISMO_BASE
+    con = connect(app.config["DB_PATH"])
+    urls = [f"{GISMO_BASE}/stats_team_lastx/{n}" for n in (11, 22)]
+    j = bridge.make_job(con, "Fetch leagues", [{"url": "https://www.sportybet.com/x"}])
+    j["received"] = 2
+    j["sr_queued"] = urls
+    bridge._save(con, j)
+    client.post(f"/bridge/done?job={j['id']}&k={key(con)}", headers={"Origin": "https://www.sportybet.com"})
+    far = 4102444800                                   # a pass that is valid
+    r = client.get(f"/bridge/job?v=6&k={key(con)}&srt=exp={far}~hmac=abc", headers={"Origin": "https://www.sportybet.com"}).get_json()
+    assert [q["url"] for q in r["requests"]] == urls and all(q["sr_gismo"] for q in r["requests"])
+    r = client.get(f"/bridge/job?v=6&k={key(con)}&srt=exp={far}~hmac=abc", headers={"Origin": "https://www.sportybet.com"}).get_json()
+    assert r["requests"] == []                          # used once

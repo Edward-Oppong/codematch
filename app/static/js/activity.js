@@ -26,6 +26,7 @@
       if (d.job.stats_total) jb.append(el("small", "muted", "Stats: " + d.job.stats_received + " of " + d.job.stats_total));
       if (d.job.stats_note) jb.append(el("small", "warn", d.job.stats_note));
       if (d.job.failed) jb.append(el("small", "muted", d.job.failed + " could not be read"));
+      (d.job.problems || []).forEach(p => jb.append(el("small", "muted", p)));
     } else { jb.hidden = true; }
     const list = document.getElementById("act-list"); list.replaceChildren();
     d.items.forEach(it => { const li = el("li", it.state); li.append(el("span", null, it.title)); if (it.detail) li.append(el("small", null, it.detail)); li.append(el("small", null, ago(it.ended || it.ts))); list.append(li); });

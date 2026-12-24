@@ -27,7 +27,19 @@ def _fetch_job(con):
     return {"label": j.get("label") or "Fetch", "status": j.get("status"), "received": j.get("received", 0),
             "total": len(j.get("requests") or []), "stats_received": j.get("sr_received", 0),
             "stats_total": len(j.get("sr_queued") or []), "failed": j.get("failed", 0), "summary": text,
-            "stats_note": STATS_SKIPPED if stats_skipped(j) else None}
+            "stats_note": STATS_SKIPPED if stats_skipped(j) else None,
+            "problems": _problems(j)}
+
+
+def _problems(j):
+    """The different reasons things could not be read, with how many each, so a number like '45 could not be read'
+    is never left unexplained."""
+    seen = {}
+    for ok, m in j.get("msgs") or []:
+        if not ok:
+            k = " ".join(str(m).split())[:110]
+            seen[k] = seen.get(k, 0) + 1
+    return [f"{n} x {k}" for k, n in sorted(seen.items(), key=lambda t: -t[1])[:4]]
 
 
 @bp.get("/activity")
