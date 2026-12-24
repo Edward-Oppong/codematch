@@ -232,6 +232,23 @@ def _get_sr_token(con) -> str:
     return token if (now - ts) < 540 else ""
 
 
+def _stats_catch_up_job(con):
+    """A job for the stats a finished fetch could not get (no stats pass then). Used once, when a pass shows up."""
+    row = store.get_blob(con, "sr_pending")
+    if not row or not isinstance(row[0], dict):
+        return None
+    urls = [u for u in (row[0].get("urls") or []) if isinstance(u, str) and u.startswith(GISMO_BASE)][:300]
+    store.put_blob(con, "sr_pending", "meta", {"urls": []})
+    if not urls or time.time() - int(row[0].get("ts") or 0) > 12 * 3600:
+        return None
+    job = {"id": secrets.token_hex(6), "label": "Stats left over from the last fetch",
+           "requests": [{"label": "stats", "url": u, "sr_gismo": True} for u in urls],
+           "created": int(time.time()), "status": "fetching", "received": 0, "failed": 0, "msgs": [],
+           "sr_queued": list(urls)}
+    _save(con, job)
+    return job
+
+
 @bp.get("/job")
 def job():
     con = get_db()
@@ -245,6 +262,10 @@ def job():
         _save_sr_token(con, srt)
     sr_token = srt or _get_sr_token(con)
     j = _job(con)
+    if (not j or j["status"] != "waiting" or time.time() - j["created"] > 3600) and sr_token:
+        j = _stats_catch_up_job(con)            # stats that were skipped for lack of a pass, now that there is one
+        if j:
+            return jsonify(id=j["id"], requests=j["requests"], sr_token=sr_token)
     if not j or j["status"] != "waiting" or time.time() - j["created"] > 3600:
         return jsonify(requests=[], sr_token=sr_token,
                        message="nothing queued. In CodeMatch, press a \"Fetch with the CodeMatch "
@@ -579,6 +600,8 @@ def done():
 
     j, _ = _update_job(con, job_id, finish)
     store.save_settings(con, bridge_used=True)
+    if j and stats_skipped(j):                  # keep them, so one click on a match's Statistics tab gets them all
+        store.put_blob(con, "sr_pending", "meta", {"urls": list(j.get("sr_queued") or [])[:300], "ts": int(time.time())})
     if not made_codes(j) and j.get("received"):         # a fetch of games, not a code being made
         try:
             from .activity import review_after_fetch
@@ -618,12 +641,13 @@ def summary(j):
         if sr_good:
             out += f" (+{len(sr_good)} Sportradar stats)"
     if bad:
-        out += f", {len(bad)} couldn't be read"
+        top = max(set(bad), key=bad.count)
+        out += f", {len(bad)} couldn't be read (most often: {' '.join(top.split())[:90]})"
     return out + "." + (" " + STATS_SKIPPED if stats_skipped(j) else "")
 
 
 STATS_SKIPPED = ("Team stats were NOT fetched: SportyBet's stats service needs a fresh pass that only a match page gives. "
-                 "Open any match on SportyBet, tap its Statistics tab, then click the button again.")
+                 "Open any match on SportyBet, tap its Statistics tab, then click the button there. It then fetches the stats that were skipped.")
 
 
 def stats_skipped(j):
