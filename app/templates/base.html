@@ -37,61 +37,22 @@
         ('Today', '🎯', url_for('simple.today_page'), ep == 'simple.today_page'),
         ('Check a code', '🔎', url_for('simple.check'), ep in ('simple.check', 'simple.check_code')),
         ('Build a slip', '🧾', url_for('simple.build'), ep == 'simple.build'),
-        ('My results', '📈', url_for('simple.my_results'), ep == 'simple.my_results')] %}
+        ('My results', '📈', url_for('simple.my_results'), ep == 'simple.my_results' or ep.startswith('results.'))] %}
+      {% set tools = [
+        ('Value Singles', '🎯', url_for('leagues.singles'), ep in ('leagues.singles', 'basketball.singles')),
+        ('Games', '⚽', url_for('games.index'), ep in ('games.index', 'games.steam', 'games.game', 'basketball.games', 'basketball.steam')),
+        ('Leagues', '📊', url_for('leagues.index'), ep in ('leagues.index', 'leagues.league', 'leagues.screen', 'basketball.index', 'basketball.league')),
+        ('Codes', '📋', url_for('codes.index'), ep.startswith('codes.') and ep != 'codes.guide'),
+        ('Settings', '⚙️', url_for('imports.index'), ep.startswith('imports.'))] %}
       <div class="nav-group">
-        <div class="nav-heading">1. Everyday Edge</div>
         {% for name, icon, href, on in main %}<a href="{{ href }}" class="nav-item{{ ' active' if on }}"><span class="nav-icon">{{ icon }}</span> {{ name }}</a>
         {% endfor %}
       </div>
-      {% if advanced %}
-      <!-- PICK BY HAND -->
       <div class="nav-group">
-        <div class="nav-heading">2. Pick by hand &amp; Match Lab</div>
-        <a href="{{ url_for('leagues.singles') }}" class="nav-item{{ ' active' if ep == 'leagues.singles' else '' }}">
-          <span class="nav-icon">🎯</span> FB Value Singles
-        </a>
-        <a href="{{ url_for('basketball.singles') }}" class="nav-item{{ ' active' if ep == 'basketball.singles' else '' }}">
-          <span class="nav-icon">🏀</span> BB Value Singles
-        </a>
-        <a href="{{ url_for('leagues.index') }}" class="nav-item{{ ' active' if ep in ('leagues.index', 'leagues.league', 'leagues.screen', 'basketball.index', 'basketball.league') else '' }}">
-          <span class="nav-icon">📊</span> Leagues (football and basketball)
-        </a>
-        <a href="{{ url_for('games.index') }}" class="nav-item{{ ' active' if ep in ('games.index', 'games.steam') or (ep == 'games.game' and not is_bb) else '' }}">
-          <span class="nav-icon">⚽</span> FB Games &amp; Steam
-        </a>
-        <a href="{{ url_for('basketball.games') }}" class="nav-item{{ ' active' if ep in ('basketball.games', 'basketball.steam') or (ep == 'games.game' and is_bb) else '' }}">
-          <span class="nav-icon">📈</span> BB Games &amp; Steam
-        </a>
+        <div class="nav-heading">Tools</div>
+        {% for name, icon, href, on in tools %}<a href="{{ href }}" class="nav-item{{ ' active' if on }}"><span class="nav-icon">{{ icon }}</span> {{ name }}</a>
+        {% endfor %}
       </div>
-
-      <!-- MARGIN & SLIP AUDIT -->
-      <div class="nav-group">
-        <div class="nav-heading">3. Margin &amp; Slip Audit</div>
-        <a href="{{ url_for('codes.index') }}" class="nav-item{{ ' active' if ep in ('codes.index', 'codes.hub', 'codes.fixtures') else '' }}">
-          <span class="nav-icon">📋</span> Codes &amp; Hub
-        </a>
-        <a href="{{ url_for('codes.batch_surgeon') }}" class="nav-item{{ ' active' if ep == 'codes.batch_surgeon' else '' }}">
-          <span class="nav-icon">🩺</span> Batch Surgeon
-        </a>
-        <a href="{{ url_for('codes.combo') }}" class="nav-item{{ ' active' if ep == 'codes.combo' else '' }}">
-          <span class="nav-icon">🔀</span> Mixed FB + BB Slip
-        </a>
-      </div>
-
-      <!-- PROOF & BANKROLL -->
-      <div class="nav-group">
-        <div class="nav-heading">4. Proof &amp; Bankroll</div>
-        <a href="{{ url_for('results.index') }}" class="nav-item{{ ' active' if ep.startswith('results.') else '' }}">
-          <span class="nav-icon">💰</span> Bankroll, CLV &amp; Sizing
-        </a>
-        <a href="{{ url_for('imports.index') }}" class="nav-item{{ ' active' if ep.startswith('imports.') else '' }}">
-          <span class="nav-icon">⚙️</span> Import &amp; Settings
-        </a>
-        <a href="{{ url_for('codes.guide') }}" class="nav-item{{ ' active' if ep == 'codes.guide' else '' }}">
-          <span class="nav-icon">📖</span> Full guide
-        </a>
-      </div>
-      {% endif %}
     </div>
 
     <!-- Sidebar Footer -->

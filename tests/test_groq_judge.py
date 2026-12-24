@@ -416,3 +416,100 @@ def test_check_code_page_lists_overlaps(client, arsenal):
     assert r.status_code == 200 and "Picks that overlap" in html and "tighter pick" in html
     upload(client, json.dumps(make_code("CLEAN01", ev, [("1", "", "1")])))
     assert "Picks that overlap" not in client.get("/check/CLEAN01").get_data(as_text=True)
+
+
+def test_env_file_is_read_but_never_overrides(tmp_path, monkeypatch):
+    import os
+    from app import config
+    p = tmp_path / ".env"
+    p.write_text('# note\nGROQ_API_KEY="from-file"\nCM_BLANK=\nCM_OTHER = two\n')
+    for k in ("GROQ_API_KEY", "CM_BLANK", "CM_OTHER"):
+        monkeypatch.setenv(k, "placeholder")         # so the test's changes are undone to 'not set'
+        monkeypatch.delenv(k)
+    config.load_env_file(str(p))
+    assert os.environ["GROQ_API_KEY"] == "from-file" and os.environ["CM_OTHER"] == "two" and "CM_BLANK" not in os.environ
+    monkeypatch.setenv("GROQ_API_KEY", "already")
+    config.load_env_file(str(p))
+    assert os.environ["GROQ_API_KEY"] == "already"
+    for k in ("GROQ_API_KEY", "CM_OTHER"):
+        monkeypatch.delenv(k)
+
+
+def test_shipped_env_template_is_blank():
+    import pathlib
+    for name in (".env", ".env.example"):
+        t = pathlib.Path(__file__).resolve().parents[1] / name
+        if t.exists():
+            assert "GROQ_API_KEY=\n" in t.read_text() or t.read_text().rstrip().endswith("GROQ_API_KEY=")
+
+
+# ---- merged menu ----
+
+def test_merged_pages_have_sport_switch_and_tabs(client):
+    assert 'href="/leagues/singles"' in client.get("/basketball/singles").get_data(as_text=True)
+    assert 'href="/basketball/singles"' in client.get("/leagues/singles").get_data(as_text=True)
+    g = client.get("/games/").get_data(as_text=True)
+    assert "Basketball</a>" in g and "/basketball/games" in g
+    assert "/games" in client.get("/basketball/games").get_data(as_text=True)
+    mine = client.get("/my-results").get_data(as_text=True)
+    assert "Bankroll &amp; sizing" in mine
+    assert "My results" in client.get("/results/").get_data(as_text=True)
+
+
+def test_menu_marks_the_right_item_on_merged_pages(client):
+    import re
+    def active(path):
+        html = client.get(path).get_data(as_text=True)
+        return re.findall(r'nav-item active"><span class="nav-icon">[^<]*</span> ([^<\n]+)', html)
+    assert active("/basketball/singles") == ["Value Singles"]
+    assert active("/basketball/games") == ["Games"]
+    assert active("/results/") == ["My results"]
+    assert active("/codes/combo") == ["Codes"]
+    assert active("/codes/batch-surgeon") == ["Codes"] or active("/codes/surgeon") == ["Codes"]
+
+
+# ---- model list ----
+
+class _Resp:
+    def __init__(self, body): self.body = body
+    def read(self): return self.body
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+
+
+def test_find_working_models_and_use_one(client, app, monkeypatch):
+    import urllib.request
+    _save(app, groq_key="test-key")
+    body = json.dumps({"data": [{"id": "alpha-chat", "active": True, "context_window": 8000},
+                                {"id": "whisper-large", "active": True}, {"id": "old-chat", "active": False},
+                                {"id": "compound-x", "active": True}]}).encode()
+    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=0: _Resp(body))
+    html = client.post("/import/groq-models", data={"model": "x"}).get_data(as_text=True)
+    assert "alpha-chat" in html and "compound-x" in html and "whisper" not in html and "old-chat" not in html
+    assert "test-key" not in html
+    monkeypatch.setattr(llm, "_call", lambda cfg, messages, **kw: '{"ok": true}')
+    html = client.post("/import/groq-model", data={"model": "alpha-chat"}).get_data(as_text=True)
+    assert "Saved alpha-chat for reviewing picks" in html and "Groq answered with alpha-chat" in html
+    client.post("/import/groq-model", data={"model": "compound-x", "for": "research"})
+    from app import store
+    st = store.settings(connect(app.config["DB_PATH"]))
+    assert st["groq_model"] == "alpha-chat" and st["groq_research_model"] == "compound-x"
+
+
+def test_model_list_errors_are_plain(client, app, monkeypatch):
+    import urllib.error, urllib.request
+    html = client.post("/import/groq-models", data={}).get_data(as_text=True)
+    assert "No key saved yet" in html
+    _save(app, groq_key="test-key")
+    def refuse(req, timeout=0):
+        raise urllib.error.HTTPError("u", 401, "no", {}, None)
+    monkeypatch.setattr(urllib.request, "urlopen", refuse)
+    assert "the key was refused" in client.post("/import/groq-models", data={}).get_data(as_text=True)
+
+
+def test_model_not_found_hint(client, app, monkeypatch):
+    _save(app, groq_key="test-key")
+    def gone(cfg, messages, **kw):
+        raise llm.LLMError("that model name was not found")
+    monkeypatch.setattr(llm, "_call", gone)
+    assert "Find working models" in client.post("/import/groq-test", data={}).get_data(as_text=True)

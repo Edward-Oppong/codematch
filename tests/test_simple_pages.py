@@ -87,7 +87,10 @@ def test_track_record_settles(client, app, loaded):
 
 def test_old_menu_and_quick_view_both_show(client):
     page = client.get("/").get_data(as_text=True)
-    assert "Check a code" in page and "Pick by hand" in page and "Leagues (football and basketball)" in page
+    for item in ("Today", "Check a code", "Build a slip", "My results", "Value Singles", "Games", "Leagues", "Codes", "Settings"):
+        assert f"</span> {item}" in page
+    for merged in ("FB Value Singles", "BB Value Singles", "FB Games", "BB Games", "Batch Surgeon</a>", "Bankroll, CLV", "Full guide</a>\n"):
+        assert merged not in page.split("sidebar-footer")[0]
     for gone in ("FB Parlay Builder", "BB Parlay Builder", "Live Telemetry", "Models &amp; Backtest"):
         assert gone not in page
     assert "Model check" in client.get("/import/").get_data(as_text=True)
