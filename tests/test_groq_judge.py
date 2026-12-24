@@ -993,3 +993,126 @@ def test_leagues_soon_starts_from_top_leagues_when_nothing_is_saved(client):
     r = client.post("/leagues/queue-soon", data={"days": "2"}, headers={"Origin": "http://localhost"})
     assert r.status_code == 200, r.get_json()
     assert r.get_json()["n"] >= 1
+
+
+# ---- the council: Groq plus free OpenRouter reviewers ----
+
+def _council_setup(app, models="m1:free,m2:free"):
+    from app import store
+    con = connect(app.config["DB_PATH"])
+    llm._ensure(con)
+    store.save_settings(con, or_key="or-test-key", or_models=models, council_on=True)
+    return con
+
+
+def _cgame(i=1):
+    return {"id": f"g{i}", "match": "A v B", "basis": "prices and stats", "stats": {"found": True},
+            "options": [{"say": "Over 1.5", "odds": 1.4, "bookmaker_chance": 0.7},
+                        {"say": "Home win", "odds": 1.8, "bookmaker_chance": 0.7}]}
+
+
+def _reply(choices):
+    return json.dumps({"games": [{"id": gid, "choice": (c + 1 if c is not None else None), "reason": "fits the numbers", "confidence": "medium"}
+                                 for gid, c in choices.items()]})
+
+
+def test_council_majority_rules():
+    from app.analysis import council
+    assert council.decide([0, 0, 1]) == (0, 2, 3, True)
+    assert council.decide([0, 1]) == (None, 1, 2, False)
+    assert council.decide([0, 1, None]) == (None, 1, 3, False)
+    assert council.decide([None, None, 0]) == (None, 2, 3, True)
+    assert council.decide([0]) == (0, 1, 1, True)
+    assert council.decide([]) == (None, 0, 0, False)
+
+
+def test_council_all_agree_keeps_the_pick(app, monkeypatch):
+    from app.analysis import council
+    con = _council_setup(app)
+    monkeypatch.setattr(council, "_call", lambda cfg, model, msgs: _reply({"g1": 0}))
+    out, note = council.apply(con, [_cgame()], "safe", {"g1": {"choice": 0, "reason": "ok", "confidence": "medium"}})
+    assert out["g1"]["choice"] == 0 and out["g1"]["reason"].startswith("3 of 3 reviewers agreed")
+
+
+def test_council_two_of_three_wins_and_disagreement_leaves_the_game_out(app, monkeypatch):
+    from app.analysis import council
+    con = _council_setup(app)
+    answers = {"m1:free": 0, "m2:free": 1}
+    monkeypatch.setattr(council, "_call", lambda cfg, model, msgs: _reply({"g1": answers[model]}))
+    groq = {"g1": {"choice": 0, "reason": "ok", "confidence": "medium"}}
+    out, _ = council.apply(con, [_cgame()], "safe", groq)
+    assert out["g1"]["choice"] == 0 and out["g1"]["reason"].startswith("2 of 3")
+    con2 = _council_setup(app, "m3:free,m4:free")
+    answers2 = {"m3:free": 1, "m4:free": None}
+    monkeypatch.setattr(council, "_call", lambda cfg, model, msgs: _reply({"g1": answers2[model]})
+                        if answers2[model] is not None else json.dumps({"games": [{"id": "g1", "choice": None, "reason": "injury news", "confidence": "high"}]}))
+    out, _ = council.apply(con2, [_cgame(2) | {"id": "g1"}], "safe", groq)
+    assert out["g1"]["choice"] is None and "disagreed" in out["g1"]["reason"]
+
+
+def test_council_stops_at_the_daily_cap_and_keeps_groqs_verdict(app, monkeypatch):
+    from app import store
+    from app.analysis import council
+    con = _council_setup(app)
+    store.put_blob(con, council._day_key(), "meta", {"n": council.DAILY_CAP})
+    calls = []
+    monkeypatch.setattr(council, "_call", lambda *a: calls.append(1) or _reply({"g1": 1}))
+    groq = {"g1": {"choice": 0, "reason": "ok", "confidence": "medium"}}
+    out, note = council.apply(con, [_cgame()], "safe", groq)
+    assert not calls and out == groq and "daily limit" in note
+
+
+def test_council_reviewer_failure_leaves_the_others_to_decide(app, monkeypatch):
+    from app.analysis import council
+    con = _council_setup(app)
+
+    def call(cfg, model, msgs):
+        if model == "m2:free":
+            raise council.CouncilError("OpenRouter could not be reached")
+        return _reply({"g1": 0})
+    monkeypatch.setattr(council, "_call", call)
+    out, _ = council.apply(con, [_cgame()], "safe", {"g1": {"choice": 0, "reason": "ok", "confidence": "medium"}})
+    assert out["g1"]["choice"] == 0 and out["g1"]["reason"].startswith("2 of 2")
+
+
+def test_council_answers_are_kept_so_a_reload_costs_nothing(app, monkeypatch):
+    from app.analysis import council
+    con = _council_setup(app)
+    n = []
+    monkeypatch.setattr(council, "_call", lambda cfg, model, msgs: n.append(1) or _reply({"g1": 0}))
+    groq = {"g1": {"choice": 0, "reason": "ok", "confidence": "medium"}}
+    council.apply(con, [_cgame()], "safe", groq)
+    first = len(n)
+    council.apply(con, [_cgame()], "safe", groq)
+    assert first == 2 and len(n) == 2
+
+
+def test_council_off_without_key_or_models(app):
+    from app.analysis import council
+    con = connect(app.config["DB_PATH"])
+    llm._ensure(con)
+    groq = {"g1": {"choice": 0, "reason": "ok", "confidence": "medium"}}
+    assert council.apply(con, [_cgame()], "safe", groq) == (groq, None)
+
+
+def test_council_settings_page_never_shows_the_key(client):
+    r = client.post("/import/council", data={"or_key": "or-secret-123456", "or_models": "a:free, b:free, c:free", "council_on": "1"})
+    html = r.get_data(as_text=True)
+    assert "Council settings saved" in html and "or-secret-123456" not in html and "ends 3456" in html
+    assert 'value="a:free, b:free"' in html
+
+
+def test_council_model_list_keeps_only_free_chat_models(monkeypatch, app):
+    from app.analysis import council
+    import io
+    body = json.dumps({"data": [
+        {"id": "x/big:free", "context_length": 128000, "pricing": {"prompt": "0", "completion": "0"}},
+        {"id": "y/paid", "context_length": 200000, "pricing": {"prompt": "0.001", "completion": "0.002"}},
+        {"id": "z/small:free", "context_length": 8000, "pricing": {"prompt": "0", "completion": "0"}}]}).encode()
+
+    class R(io.BytesIO):
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+    monkeypatch.setattr(council.urllib.request, "urlopen", lambda *a, **k: R(body))
+    models, why = council.list_models(connect(app.config["DB_PATH"]))
+    assert why is None and [m["id"] for m in models] == ["x/big:free", "z/small:free"]

@@ -341,6 +341,12 @@ def judge(con, games, mode, task="pick"):
         decided = len(out) - got_before
         activity.finish(con, aid, "error" if (note and not decided) else "done",
                         f"{decided} decided" + (f". {note}" if note else ""))
+    try:                                         # the other reviewers vote; any trouble leaves Groq's verdicts as they are
+        from . import council
+        out, cnote = council.apply(con, games, mode, out, task)
+        note = note or cnote
+    except Exception:
+        logging.getLogger("codematch").exception("Council failed")
     return out, note
 
 
