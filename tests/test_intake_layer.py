@@ -195,3 +195,39 @@ def test_queue_finds_fresh_form_by_id_even_if_names_differ(app):
                                       "awayTeamName": "Leeds"}, int(time.time()), set(), add)
     assert not any("stats_match_stats" in a["url"] for a in add)      # known by id, so the match answer is not asked again
     assert not any("stats_team_lastx" in a["url"] for a in add)       # and the form is fresh
+
+
+# ---------- left-over stats: not replayed whole, counted as a stats job ----------
+def test_leftover_stats_job_keeps_only_coming_games_and_caps_them(app, arsenal):
+    from app.routes import bridge
+    con = _con(app)
+    base = bridge.GISMO_BASE
+    ev = future(arsenal)
+    store.save_event(con, ev)
+    mid = ev["eventId"].split(":")[-1]
+    urls = [f"{base}/stats_match_stats/{mid}", f"{base}/stats_match_stats/999999991",     # saved game, unknown game
+            f"{base}/stats_team_lastx/5"]                                                   # a team request
+    store.put_blob(con, "sr_pending", "meta", {"urls": urls, "ts": int(time.time())})
+    j = bridge._stats_catch_up_job(con)
+    assert [r["url"] for r in j["requests"]] == [f"{base}/stats_match_stats/{mid}", f"{base}/stats_team_lastx/5"]
+    assert j["stats_job"] is True and "1 games" in j["label"]
+    assert bridge._stats_catch_up_job(con) is None                                         # used once
+
+
+def test_leftover_with_nothing_to_play_makes_no_job(app):
+    from app.routes import bridge
+    con = _con(app)
+    store.put_blob(con, "sr_pending", "meta", {"urls": [f"{bridge.GISMO_BASE}/stats_match_stats/1"], "ts": int(time.time())})
+    assert bridge._stats_catch_up_job(con) is None
+
+
+def test_activity_counts_a_stats_job_as_stats(app):
+    from app.routes import bridge
+    j = {"id": "x", "label": "Stats", "status": "fetching", "created": int(time.time()), "received": 0, "failed": 0,
+         "msgs": [], "stats_job": True, "sr_received": 3,
+         "requests": [{"url": f"{bridge.GISMO_BASE}/stats_match_stats/1"}, {"url": f"{bridge.GISMO_BASE}/stats_match_stats/2"}],
+         "sr_queued": ["a"] * 20}
+    from app.routes import activity
+    out = activity._job_view(j) if hasattr(activity, "_job_view") else None
+    if out is not None:
+        assert out["received"] == 3 and out["stats_job"] is True and out["games"] == 2

@@ -25,10 +25,14 @@
     if (d.job) {
       jb.hidden = false; jb.replaceChildren(el("h4", null, "Fetch: " + d.job.label));
       const run = d.job.status === "waiting" || d.job.status === "fetching";
-      const pct = d.job.total ? Math.min(100, Math.round(100 * d.job.received / d.job.total)) : 0;
-      jb.append(el("div", null, run ? (d.job.status === "waiting" ? "Waiting for the CodeMatch button" : d.job.received + " items received, " + d.job.total + " league requests") : (d.job.summary || "Finished")));
+      const base = d.job.stats_job ? Math.max(d.job.stats_total, d.job.total) : d.job.total;
+      const pct = base ? Math.min(100, Math.round(100 * d.job.received / base)) : 0;
+      const live = d.job.stats_job
+        ? d.job.received + " of " + base + " stats answers in so far. Each game's first answer adds its team, table and lineup requests, so the total grows to about 8 per game."
+        : d.job.received + " items received, " + d.job.total + " league requests";
+      jb.append(el("div", null, run ? (d.job.status === "waiting" ? "Waiting for the CodeMatch button" : live) : (d.job.summary || "Finished")));
       if (run) { const bar = el("div", "act-bar"); const i = el("i"); i.style.width = pct + "%"; bar.append(i); jb.append(bar); }
-      if (d.job.stats_total) jb.append(el("small", "muted", "Stats: " + d.job.stats_received + " of " + d.job.stats_total));
+      if (d.job.stats_total && !d.job.stats_job) jb.append(el("small", "muted", "Stats: " + d.job.stats_received + " of " + d.job.stats_total));
       if (d.job.stats_empty) jb.append(el("small", "muted", d.job.stats_empty + " stats answers were empty: Sportradar has nothing yet for those teams, seasons or matches. Nothing is wrong with them."));
       if (d.job.stats_note) jb.append(el("small", "warn", d.job.stats_note));
       if (d.job.failed) jb.append(el("small", "muted", d.job.failed + " could not be read"));
