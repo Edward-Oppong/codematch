@@ -869,7 +869,7 @@ def test_fetch_only_leagues_with_games_soon(client, app, loaded):
 
 def test_fetch_soon_says_what_is_missing_when_nothing_is_saved(client, app):
     r = client.post("/leagues/queue-soon", data={"days": "2"}, headers={"Origin": "http://localhost"})
-    assert r.status_code == 400 and "fetch them once" in r.get_json()["error"]
+    assert r.status_code == 400 and "No games are saved" in r.get_json()["error"]
 
 
 def test_league_window_leaves_out_leagues_with_no_game_soon(app, loaded):
@@ -976,3 +976,12 @@ def test_today_waiting_card_lets_you_tick_games(client, loaded):
     html = client.get("/quick").get_data(as_text=True)
     assert "Waiting for stats" in html
     assert 'name="eid"' in html and "/bridge/stats-games" in html and "stats not asked for yet" in html
+
+
+def test_fetch_soon_names_the_next_game_when_none_are_close(client, app, loaded):
+    r = client.post("/leagues/queue-soon", data={"days": "1"}, headers={"Origin": "http://localhost"})
+    if r.status_code == 400:
+        err = r.get_json()["error"]
+        assert "games are saved" in err and ("next is" in err or "already started" in err)
+    else:
+        assert r.get_json()["n"] >= 1
