@@ -44,6 +44,13 @@
 </div>
 {% endif %}
 
+{% if waiting %}
+<section class="card waiting-stats">
+  <h3>Waiting for stats: {{ waiting|length }} game{{ 's' if waiting|length != 1 }}</h3>
+  <p class="small">Groq and the rules only decide a game once its team stats are in, so these are not picked yet. Open any match on SportyBet, tap its Statistics tab, click the CodeMatch button there, then fetch the league games again.</p>
+  <p class="muted small">{{ waiting[:12]|join(', ') }}{% if waiting|length > 12 %} and {{ waiting|length - 12 }} more{% endif %}</p>
+</section>
+{% endif %}
 {% if cards %}
 <form class="picker" onsubmit="return false">
   {{ s.tickbar() }}

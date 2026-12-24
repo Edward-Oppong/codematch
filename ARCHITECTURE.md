@@ -100,3 +100,6 @@ The panel reads `GET /activity` every few seconds (faster while something runs, 
 Two measures of whether Groq helps: the chance band table (`record.calibration`) and the Groq scorecard (`record.groq_scorecard`), which settles Groq's choice and the program's first pick for the same game from `llm_log`. Under 30 settled decisions says little.
 
 Stats gaps: Settings, Data health lists teams with no stats record and offers one tap aliases (`POST /import/alias`) from the closest saved names.
+
+## Stats come first
+A game is only decided once its team stats are in (`today.games_with_candidates`, setting `need_stats`, on by default). Games without stats are listed as "Waiting for stats" on Today and never reach Groq, a slip or a code. Settings has one switch to judge them on prices alone instead.

@@ -12,6 +12,10 @@ happens in your own browser, with your own SportyBet session; the app never cont
   <h2>Data health</h2>
   <p>Stats found for <b>{{ health.with_stats }}</b> of {{ health.upcoming }} upcoming games.
   {% if health.upcoming and health.with_stats < health.upcoming %}Games without stats are judged on prices only, which adds no edge. Run the stats fetch for those leagues.{% endif %}</p>
+  <form method="post" action="{{ url_for('imports.need_stats') }}">
+    <label><input type="checkbox" name="need" value="1" {{ 'checked' if need_stats else '' }} onchange="this.form.submit()"> Only pick games that have stats</label>
+    <small class="muted">On: games with no stats wait. Off: they are judged on prices alone.</small>
+  </form>
   {% if health.form_teams == 0 %}<p class="notice">No team stats are saved at all. The fetch has not brought any in, so every pick is judged on prices only.</p>{% endif %}
   {% if health.gaps and health.form_teams %}
   <p>These teams have no stats record. If the stats are saved under another name, match them:</p>

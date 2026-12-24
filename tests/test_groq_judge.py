@@ -691,3 +691,46 @@ def test_unused_response_types_are_not_counted_as_unreadable(client, app, loaded
                     headers={"Origin": "https://www.sportybet.com"})
     got = client.get(f"/bridge/status?job={j['id']}&k={k}", headers={"Origin": "https://www.sportybet.com"}).get_json()
     assert not any("isn't a response type" in str(m) for m in got.get("msgs", []))
+
+
+# ---- games wait for their stats ----
+
+@pytest.mark.stats_required
+def test_games_without_stats_wait_and_are_not_reviewed(client, app, loaded, monkeypatch):
+    _save(app, groq_key="test-key", groq_on=True, groq_research=False)
+    asked = []
+    monkeypatch.setattr(llm, "_call", lambda cfg, messages, **kw: asked.append(1) or "{}")
+    html = client.get("/quick").get_data(as_text=True)
+    assert "Waiting for stats" in html and "Statistics tab" in html
+    assert not asked                                    # Groq was not asked about games that have no stats yet
+    assert 'class="pick' not in html
+
+
+def test_switch_off_lets_prices_only_games_through(client, app, loaded):
+    html = client.get("/quick").get_data(as_text=True)    # the test suite default allows them
+    assert "Waiting for stats" not in html
+
+
+def test_settings_switch_saves(client, app):
+    from app import store
+    client.post("/import/need-stats", data={"need": "1"})
+    assert store.settings(connect(app.config["DB_PATH"])).get("need_stats") is True
+    html = client.post("/import/need-stats", data={}).get_data(as_text=True)
+    assert store.settings(connect(app.config["DB_PATH"])).get("need_stats") is False
+    assert "judged on prices alone" in html
+
+
+@pytest.mark.stats_required
+def test_games_with_stats_are_reviewed_as_before(client, app, loaded, monkeypatch):
+    from app.analysis import reasoning
+    real = reasoning.reason_match
+    def with_stats(*a, **k):
+        mr = real(*a, **k)
+        for r in mr["by_label"].values():
+            r["basis"] = "prices and stats"
+        return mr
+    monkeypatch.setattr(reasoning, "reason_match", with_stats)
+    _save(app, groq_key="test-key", groq_on=True, groq_research=False)
+    monkeypatch.setattr(llm, "_call", _verdict_all(1, "Fits the price and the stats."))
+    html = client.get("/quick").get_data(as_text=True)
+    assert "Waiting for stats" not in html and "Fits the price and the stats" in html
