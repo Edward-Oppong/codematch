@@ -123,7 +123,7 @@
                 <td>{% if l.sel %}<input type="checkbox" name="sel" aria-label="Use this pick" checked
                     value='{{ l.sel|tojson }}' {{ m.pick_data(l.odds, l.prob, l.event_id) }}>{% endif %}
                 <td><a href="{{ url_for('games.game', event_id=l.event_id) }}">{{ l.match }}</a>
-                <td data-label="Pick">{{ l.pick }}{% if l.refund %} <span class="muted">can refund</span>{% endif %}{%
+                <td data-label="Pick">{{ l.pick }} {{ m.ai_tag(l.ai) }}{% if l.refund %} <span class="muted">can refund</span>{% endif %}{%
                   if l.from_code %} <span class="muted small"
                     title="This game isn't imported, so the odds are the ones saved with the codes">odds from code</span>{% endif %}
                 <td data-label="Odds" class="num">{{ '%.2f'|format(l.odds) }}

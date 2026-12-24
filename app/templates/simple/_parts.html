@@ -6,7 +6,8 @@
 {% endmacro %}
 
 {% macro pick_card(c, checked=False) %}
-<article class="pick">
+{% set st = '' if not c.ai else ('unrev' if c.ai.unreviewed else ('flag' if c.ai.flag else ('agree' if c.ai.agrees else 'took'))) %}
+<article class="pick{{ ' st-' ~ st if st }}">
   <label class="tick" title="Tick to add to your slip"><input type="checkbox" name="sel" value='{{ c.sel|tojson }}'{{ ' checked' if checked }}
     data-odds="{{ c.odds }}" data-prob="{{ c.prob }}" data-game="{{ c.event_id }}" aria-label="Select {{ c.match }}: {{ c.say }}"></label>
   <div class="body">
@@ -17,9 +18,17 @@
     <div><span>Break-even</span><b>{{ (1.0 / c.odds)|pct(1) if c.odds and c.odds > 1 else '-' }}</b></div>
     <div><span>Est. / Book</span><b>{{ c.adjusted|pct(1) }} / {{ c.prob|pct(1) }}</b></div>
   </div>
+  {% set e = edge_of(c) %}{% if e %}
+  <div class="pick-strip money">
+    <div><span>Edge</span><b class="{{ 'good' if e.ev > 0.005 else 'muted' }}">{{ '%+.1f'|format(e.ev * 100) }}%</b></div>
+    <div><span>Margin</span><b>{{ '%.1f'|format(e.margin * 100) }}%</b></div>
+    <div><span>Stake</span><b>{% if e.cash %}{{ '%.2f'|format(e.cash) }}{% elif e.share %}{{ '%.1f'|format(e.share * 100) }}% of bankroll{% else %}none{% endif %}</b></div>
+  </div>
+  {% if e.note %}<p class="muted small">{{ e.note }}</p>{% endif %}{% endif %}
   <p class="line">Wins <b>{{ c.in_ten }}</b>{% if c.push %} · stake back sometimes{% endif %}
     {% if c.move and c.move <= -1 %}<span class="muted" title="Odds have fallen since first seen"> · ▼ {{ '%.0f'|format(-c.move) }}%</span>
     {% elif c.move and c.move >= 1 %}<span class="muted" title="Odds have risen since first seen"> · ▲ {{ '%.0f'|format(c.move) }}%</span>{% endif %}</p>
+  {% if c.ai %}<p class="ai{{ ' flag' if c.ai.flag }}"><b>{{ 'Not reviewed by Groq' if c.ai.unreviewed else ('Groq says leave it out' if c.ai.flag else ('Groq agrees' if c.ai.agrees else 'Groq took this one')) }}</b>{% if c.ai.reason %}: {{ c.ai.reason }}{% endif %}</p>{% endif %}
   {% if c.why %}<p class="why">Why: {{ c.why|join('. ') }}</p>{% endif %}
   {% if c.watch %}<p class="watch">Watch out: {{ c.watch|join('. ') }}</p>{% endif %}
   <details><summary>More detail</summary>

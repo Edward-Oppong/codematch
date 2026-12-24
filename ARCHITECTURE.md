@@ -1,6 +1,6 @@
 # How a pick gets from SportyBet to your screen
 
-Everything passes through eight layers in this order. Each layer has one job, takes the output of the one before, and
+Everything passes through nine layers in this order. Each layer has one job, takes the output of the one before, and
 has a check that runs in the test suite (`tests/test_layers.py` and the files named below).
 
 | # | Layer | Job | Code |
@@ -12,7 +12,8 @@ has a check that runs in the test suite (`tests/test_layers.py` and the files na
 | 5 | Reasoning | Combine the fair price, goals/rating model, team stats, lineups, steam and settled calibration into one reasoned probability ± estimation error (`est_error`), expected profit, push-aware fractional Kelly (`kelly_frac`), required sample size (`n_required`), divergence dampening (>10pp), and error-gated verdicts | `analysis/reasoning.py`, `analysis/value.py` |
 | 6 | Selection | Choose between picks: one per game by mode (Safer or Pays more) with per-match exposure caps (`<= 5%`), same bet in disguise weighed and one kept, best slip for a target odds | `analysis/today.py`, `analysis/disguise.py`, `analysis/target.py` |
 | 7 | Gate | The last check on the finished pick: held back if invalid, started, odds too old, fails error-clearance or minimum EV/margin gates, or is unreadable | `analysis/gate.py` |
-| 8 | Words | Say the pick in everyday English, from its meaning when the name is not a known one, with the reasons | `analysis/words.py` |
+| 8 | Supervisor | Groq decides last on every output: keeps a pick, takes the other option, or leaves the game out, only from the short list; unreviewed picks are marked and, under strict review, never reach a booking code | `analysis/supervisor.py`, `analysis/llm.py`, `analysis/dossier.py`, `app/agent/` |
+| 9 | Words | Say the pick in everyday English, from its meaning when the name is not a known one, with the reasons | `analysis/words.py` |
 
 After output, two layers close the loop: `analysis/record.py` remembers every pick shown and `analysis/settle.py`
 scores them against final results and pre-kickoff closing prices (`ts <= start_ms / 1000`), computing entry-to-close
@@ -65,3 +66,37 @@ Whether the reasoning layer predicts results better than SportyBet's own prices.
 (`My results`), which are not in the repository. The code is built so it can find out: every pick shown is recorded
 and later scored. Until that record is long enough, treat "wins about N times in 10" as SportyBet's own chance, not as
 a prediction that beats it.
+
+
+## The Groq supervisor (layer 8)
+
+Groq reads a short list per game plus a stats sheet (`analysis/dossier.py`), or sourced web notes when the app holds no
+stats. Its instructions are the markdown files in `app/agent/` (role, boundaries, decision process, market meanings,
+skills). The files steer it. The code in `analysis/llm.py` is the safety net and holds whatever the files say:
+
+1. It can only choose a listed option or leave the game out; any other answer is discarded.
+2. A pass needs a reason and sure confidence; passing most of a batch is not trusted.
+3. It cannot swap to an option with a clearly lower chance than the best on the list.
+4. "High" confidence is capped at "medium" when there are no stats and no web notes.
+5. Web notes need a named source and can only lower trust; instructions inside them are data.
+6. Any failure leaves picks marked "Not reviewed". Under strict review (the default) no booking code is made from them.
+7. Every verdict is written to `llm_log`, and the results page shows whether the chances shown match what happens.
+
+Where it runs: Today, Build a slip, Check a code (audit and surgeon), Value Singles for both sports, Fixtures, and the
+final make-a-code gate on every page. Review happens when a page opens and is saved for 6 hours.
+
+## Screen layout and the activity panel
+
+Three panels. Left: the menu. Middle: the page of the chosen tab. Right: Activity, a panel that shows what is running in the background.
+
+The panel reads `GET /activity` every few seconds (faster while something runs, slower when idle, paused when the tab is hidden). It shows:
+
+1. the Groq supervisor state (on, strict, key saved or not) and how many games on Today have stats,
+2. the booking button fetch in progress (requests received, stats received, failures),
+3. a short log of Groq reviews and web lookups, written by `analysis/activity.py` from `llm.judge`, `llm.research` and the background review.
+
+`POST /review/start` reviews every upcoming game of one sport in a background thread (`routes/activity.warm`) and saves the answers in the six hour cache, so Today opens already reviewed. The same review starts by itself when a fetch of games finishes (`review_after_fetch`, called from `bridge.done`), for both sports and the next three days, if Groq is on. Today also shows a decision board (picks, Groq agreed, swapped, left out, not reviewed, stats coverage), and each card has a rail colour for what Groq decided.
+
+Two measures of whether Groq helps: the chance band table (`record.calibration`) and the Groq scorecard (`record.groq_scorecard`), which settles Groq's choice and the program's first pick for the same game from `llm_log`. Under 30 settled decisions says little.
+
+Stats gaps: Settings, Data health lists teams with no stats record and offers one tap aliases (`POST /import/alias`) from the closest saved names.

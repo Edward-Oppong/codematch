@@ -8,13 +8,19 @@ from flask import Blueprint, jsonify, redirect, render_template, request, url_fo
 
 from .. import store
 from ..analysis import codes as review
-from ..analysis import disguise, gate, record, settle, target, today, words
+from ..analysis import disguise, dossier, gate, llm, overlap, supervisor, record, settle, target, today, words
 from ..db import get_db
 from ..sources.sportybet import snippets
-from . import now_ms, num
+from . import now_ms, num, weekend_bounds
 
 bp = Blueprint("simple", __name__)
-DAYS = {"today": (0, 1, "Today"), "tomorrow": (1, 2, "Tomorrow"), "3": (0, 3, "Next 3 days")}
+DAYS = {
+    "today": (0, 1, "Today"),
+    "tomorrow": (1, 2, "Tomorrow"),
+    "weekend": (None, None, "Weekend"),
+    "3": (0, 3, "3 days"),
+    "7": (0, 7, "7 days"),
+}
 CODE_RE = re.compile(r"^[A-Za-z0-9]{4,12}$")
 bp.add_app_template_global(words.chance)
 MAX_LEGS = 50                 # SportyBet takes at most this many picks in one code
@@ -22,15 +28,26 @@ HUB_KEEP_DAYS = 30            # popular codes are cleared out this long after th
 MAX_CODES = 10                # codes made in one go, at most (each trip fetches every game again first)
 
 
-def _window(key):
-    first, last, _ = DAYS[key]
+def _window(key, date_val=""):
+    if date_val:
+        try:
+            d = datetime.date.fromisoformat(date_val)
+            to_ms = lambda x: int(datetime.datetime(x.year, x.month, x.day, tzinfo=datetime.timezone.utc).timestamp() * 1000)
+            return to_ms(d), to_ms(d + datetime.timedelta(days=1))
+        except ValueError:
+            pass
+    if key == "weekend":
+        sat, sun = weekend_bounds()
+        to_ms = lambda x: int(datetime.datetime(x.year, x.month, x.day, tzinfo=datetime.timezone.utc).timestamp() * 1000)
+        return to_ms(sat), to_ms(sun + datetime.timedelta(days=1))
+    first, last, _ = DAYS[key if key in DAYS else "3"]
     midnight = datetime.datetime.now(datetime.timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
     ms = lambda days: int((midnight + datetime.timedelta(days=days)).timestamp() * 1000)
     return ms(first), ms(last)
 
 
 def _choices(con):
-    """Sport, mode and days from the address; the mode is remembered."""
+    """Sport, mode, days and optional exact date from the address; the mode is remembered."""
     a = request.args
     sport = "bb" if a.get("sport") == "bb" else "fb"
     mode = a.get("mode")
@@ -38,8 +55,15 @@ def _choices(con):
         store.save_settings(con, mode=mode)
     else:
         mode = store.settings(con).get("mode", "safe")
-    days = a.get("days") if a.get("days") in DAYS else "3"
-    return sport, mode, days
+    date_val = ""
+    raw_date = (a.get("date") or "").strip()
+    if raw_date:
+        try:
+            date_val = datetime.date.fromisoformat(raw_date).isoformat()
+        except ValueError:
+            date_val = ""
+    days = "custom" if date_val else (a.get("days") if a.get("days") in DAYS else "3")
+    return sport, mode, days, date_val
 
 
 def _card(c, basketball):
@@ -52,15 +76,46 @@ def _card(c, basketball):
             "in_ten": words.in_ten(c["prob"]), "why": why[:2], "watch": watch[:2]}
 
 
+def _facts(con, g, short, basketball):
+    """What the judge is told about one game: the options still in the running, in plain words and plain numbers."""
+    options = []
+    for c in short:
+        card = _card(c, basketball)
+        options.append({"say": card["say"], "label": c["label"], "odds": round(c["odds"], 2), "bookmaker_chance": round(c["prob"], 3),
+                        "our_estimate": round(c["adjusted"], 3), "break_even": round(1.0 / c["odds"], 3),
+                        "engine_verdict": c["verdict"], "good": card["why"], "warnings": card["watch"],
+                        "odds_move_pct": round(c["move"], 1) if c.get("move") else 0})
+    first = short[0] if short else {}
+    stats = dossier.build(con, g["home"], g["away"], "sr:sport:2" if basketball else "sr:sport:1", g["event_id"])
+    return {"id": g["event_id"], "match": f'{g["home"]} v {g["away"]}', "tournament": g.get("tournament"),
+            "kickoff": g.get("start_ms"), "basis": first.get("basis") or "prices only", "stats": stats, "options": options}
+
+
+def _with_research(con, facts, rounds=1):
+    """Add web notes to the games the app has no stats for. Returns the page note, if any.
+    One round looks up at most a few games; 'review every game' asks for several rounds, and answers are saved,
+    so each round moves on to the games not yet covered."""
+    need = [f for f in facts if not (f.get("stats") or {}).get("found")]
+    page_note = None
+    for _ in range(max(1, rounds) if need else 0):
+        notes, page_note = llm.research(con, need)
+        for f in facts:
+            if notes.get(f["id"]):
+                f["web_notes"] = notes[f["id"]]
+        if not page_note or "stopped" in page_note:
+            break
+    return page_note
+
+
 @bp.get("/quick")
 def today_page():
     con = get_db()
-    sport, mode, days = _choices(con)
-    start_ms, end_ms = _window(days)
+    sport, mode, days, date_val = _choices(con)
+    start_ms, end_ms = _window(days, date_val)
     now = now_ms()
     games = today.games_with_candidates(con, sport, max(start_ms, now), end_ms, today.settled_calibration(con))
     other = "pays" if mode == "safe" else "safe"
-    cards, chosen, skipped, saved, held = [], [], 0, [], {}
+    cards, chosen, skipped, saved, held, plan, passed = [], [], 0, [], {}, [], []
     for g, cands in games:
         for k, n in (g.get("held") or {}).items():
             held[k] = held.get(k, 0) + n
@@ -68,17 +123,40 @@ def today_page():
         if not best:
             skipped += 1
             continue
+        plan.append((g, cands, best, today.shortlist(cands, mode)))
+    facts = [_facts(con, g, short, sport == "bb") for g, _, _, short in plan]
+    everything = request.args.get("review") == "all"
+    web_note = _with_research(con, facts, rounds=6 if everything else 1) if plan and llm.active(con) else None
+    verdicts, ai_note = llm.judge(con, facts, mode) if plan else ({}, None)
+    ai_note = ai_note or web_note
+    cover = [sum(1 for f in facts if (f.get("stats") or {}).get("found")), len(facts)]
+    store.save_settings(con, last_cover=cover)
+    for g, cands, best, short in plan:
+        ai = verdicts.get(g["event_id"])
+        if ai and ai["choice"] is None:
+            passed.append({"match": f'{g["home"]} v {g["away"]}', "reason": ai["reason"]})
+            continue
+        note = {"unreviewed": True, "reason": "", "confidence": "", "agrees": False} if llm.active(con) and not ai else None
+        if ai:
+            took = short[ai["choice"]]
+            note = {"reason": ai["reason"], "confidence": ai["confidence"], "agrees": took is best}
+            best = took
         chosen.append(best)
         saved.append(g.get("saved_at") or 0)
-        alt = today.choose(cands, other)
-        cards.append({**_card(best, sport == "bb"), "tournament": g.get("tournament"),
-                      "alt": _card(alt, sport == "bb") if alt and alt["label"] != best["label"] else None})
+        other_pick = today.choose(cands, other)
+        cards.append({**_card(best, sport == "bb"), "tournament": g.get("tournament"), "ai": note,
+                      "alt": _card(other_pick, sport == "bb") if other_pick and other_pick["label"] != best["label"] else None})
+    summary = {"picks": len(cards), "left_out": len(passed),
+               "agreed": sum(1 for c in cards if c["ai"] and c["ai"].get("agrees")),
+               "swapped": sum(1 for c in cards if c["ai"] and not c["ai"].get("agrees") and not c["ai"].get("unreviewed")),
+               "unreviewed": sum(1 for c in cards if c["ai"] and c["ai"].get("unreviewed"))}
     record.remember(con, chosen, sport, now)
     cards.sort(key=lambda c: (c["start_ms"] or 0, -c["prob"]))
     shown = [(c["event_id"], c["match"]) for c in cards][:40]
     return render_template(
-        "simple/today.html", cards=cards, sport=sport, mode=mode, days=days, day_names=DAYS, modes=today.MODES,
-        other=other, skipped=skipped, n_games=len(games), oldest=min(saved) if saved else None, held=gate.held_text(held),
+        "simple/today.html", cards=cards, sport=sport, mode=mode, days=days, date_val=date_val,
+        day_names=DAYS, modes=today.MODES,
+        other=other, skipped=skipped, passed=passed, everything=everything, cover=cover, summary=summary, ai_note=ai_note, ai_on=llm.active(con), n_games=len(games), oldest=min(saved) if saved else None, held=gate.held_text(held),
         refresh=snippets.events_snippet(shown) if shown else None)
 
 
@@ -89,7 +167,7 @@ MAX_PICKS = 8
 @bp.route("/build")
 def build():
     con = get_db()
-    _, mode, days = _choices(con)
+    _, mode, days, date_val = _choices(con)
     sport = request.args.get("sport") if request.args.get("sport") in ("fb", "bb") else "both"
     by = request.args.get("by") if request.args.get("by") in ("chance", "odds") else ("odds" if request.args.get("odds") else "chance")
     goal = num(request.args, "odds", None) if by == "odds" else None
@@ -97,9 +175,9 @@ def build():
     minp = num(request.args, "minp", 0.80)
     minp = min(CHANCE_FLOORS, key=lambda f: abs(f - minp)) if minp else 0.80
     asked = bool(goal) if by == "odds" else request.args.get("picks") is not None
-    legs, total, n_games, ladder, short = [], None, 0, [], 0
+    legs, total, n_games, ladder, short, ai_note = [], None, 0, [], 0, None
     if asked:
-        start_ms, end_ms = _window(days)
+        start_ms, end_ms = _window(days, date_val)
         now = now_ms()
         cal = today.settled_calibration(con)
         floor = minp if by == "chance" else (0.65 if mode == "safe" else 0.40)
@@ -121,9 +199,21 @@ def build():
             record.remember(con, [c for c in picked if sport_of[c["event_id"]] == s], s, now)
         total = target.totals(picked)
         legs = [_card(c, sport_of[c["event_id"]] == "bb") for c in sorted(picked, key=lambda c: c["start_ms"] or 0)]
+        facts = [_facts(con, c, [c], sport_of[c["event_id"]] == "bb") for c in picked]
+        web_note = _with_research(con, facts) if llm.active(con) else None
+        verdicts, ai_note = llm.judge(con, facts, mode, task="slip")
+        ai_note = ai_note or web_note
+        for leg in legs:
+            v = verdicts.get(leg["event_id"])
+            if v:
+                leg["ai"] = {"reason": v["reason"], "confidence": v["confidence"], "agrees": v["choice"] is not None,
+                             "flag": v["choice"] is None}
+            elif llm.active(con):
+                leg["ai"] = {"unreviewed": True, "reason": "", "confidence": "", "agrees": False, "flag": False}
     return render_template("simple/build.html", legs=legs, total=total, goal=goal, sport=sport, mode=mode, by=by,
                            want=want, minp=minp, floors=CHANCE_FLOORS, ladder=ladder, short=short,
-                           asked=asked, days=days, day_names=DAYS, modes=today.MODES, n_games=n_games)
+                           asked=asked, days=days, date_val=date_val, day_names=DAYS, modes=today.MODES, n_games=n_games,
+                           ai_note=ai_note, ai_on=llm.active(con))
 
 
 def _code_lists(con):
@@ -226,6 +316,10 @@ def make():
         return jsonify(error=(started[0]["why"] if started else "Tick at least one pick first.")), 400
     sels, notes = disguise.weigh(get_db(), sels, store.settings(get_db()).get("mode", "safe"))
     notes = started + notes
+    sels, vetted, _state = supervisor.vet_selections(get_db(), sels, store.settings(get_db()).get("mode", "safe"))
+    notes = notes + vetted
+    if not sels:
+        return jsonify(error="Groq left out every ticked pick: " + "; ".join(n["why"] for n in vetted)), 400
     per = int(min(max(num(request.form, "per_code", MAX_LEGS), 1), MAX_LEGS))
     parts = snippets.split_evenly(sels, per)
     if len(parts) > MAX_CODES:
@@ -247,6 +341,52 @@ def make():
     job["n_make"] = len(parts)
     _save(con, job)
     return jsonify(id=job["id"], n=len(reqs), codes=len(parts), notes=[n["why"] for n in notes])
+
+
+def _sel_of(leg):
+    sel = {"eventId": leg["event_id"], "marketId": leg.get("market_id"), "specifier": leg.get("specifier") or "",
+           "outcomeId": leg.get("outcome_id")}
+    return sel if sel["marketId"] and sel["outcomeId"] else None
+
+
+def _groq_audit(con, rows, legs, safer, now):
+    """Groq decides last on each leg of a pulled code: keep it, take the safer swap, or leave it out.
+    The audit and the surgeon propose; Groq chooses. Sets row['ai'], row['sel'] and row['use']."""
+    mode = store.settings(con).get("mode", "safe")
+    units, cache = [], {}
+    for i, (r, old, new) in enumerate(zip(rows, legs, safer)):
+        r["use"] = new
+        if r["started"]:
+            continue
+        ev = {**(store.get_event(con, old["event_id"]) or ({},))[0], "event_id": old["event_id"]}
+        if not ev.get("home"):
+            home, _, away = (old.get("match") or "").partition(" v ")
+            ev.update(home=home, away=away)
+        bb = str(old.get("sport_id") or "") == "sr:sport:2"
+        label = old.get("label") or f'{old.get("market", "")}: {old.get("pick", "")}'
+        opts = [supervisor.option(label, ev["home"], ev["away"], bb, old["odds"], old.get("prob"))]
+        if new.get("changed"):
+            opts.append(supervisor.option(new["label"], ev["home"], ev["away"], bb, new["odds"], new.get("prob")))
+        units.append(supervisor.unit(con, f"{old['event_id']}#{i}", ev, opts, cache))
+    verdicts, note, state = supervisor.run(con, units, mode, task="audit")
+    for u in units:
+        i = int(u["id"].rsplit("#", 1)[1]); r = rows[i]; v = verdicts.get(u["id"])
+        if state == "off":
+            break
+        if not v:
+            r["ai"] = {"unreviewed": True, "reason": "", "confidence": "", "flag": False, "agrees": False}
+            continue
+        if v["choice"] is None:
+            r["ai"] = {"flag": True, "reason": v["reason"], "confidence": v["confidence"], "agrees": False, "says": "leave out"}
+            r["sel"] = None
+        else:
+            took_new = v["choice"] == 1
+            use = safer[i] if took_new else legs[i]
+            r["use"] = use
+            r["sel"] = _sel_of(use)
+            r["ai"] = {"flag": False, "reason": v["reason"], "confidence": v["confidence"], "agrees": True,
+                       "says": "take the safer swap" if took_new else "keep it"}
+    return note, state
 
 
 @bp.get("/check/<code>")
@@ -279,12 +419,14 @@ def check_code(code):
                      "weak": weakest is not None and l.get("prob") == weakest and len(legs) > 1,
                      "started": (l.get("start_ms") or 0) < now,
                      "sel": sel if sel["marketId"] and sel["outcomeId"] else None})
+    ai_note, ai_state = _groq_audit(con, rows, legs, safer, now)
+    pairs = overlap.find(legs)
     missing = list(dict.fromkeys((l["event_id"], l["match"]) for l, c in zip(stored, contexts)
                                  if c.get("why") == "game not imported"))
     return render_template(
         "simple/check_code.html", code=code, rows=rows, before=review.summarise(legs, priced_for),
         after=review.summarise(safer, priced_for), n_changed=sum(l["changed"] for l in safer),
-        missing=snippets.events_snippet(missing) if missing else None)
+        missing=snippets.events_snippet(missing) if missing else None, ai_note=ai_note, ai_state=ai_state, pairs=pairs)
 
 
 def _amount(v):
@@ -319,7 +461,7 @@ def my_results(msgs=()):
     shown_clv = record.clv_summary(con)
     return render_template(
         "simple/results.html", groups=groups, money=money["total"], month=money["this_month"], bets=money["rows"],
-        shown_clv=shown_clv,
+        shown_clv=shown_clv, bands=record.calibration(con), scorecard=record.groq_scorecard(con),
         codes=[c["code"] for c in store.codes(con)], limit=store.settings(con).get("monthly_limit"), msgs=msgs,
         scores=snippets.events_snippet(sorted(waiting.items())[:40]) if waiting else None, n_waiting=len(waiting))
 

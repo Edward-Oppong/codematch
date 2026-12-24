@@ -5,7 +5,7 @@ from flask import Blueprint, redirect, render_template, request, url_for
 
 from .. import store
 from ..analysis import codes as review
-from ..analysis import compare, features
+from ..analysis import compare, features, supervisor
 from ..analysis.picks import ZONE_LABEL, zone
 from ..db import get_db
 from ..sources.sportybet import snippets
@@ -497,7 +497,8 @@ def fixtures():
     from_code = [l for l in legs if l.get("from_code")]
     oldest = min((saved_at[c] for l in from_code for c in l.get("codes", []) if c in saved_at), default=None)
     missing = [(f["event_id"], f["match"]) for f in rows if not f["imported"]]
-    return render_template("codes/fixtures.html", rows=rows, n_codes=len(legs_by_code), min_codes=min_codes,
+    ai_note = supervisor.annotate_rows(con, legs, store.settings(con).get("mode", "safe"))
+    return render_template("codes/fixtures.html", ai_note=ai_note, rows=rows, n_codes=len(legs_by_code), min_codes=min_codes,
                            use=use, n=n or "", legs=legs, acc=acc, upcoming=upcoming, zone_label=ZONE_LABEL,
                            goal=goal, agree_only=agree_only, no_unders=no_unders, min_ret=min_ret * 100.0,
                            minp=minp, pool=len(pool), stacked=stacked, no_sel=no_sel,
@@ -718,12 +719,16 @@ def make():
                 sels.append(s_)
     if not sels:
         return jsonify(error="Tick at least one pick first."), 400
-    from ..analysis import disguise, gate
+    from ..analysis import disguise, gate, supervisor
     sels, started = gate.filter_ticked(get_db(), sels)
     if not sels:
         return jsonify(error=(started[0]["why"] if started else "Tick at least one pick first.")), 400
     sels, notes = disguise.weigh(get_db(), sels, store.settings(get_db()).get("mode", "safe"))
     notes = started + notes
+    sels, vetted, _state = supervisor.vet_selections(get_db(), sels, store.settings(get_db()).get("mode", "safe"))
+    notes = notes + vetted
+    if not sels:
+        return jsonify(error="Groq left out every ticked pick: " + "; ".join(n["why"] for n in vetted)), 400
     per = int(min(max(num(request.form, "per_code", MAX_LEGS), 1), MAX_LEGS))
     parts = snippets.split_evenly(sels, per)
     if len(parts) > MAX_CODES:

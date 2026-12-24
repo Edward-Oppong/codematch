@@ -16,9 +16,8 @@
       {{ 'checked' if l.tournament_id in chosen }} onchange="this.form.requestSubmit()">{{ l.tournament }} <small>{{ l.n }}</small></label>{% endfor %}
     {% if chosen %}<a href="{{ show_all_url }}">Show all</a>{% else %}<span class="muted">all shown</span>{% endif %}
   </div>{% endif %}
+  {{ m.date_filter(start, end) }}
   <div class="row">
-    <label>From <input type="date" name="start" value="{{ start.isoformat() }}"></label>
-    <label>To <input type="date" name="end" value="{{ end.isoformat() }}"></label>
     <label><input type="checkbox" name="upcoming" value="1" {{ 'checked' if upcoming }}> Only games not yet started</label>
   </div>
   <div class="row">

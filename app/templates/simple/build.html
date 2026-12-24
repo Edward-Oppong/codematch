@@ -19,6 +19,7 @@
   <label>Sport <select name="sport">{% for v, t in [('both', 'Both'), ('fb', 'Football'), ('bb', 'Basketball')] %}<option value="{{ v }}"{{ ' selected' if v == sport }}>{{ t }}</option>{% endfor %}</select></label>
   <label class="by-odds">Style <select name="mode">{% for v, t in modes.items() %}<option value="{{ v }}"{{ ' selected' if v == mode }}>{{ t }}</option>{% endfor %}</select></label>
   <label>When <select name="days">{% for v, d in day_names.items() %}<option value="{{ v }}"{{ ' selected' if v == days }}>{{ d[2] }}</option>{% endfor %}</select></label>
+  <label>Or exact date <input type="date" name="date" value="{{ date_val }}" aria-label="Filter by exact date"></label>
   <button>Build</button>
 </form>
 <script>
@@ -45,7 +46,8 @@
 </div>
 <form class="picker" onsubmit="return false">
   {{ s.tickbar() }}
-  <div class="picks">{% for c in legs %}<div>{{ s.pick_card(c, checked=True) }}</div>{% endfor %}</div>
+  <div class="picks">{% for c in legs %}<div>{{ s.pick_card(c, checked=not (c.ai and (c.ai.flag or c.ai.unreviewed))) }}</div>{% endfor %}</div>
+  {% if ai_note %}<p class="muted small">{{ ai_note }}</p>{% endif %}
   {{ m.make_bar("Make the booking code") }}
 </form>
 {% elif asked and by == 'chance' %}

@@ -9,6 +9,7 @@ from flask import Blueprint, render_template, request, send_file
 
 from .. import store
 from ..db import get_db
+from ..analysis import llm
 from ..sources.sportybet import importer, snippets
 
 bp = Blueprint("imports", __name__, url_prefix="/import")
@@ -17,7 +18,12 @@ bp = Blueprint("imports", __name__, url_prefix="/import")
 def _page(msgs=()):
     from .bridge import is_key_pinned, key
     con = get_db()
-    return render_template("imports/index.html", msgs=msgs, directory_snippet=snippets.directory_snippet(),
+    cfg = llm.config(con)
+    from ..analysis import record
+    from . import now_ms
+    health = record.data_health(con, now_ms())
+    groq = {"saved": bool(cfg["key"]), "tail": cfg["key"][-4:], "model": cfg["model"], "on": cfg["on"], "research": cfg["research"], "strict": cfg["strict"], "research_model": cfg["research_model"], "from_env": cfg["from_env"]}
+    return render_template("imports/index.html", msgs=msgs, groq=groq, health=health, directory_snippet=snippets.directory_snippet(),
                            bb_directory_snippet=snippets.basketball_directory_snippet(),
                            counts=store.counts(con), bookmarklet=snippets.bookmarklet(request.host_url, key(con)),
                            bridge_pinned=is_key_pinned())
@@ -38,6 +44,47 @@ def index():
         if not msgs:
             msgs = [(False, "Nothing to import: choose a file or paste a response.")]
     return _page(msgs)
+
+
+def _groq_store():
+    con = get_db()
+    key = (request.form.get("key") or "").strip()
+    values = {"groq_model": (request.form.get("model") or llm.DEFAULT_MODEL).strip() or llm.DEFAULT_MODEL,
+              "groq_on": bool(request.form.get("on")),
+              "groq_research": bool(request.form.get("research")),
+              "groq_strict": bool(request.form.get("strict")),
+              "groq_research_model": (request.form.get("research_model") or llm.RESEARCH_MODEL).strip() or llm.RESEARCH_MODEL}
+    if key:
+        values["groq_key"] = key
+    store.save_settings(con, **values)
+    return con
+
+
+@bp.post("/groq")
+def groq_save():
+    _groq_store()
+    return _page([(True, "Groq settings saved.")])
+
+
+@bp.post("/alias")
+def alias_save():
+    """Tell the app that a bookmaker's team name is the same team as a saved stats name."""
+    con = get_db()
+    alias = " ".join((request.form.get("alias") or "").split())
+    canon = " ".join((request.form.get("canonical") or "").split())
+    sport = request.form.get("sport_id") if request.form.get("sport_id") in ("sr:sport:1", "sr:sport:2") else "sr:sport:1"
+    if not alias or not canon:
+        return _page([(False, "Both names are needed.")])
+    con.execute("INSERT OR REPLACE INTO team_aliases_sport(alias, sport_id, canonical_name) VALUES(?,?,?)", (alias, sport, canon))
+    con.commit()
+    return _page([(True, f"{alias} will now be matched to {canon}.")])
+
+
+@bp.post("/groq-test")
+def groq_test():
+    con = _groq_store()
+    ok, msg = llm.test_connection(con)
+    return _page([(ok, msg)])
 
 
 @bp.post("/new-key")

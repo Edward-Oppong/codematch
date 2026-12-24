@@ -15,6 +15,10 @@ odds move, so refresh close to tip-off.
 {% if games_snippet %}{{ m.snippet(games_snippet, "Fetch every market for the " ~ n_partial ~ " upcoming games that only have league markets",
    note="One game every 1.5 seconds, about " ~ (n_partial * 1.5)|round|int ~ " seconds in all.") }}{% endif %}
 
+<form method="get" class="card filters" style="margin:12px 0;">
+  {{ m.date_filter(start, end, include_all=True, all_active=all_dates) }}
+</form>
+
 {% if games %}
 <h2>Games</h2>
 <div class="scroll"><table>

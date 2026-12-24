@@ -4,7 +4,7 @@ from flask import Blueprint, jsonify, redirect, render_template, request, url_fo
 from . import day_range, now_ms, num
 from .. import store
 from ..analysis import basketball, basketball_model, bb_backtest, bb_elo, bb_rating, bettypes, calibrate, devig, features, picks, reasoning, settle
-from ..analysis import flow, parlay_builder
+from ..analysis import flow, parlay_builder, supervisor
 from ..analysis import target as reach
 from ..db import get_db
 from ..sources.basketball_data import importer as bb_importer
@@ -571,8 +571,10 @@ def singles():
             if r["kelly_cash"] is not None:
                 r["kelly_cash"] = r["kelly_cash"] * scale
 
+    ai_note = supervisor.annotate_rows(con, rows, store.settings(con).get("mode", "safe"))
     return render_template(
         "basketball/singles.html",
+        ai_note=ai_note,
         rows=rows,
         n_games=len(ids),
         start=start,
@@ -759,18 +761,29 @@ def models(msgs=()):
         report = bb_backtest.run_backtest(con, bt_league, warmup=warmup, min_ev=min_ev / 100.0)
     proven_only = request.args.get("proven_only") == "1"
     ignore_injuries = request.args.get("ignore_injuries") == "1"
+    has_dates = bool(request.args.get("start") or request.args.get("end") or request.args.get("date"))
+    start, end, start_ms, end_ms = day_range(request.args, default_days=7)
 
     ev_rows = []
     if leagues:
         today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
         cur_ms = now_ms()
-        upcoming = con.execute(
-            """SELECT e.event_id, e.tournament_id, e.home, e.away, e.tournament, e.start_ms, e.saved_at
-               FROM events e
-               WHERE e.sport_id = 'sr:sport:2' AND (e.start_ms IS NULL OR e.start_ms >= ?)
-               ORDER BY e.start_ms ASC LIMIT 80""",
-            (cur_ms,),
-        ).fetchall()
+        if has_dates:
+            upcoming = con.execute(
+                """SELECT e.event_id, e.tournament_id, e.home, e.away, e.tournament, e.start_ms, e.saved_at
+                   FROM events e
+                   WHERE e.sport_id = 'sr:sport:2' AND e.start_ms >= ? AND e.start_ms < ?
+                   ORDER BY e.start_ms ASC LIMIT 80""",
+                (max(start_ms, cur_ms), end_ms),
+            ).fetchall()
+        else:
+            upcoming = con.execute(
+                """SELECT e.event_id, e.tournament_id, e.home, e.away, e.tournament, e.start_ms, e.saved_at
+                   FROM events e
+                   WHERE e.sport_id = 'sr:sport:2' AND (e.start_ms IS NULL OR e.start_ms >= ?)
+                   ORDER BY e.start_ms ASC LIMIT 80""",
+                (cur_ms,),
+            ).fetchall()
 
         team_league = {}
         for r in con.execute("SELECT DISTINCT home_team, league_code FROM historical_bb_matches").fetchall():
@@ -915,6 +928,9 @@ def models(msgs=()):
         ignore_injuries=ignore_injuries,
         report=report,
         ev_rows=ev_rows,
+        start=start,
+        end=end,
+        all_dates=not has_dates,
     )
 
 
@@ -963,7 +979,15 @@ def models_sync_stats():
 @bp.get("/<path:tid>")
 def league(tid):
     con = get_db()
-    games = store.list_events(con, tournament_ids=[tid], sport_id="sr:sport:2")
+    has_dates = bool(request.args.get("start") or request.args.get("end") or request.args.get("date"))
+    start, end, start_ms, end_ms = day_range(request.args, default_days=7)
+    games = store.list_events(
+        con,
+        start_ms=start_ms if has_dates else None,
+        end_ms=end_ms if has_dates else None,
+        tournament_ids=[tid],
+        sport_id="sr:sport:2",
+    )
     blocked = store.banned_ids(con) | store.ensure_picks(con, [g["event_id"] for g in games])
     games = [g for g in games if g["event_id"] not in blocked]
     now = now_ms()
@@ -988,6 +1012,9 @@ def league(tid):
         name=name,
         games=games,
         n_upcoming=len(upcoming),
+        start=start,
+        end=end,
+        all_dates=not has_dates,
         league_snippet=snippets.basketball_leagues_snippet([(tid, name)]),
         games_snippet=snippets.events_snippet(partial) if partial else None,
         n_partial=len(partial),

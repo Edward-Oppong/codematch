@@ -7,9 +7,9 @@
 
 {{ m.basketball_tabs('games', start, end) }}
 
-<form method="get" class="card filters"><div class="row">
-  <label>From <input type="date" name="start" value="{{ start.isoformat() }}"></label>
-  <label>To <input type="date" name="end" value="{{ end.isoformat() }}"></label>
+<form method="get" class="card filters">
+  {{ m.date_filter(start, end) }}
+  <div class="row">
   <label>Team <input name="q" value="{{ q }}" placeholder="Lakers"></label>
   <button>Show</button></div>
   {% if leagues %}<div class="row chips" role="group" aria-label="Leagues">

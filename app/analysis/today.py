@@ -21,6 +21,19 @@ def choose(candidates, mode):
     return max((c for c in band if c["score"] >= top - TIE), key=_PREFER[mode])
 
 
+def shortlist(candidates, mode, k=4, slack=0.10):
+    """The picks still in the running for one game: those in the mode's band whose score is within {slack} of the best,
+    best first. This is what the judge chooses between, so it can never pick something the rules had already ruled out."""
+    band = [c for c in candidates if _BAND[mode](c)]
+    if not band:
+        return []
+    top = max(c["score"] for c in band)
+    near = [c for c in band if c["score"] >= top - slack]
+    first = choose(candidates, mode)
+    near.sort(key=lambda c: (c is not first,) + tuple(-x for x in _PREFER[mode](c)))
+    return near[:k]
+
+
 def games_with_candidates(con, sport, start_ms, end_ms, cal_adj=None, limit=80):
     """[(game row, [candidate, ...])] for games that haven't started. Picks the engine marks AVOID or CAUTION are
     left out. 'prob' is SportyBet's own chance; the engine's adjusted figure is kept as 'adjusted'."""

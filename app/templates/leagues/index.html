@@ -13,6 +13,7 @@
 
 {% if imported %}
 <form method="get" class="card filters" id="pickfilters">
+  {{ m.date_filter(start, end) }}
   <div class="filter-tier-1">
     <label class="filter-field">Odds Zone
       <select name="zone">
@@ -41,7 +42,7 @@
   </div>
 
   <details class="q-adv-drawer">
-    <summary>Leagues ({{ imported|length }}), Markets, Dates &amp; Chance Target</summary>
+    <summary>Leagues ({{ imported|length }}), Markets &amp; Chance Target</summary>
     <div class="row" style="align-items:center; justify-content:space-between; margin-top:10px;">
       <span><b>Filter by League:</b> <small class="muted">({{ imported|length }} imported)</small></span>
       <span class="small" style="display:flex; gap:8px;">
@@ -58,12 +59,6 @@
       {% for fam in all_fams %}<label class="chip"><input type="checkbox" name="fam" value="{{ fam }}" {{ 'checked' if fam in fams }}> {{ fam|capitalize }}</label>{% endfor %}
     </div>
     <div class="filter-grid">
-      <label class="filter-field">Date Window
-        <div class="filter-range">
-          <input type="date" name="start" value="{{ start.isoformat() }}" aria-label="From">
-          <input type="date" name="end" value="{{ end.isoformat() }}" aria-label="To">
-        </div>
-      </label>
       <label class="filter-field">Chance Range (%)
         <div class="filter-range">
           <input name="minp" value="{{ '%g'|format(f.minp) }}" aria-label="Min chance">

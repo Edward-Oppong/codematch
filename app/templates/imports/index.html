@@ -7,6 +7,40 @@
 happens in your own browser, with your own SportyBet session; the app never contacts SportyBet itself.</p>
 {{ m.messages(msgs) }}
 
+<section class="card" id="health">
+  <h2>Data health</h2>
+  <p>Stats found for <b>{{ health.with_stats }}</b> of {{ health.upcoming }} upcoming games.
+  {% if health.upcoming and health.with_stats < health.upcoming %}Games without stats are judged on prices only, which adds no edge. Run the stats fetch for those leagues.{% endif %}</p>
+  {% if health.form_teams == 0 %}<p class="notice">No team stats are saved at all. The fetch has not brought any in, so every pick is judged on prices only.</p>{% endif %}
+  {% if health.gaps and health.form_teams %}
+  <p>These teams have no stats record. If the stats are saved under another name, match them:</p>
+  <table class="plain">{% for g in health.gaps %}<tr><td>{{ g.team }}<td>{% if g.close %}{% for c in g.close %}
+    <form method="post" action="{{ url_for('imports.alias_save') }}" style="display:inline"><input type="hidden" name="alias" value="{{ g.team }}"><input type="hidden" name="canonical" value="{{ c }}"><input type="hidden" name="sport_id" value="{{ g.sport_id }}"><button class="secondary small">Same as {{ c }}</button></form>{% endfor %}{% else %}<span class="muted small">No similar name saved. Its stats were not fetched.</span>{% endif %}</tr>{% endfor %}</table>
+  {% endif %}
+  <p class="muted small">Team form saved: {{ health.form_teams }} · standings rows: {{ health.standings }} · head to head: {{ health.h2h }} ·
+  games with a final score: {{ health.settled_games }} · suggestions recorded: {{ health.shown }} · Groq decisions logged: {{ health.groq_verdicts }}</p>
+</section>
+
+<section class="card" id="groq">
+  <h2>Groq reviewer</h2>
+  <p class="muted">Groq reads the short list the program has already checked for each game and chooses one, or leaves the game out.
+  It can only choose from what it is sent: team names, odds, chances and the program's own notes. It cannot add a pick or
+  change a number. If it is off, has no key or fails, the built-in rules choose. A free key is at console.groq.com.</p>
+  <form method="post" action="{{ url_for('imports.groq_save') }}" class="stack">
+    <label>Groq key <input type="password" name="key" autocomplete="off" placeholder="{{ 'saved, ends ' + groq.tail if groq.saved else 'paste your key' }}"></label>
+    <label>Model <input name="model" value="{{ groq.model }}"></label>
+    <label><input type="checkbox" name="on" value="1"{{ ' checked' if groq.on }}> Use Groq to review picks</label>
+    <label><input type="checkbox" name="research" value="1"{{ ' checked' if groq.research }}> Let Groq look up games online when the app has no stats for them</label>
+    <label><input type="checkbox" name="strict" value="1"{{ ' checked' if groq.strict }}> Strict: make no booking code from picks Groq has not reviewed</label>
+    <label>Web search model <input name="research_model" value="{{ groq.research_model }}"></label>
+    <p class="muted small">Web notes are unverified. They can make Groq leave a pick out. They can never make it trust a pick more.
+    Groq's instructions are the files in the app/agent folder; edit them and restart.</p>
+    <p><button>Save</button>
+    <button formaction="{{ url_for('imports.groq_test') }}" class="secondary">Save and test</button></p>
+  </form>
+  {% if groq.from_env %}<p class="muted small">A key is set in the GROQ_API_KEY environment variable and is used first.</p>{% endif %}
+</section>
+
 <section class="card">
   <p><a href="{{ url_for('leagues.index') }}#get-leagues"><b>Add football leagues</b></a> ·
      <a href="{{ url_for('basketball.index') }}#get-leagues"><b>Add basketball leagues</b></a></p>

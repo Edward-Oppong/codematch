@@ -79,7 +79,8 @@ def create_app(config=None):
         app.config.update(config)
     app.teardown_appcontext(close_db)
     app.jinja_env.filters.update(kickoff=kickoff, ago=ago, pct=pct, one_in=one_in, league=league)
-    app.jinja_env.globals.update(now_ms=lambda: int(time.time() * 1000))
+    from .routes import date_presets
+    app.jinja_env.globals.update(now_ms=lambda: int(time.time() * 1000), date_presets=date_presets)
 
     @app.before_request
     def only_this_computer():
@@ -117,7 +118,21 @@ def create_app(config=None):
         return {"button_used": bool(st.get("bridge_used")), "button_outdated": bool(st.get("button_outdated")),
                 "advanced": True}
 
-    from .routes import basketball, bridge, codes, games, imports, leagues, models, results, simple
-    for bp in (codes.bp, leagues.bp, basketball.bp, games.bp, results.bp, imports.bp, bridge.bp, models.bp, simple.bp):
+    def edge_of(c):
+        from flask import g
+        from . import store
+        from .analysis import edge
+        from .db import get_db
+        if not hasattr(g, "_stake_cfg"):
+            st = store.settings(get_db())
+            try:
+                g._stake_cfg = (float(st.get("bankroll")) if st.get("bankroll") else None, float(st.get("kelly_fraction") or 0.25))
+            except (TypeError, ValueError):
+                g._stake_cfg = (None, 0.25)
+        return edge.numbers(c, *g._stake_cfg)
+    app.jinja_env.globals["edge_of"] = edge_of
+
+    from .routes import activity, basketball, bridge, codes, games, imports, leagues, models, results, simple
+    for bp in (codes.bp, leagues.bp, basketball.bp, games.bp, results.bp, imports.bp, bridge.bp, models.bp, simple.bp, activity.bp):
         app.register_blueprint(bp)
     return app
