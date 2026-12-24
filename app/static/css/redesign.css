@@ -1,28 +1,29 @@
 /* Red, blue, orange and dark purple palette, and the three panel layout: menu on the left, work in the middle, activity on the right. */
-/* Palette: red D72638, blue 3F88C5, orange F49D37, dark purple 140F2D, bright red F22B29.
-   Text colors are darker shades of these so they stay readable on the light page. */
+/* Palette: charcoal 2B2B2B, cream EFEEE6, yellow FDBB16, red DD0707, black 181818.
+   Buttons and links use red and black; yellow marks headings and activity; green stays for "good" so
+   red and green still mean bad and good. Text shades are darkened where they sit on the cream page. */
 :root {
-  --paper: #f6f5f9; --surface: #ffffff; --surface-subtle: #ebe9f2;
-  --ink: #140f2d; --ink-2: #5a5575; --rule: #dedbe9; --rule-2: #c3bfd4;
-  --accent: #2c6ea8; --accent-ink: #ffffff; --accent-soft: #dce9f5;
-  --low: #2a6aa3; --low-bg: #dce9f5; --med: #9a5a0f; --med-bg: #fdebd2; --high: #c71f32; --high-bg: #fbdfe2;
-  --info: #3f88c5; --info-bg: #dce9f5; --sel: #e4eefa; --focus: #3f88c5;
-  --red: #d72638; --blue: #3f88c5; --orange: #f49d37; --purple: #140f2d; --red-hot: #f22b29;
-  --side-bg: #140f2d; --side-ink: #f6f5f9; --act-w: 300px;
+  --paper: #efeee6; --surface: #f9f8f3; --surface-subtle: #e3e1d4;
+  --ink: #181818; --ink-2: #57554c; --rule: #d8d5c5; --rule-2: #bdb9a6;
+  --accent: #c40606; --accent-ink: #ffffff; --accent-soft: #f6dcd8;
+  --low: #1f6a3a; --low-bg: #dcebdf; --med: #7a5200; --med-bg: #fdefc0; --high: #b00505; --high-bg: #f8dad6;
+  --info: #3b3b36; --info-bg: #e3e1d4; --sel: #f6e8b8; --focus: #c40606;
+  --red: #dd0707; --blue: #2b2b2b; --orange: #fdbb16; --purple: #181818; --red-hot: #dd0707;
+  --side-bg: #181818; --side-ink: #efeee6; --act-w: 300px;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --paper: #0f0b22; --surface: #1a1535; --surface-subtle: #251f47; --ink: #f1eefb; --ink-2: #aaa4c6;
-    --rule: #2e2756; --rule-2: #453d73; --accent: #6aa8dd; --accent-ink: #0f0b22; --accent-soft: #1d2b46;
-    --low: #7fb6e6; --low-bg: #182a44; --med: #f7b25f; --med-bg: #3a2a14; --high: #ff7b86; --high-bg: #3d1a28;
-    --sel: #223158; --focus: #6aa8dd; --side-bg: #0a0719;
+    --paper: #141414; --surface: #1f1f1e; --surface-subtle: #2b2b2a; --ink: #efeee6; --ink-2: #b3b0a2;
+    --rule: #333330; --rule-2: #4a4a45; --accent: #fdbb16; --accent-ink: #181818; --accent-soft: #3a3010;
+    --low: #7bd39a; --low-bg: #17301f; --med: #fdbb16; --med-bg: #3a3010; --high: #ff6a62; --high-bg: #3d1a18;
+    --sel: #3a3318; --focus: #fdbb16; --side-bg: #0d0d0d;
   }
 }
 :root[data-theme="dark"] {
-  --paper: #0f0b22; --surface: #1a1535; --surface-subtle: #251f47; --ink: #f1eefb; --ink-2: #aaa4c6;
-  --rule: #2e2756; --rule-2: #453d73; --accent: #6aa8dd; --accent-ink: #0f0b22; --accent-soft: #1d2b46;
-  --low: #7fb6e6; --low-bg: #182a44; --med: #f7b25f; --med-bg: #3a2a14; --high: #ff7b86; --high-bg: #3d1a28;
-  --sel: #223158; --focus: #6aa8dd; --side-bg: #0a0719;
+  --paper: #141414; --surface: #1f1f1e; --surface-subtle: #2b2b2a; --ink: #efeee6; --ink-2: #b3b0a2;
+  --rule: #333330; --rule-2: #4a4a45; --accent: #fdbb16; --accent-ink: #181818; --accent-soft: #3a3010;
+  --low: #7bd39a; --low-bg: #17301f; --med: #fdbb16; --med-bg: #3a3010; --high: #ff6a62; --high-bg: #3d1a18;
+  --sel: #3a3318; --focus: #fdbb16; --side-bg: #0d0d0d;
 }
 
 /* left menu */
@@ -107,3 +108,6 @@ body.act-open .act-toggle { display: none; }
 .pick .ai.flag { border-left: 0; }
 h1 { color: var(--ink); }
 .brand span { color: var(--orange); }
+
+/* things people do not need to see */
+.q-rule-banner, .quant-pipeline, .sidebar-badge { display: none !important; }

@@ -130,7 +130,10 @@ def today_page():
     verdicts, ai_note = llm.judge(con, facts, mode) if plan else ({}, None)
     ai_note = ai_note or web_note
     cover = [sum(1 for f in facts if (f.get("stats") or {}).get("found")), len(facts)]
-    store.save_settings(con, last_cover=cover)
+    try:
+        store.save_settings(con, last_cover=cover)
+    except Exception:
+        pass                                     # only feeds the Activity panel
     for g, cands, best, short in plan:
         ai = verdicts.get(g["event_id"])
         if ai and ai["choice"] is None:

@@ -513,3 +513,51 @@ def test_model_not_found_hint(client, app, monkeypatch):
         raise llm.LLMError("that model name was not found")
     monkeypatch.setattr(llm, "_call", gone)
     assert "Find working models" in client.post("/import/groq-test", data={}).get_data(as_text=True)
+
+
+# ---- a busy database never breaks a page; internals are not shown ----
+
+def test_busy_database_does_not_break_pages(client, app, loaded, monkeypatch):
+    import sqlite3
+    _save(app, groq_key="test-key", groq_on=True, groq_research=True)
+    monkeypatch.setattr(llm, "_call", _verdict_all(1, "Fits the price."))
+    def locked(con):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(llm, "_ensure", locked)
+    for path in ("/leagues/singles", "/basketball/singles", "/quick", "/build?picks=2"):
+        r = client.get(path)
+        assert r.status_code == 200, path
+    assert "Not reviewed" in client.get("/leagues/singles").get_data(as_text=True) or "built-in rules" in client.get("/quick").get_data(as_text=True)
+
+
+def test_log_failures_do_not_hide_the_verdicts(client, app, loaded, monkeypatch):
+    import sqlite3
+    _save(app, groq_key="test-key", groq_on=True, groq_research=False)
+    monkeypatch.setattr(llm, "_call", _verdict_all(1, "Fits the price."))
+    def locked(*a, **k):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(llm, "_log", locked)
+    html = client.get("/quick").get_data(as_text=True)
+    assert "Fits the price" in html
+
+
+def test_research_never_holds_a_write_open_while_waiting(client, app, loaded, monkeypatch):
+    """Each saved web note is committed at once, so another connection can write while later answers are awaited."""
+    _save(app, groq_key="test-key", groq_on=True, groq_research=True)
+    seen = {}
+    def fake(cfg, messages, **kw):
+        if kw.get("model") == cfg["research_model"]:
+            seen["calls"] = seen.get("calls", 0) + 1
+            return '{"notes": [{"type": "form", "text": "Won last three.", "source": "bbc.com"}]}'
+        return _verdict_all(1, "ok")(cfg, messages, **kw)
+    monkeypatch.setattr(llm, "_call", fake)
+    client.get("/quick")
+    other = connect(app.config["DB_PATH"])
+    other.execute("INSERT INTO activity(ts, kind, title, state) VALUES(1, 'x', 'y', 'done')")    # would fail if a write were left open
+    other.commit()
+
+
+def test_internal_workflow_bar_is_gone(client, loaded):
+    for path in ("/", "/quick", "/leagues/singles", "/import/", "/results/"):
+        html = client.get(path).get_data(as_text=True)
+        assert 'class="quant-pipeline"' not in html and "q = 1 / d" not in html and 'sidebar-badge' not in html

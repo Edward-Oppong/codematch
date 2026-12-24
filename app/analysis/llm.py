@@ -5,8 +5,11 @@ that are still in the running, with the numbers and the plain reasons, and Groq 
 the game out. Groq only chooses between what it is given. It cannot add a pick, change a number or see anything the
 engine did not send. Any failure (no key, no network, a limit, a bad reply) means the built-in rules decide, as before.
 """
+import functools
 import hashlib
 import json
+import sqlite3
+import logging
 import os
 import pathlib
 import re
@@ -179,6 +182,21 @@ def _key(game, mode, model):
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
+def _never_raise(empty):
+    """Whatever goes wrong inside Groq's layer, the page still opens and the built-in rules choose."""
+    def deco(fn):
+        @functools.wraps(fn)
+        def wrapper(*a, **k):
+            try:
+                return fn(*a, **k)
+            except Exception:
+                logging.getLogger("codematch").exception("Groq layer failed in %s", fn.__name__)
+                return empty(), "Groq could not be used just now, so the built-in rules chose."
+        return wrapper
+    return deco
+
+
+@_never_raise(dict)
 def judge(con, games, mode, task="pick"):
     """({game id: {choice (0-based option or None), reason, confidence}}, note).
     games: [{id, match, tournament, kickoff, basis, options: [{say, odds, chance, ...}]}].
@@ -211,7 +229,11 @@ def judge(con, games, mode, task="pick"):
         except ValueError:
             note = "Groq's reply could not be read, so the built-in rules chose."
             break
-        by_id = {str(x.get("id")): x for x in (reply.get("games") or []) if isinstance(x, dict)}
+        listed = reply.get("games") if isinstance(reply, dict) else reply      # a bare list of verdicts is fine too
+        by_id = {str(x.get("id")): x for x in (listed if isinstance(listed, list) else []) if isinstance(x, dict)}
+        if not by_id:
+            note = "Groq's reply had no usable answers, so the built-in rules chose."
+            break
         chunk_verdicts = {}
         for g in chunk:
             v = _clean(by_id.get(str(g["id"])), len(g["options"]))
@@ -224,11 +246,17 @@ def judge(con, games, mode, task="pick"):
                 del chunk_verdicts[i]
             note = "Groq left out most of the games in one batch, which is not trusted, so the built-in rules chose for those."
         for i, (g, v) in chunk_verdicts.items():
-            out[i] = v
-            _log(con, g, mode, cfg["model"], v, None, task)
-            con.execute("INSERT OR REPLACE INTO llm_cache VALUES(?,?,?)",
-                        (_key(g, mode, cfg["model"]), now, json.dumps(v)))
-        con.commit()
+            out[i] = v                              # the verdict is used even if saving it fails below
+            try:
+                _log(con, g, mode, cfg["model"], v, None, task)
+                con.execute("INSERT OR REPLACE INTO llm_cache VALUES(?,?,?)",
+                            (_key(g, mode, cfg["model"]), now, json.dumps(v)))
+            except sqlite3.OperationalError:
+                note = note or "Groq's answers could not be saved just now (the database was busy), so they will be asked for again."
+        try:
+            con.commit()
+        except sqlite3.OperationalError:
+            pass
     if aid is not None:
         decided = len(out) - got_before
         activity.finish(con, aid, "error" if (note and not decided) else "done",
@@ -304,6 +332,8 @@ def _clean_notes(reply):
     return out
 
 
+@_never_raise(dict)
+@_never_raise(dict)
 def research(con, games, cached_only=False):
     """Look up the games that have no stats, on the web, with Groq's search model.
     games: [{id, match, tournament, kickoff, ...}]. Returns ({id: [notes]}, note). Notes are unverified and
@@ -358,6 +388,7 @@ def research(con, games, cached_only=False):
             out[g["id"]] = notes
             if notes is not None:
                 con.execute("INSERT OR REPLACE INTO llm_cache VALUES(?,?,?)", (k, now, json.dumps(notes)))
+                con.commit()                     # a write is never left open while the next web answer is awaited
     con.commit()
     if aid is not None:
         found = sum(1 for g, _k in todo if out.get(g["id"]))
