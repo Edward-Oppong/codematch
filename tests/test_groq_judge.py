@@ -985,3 +985,11 @@ def test_fetch_soon_names_the_next_game_when_none_are_close(client, app, loaded)
         assert "games are saved" in err and ("next is" in err or "already started" in err)
     else:
         assert r.get_json()["n"] >= 1
+
+
+def test_leagues_soon_starts_from_top_leagues_when_nothing_is_saved(client):
+    from test_selection_tools import _directory
+    upload(client, json.dumps(_directory(("sr:tournament:17", "Premier League"))))
+    r = client.post("/leagues/queue-soon", data={"days": "2"}, headers={"Origin": "http://localhost"})
+    assert r.status_code == 200, r.get_json()
+    assert r.get_json()["n"] >= 1

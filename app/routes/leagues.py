@@ -580,6 +580,12 @@ def queue_soon():
     now_ms = int(time.time() * 1000)
     fb = store.leagues_playing(con, "sr:sport:1", now_ms, days)
     bb = store.leagues_playing(con, "sr:sport:2", now_ms, days)
+    starter = False
+    if not fb and not bb and not con.execute("SELECT 1 FROM events LIMIT 1").fetchone():
+        d, _ = store.directory(con)                 # nothing saved yet: start from the top leagues of the league list
+        top = parse.parse_directory(d)[0] if d else []
+        fb = [(t["id"], t.get("name") or t["id"]) for t in top if t.get("id")][:30]
+        starter = bool(fb)
     if not fb and not bb:
         total = con.execute("SELECT COUNT(*) FROM events").fetchone()[0]
         nxt = con.execute("SELECT MIN(start_ms) FROM events WHERE start_ms >= ?", (now_ms,)).fetchone()[0]
@@ -601,6 +607,8 @@ def queue_soon():
     reqs = (list(snippets.leagues_snippet(fb).requests) if fb else []) + (
         list(snippets.basketball_leagues_snippet(bb).requests) if bb else [])
     label = f"{len(fb)} football and {len(bb)} basketball leagues playing in {days} day{'s' if days != 1 else ''}"
+    if starter:
+        label = f"the {len(fb)} top football leagues (nothing was saved yet, so this is the starting set)"
     job = make_job(con, label, reqs)
     if not job:
         return jsonify(error="The league requests could not be built from the saved games."), 400
