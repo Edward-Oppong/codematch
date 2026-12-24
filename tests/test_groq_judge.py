@@ -823,3 +823,33 @@ def test_unreviewed_games_are_reviewed_when_the_rest_is_over(client, app, loaded
     items = client.get("/activity").get_json()["items"]
     assert any(i["title"] == "Reviewing every game" for i in items)
     assert not store.settings(con).get("groq_retry_pending")
+
+
+# ---- stats answers in odd shapes ----
+
+def test_team_form_with_lists_where_dicts_are_usual_does_not_crash():
+    from app.sources.sportradar import parser
+    obj = {"queryUrl": "x/stats_team_lastx/5", "doc": [{"data": {"team": {"_id": 5, "name": "A"}, "tournaments": [],
+           "matches": [{"_id": 1, "teams": [], "result": [], "form": [[]]}, {"_id": 2, "teams": {"home": [], "away": {}}}]}}]}
+    out = parser.parse_team_lastx(obj)
+    assert out and out["team_id"] == 5 and out["form_5"] is None
+
+
+def test_match_stats_with_teams_under_data_and_id_in_the_address():
+    from app.sources.sportradar import parser
+    obj = {"queryUrl": "https://x/gismo/stats_match_stats/777", "doc": [{"data": {"teams": {
+        "home": {"_id": 1, "name": "A"}, "away": {"_id": 2, "name": "B"}}}}]}
+    out = parser.parse_match_stats(obj)
+    assert out and out["match_id"] == 777 and out["home"]["team_id"] == 1
+
+
+def test_unreadable_answers_are_kept_as_a_sample_and_shown(client, app):
+    from app.sources.sportybet import importer
+    from app import store
+    con = connect(app.config["DB_PATH"])
+    kind, msgs = importer._handle_sportradar(con, {"queryUrl": "q", "doc": [{"data": {"weird": [1, 2]}}]}, "match_stats")
+    assert not msgs[0][0]
+    s = store.unread_samples(con)
+    assert s and s[0]["kind"] == "match_stats" and "weird" in s[0]["head"]
+    html = client.get("/import/").get_data(as_text=True)
+    assert "could not be read" in html and "weird" in html

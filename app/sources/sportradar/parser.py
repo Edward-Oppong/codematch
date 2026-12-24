@@ -27,6 +27,19 @@ import time
 # Classifier
 # ---------------------------------------------------------------------------
 
+def _d(x):
+    """x when it is a dict, else an empty dict: SportRadar sends [] where a dict is usual when there is nothing."""
+    return x if isinstance(x, dict) else {}
+
+
+def _docs(obj):
+    """The 'doc' list of a response, as a list of dicts. A single dict is wrapped; anything odd gives []."""
+    docs = _d(obj).get("doc", [])
+    if isinstance(docs, dict):
+        docs = [docs]
+    return [x for x in docs if isinstance(x, dict)] if isinstance(docs, list) else []
+
+
 def classify(obj: dict) -> str | None:
     """Return 'team_lastx', 'h2h', 'standings', or None."""
     if not isinstance(obj, dict):
@@ -58,7 +71,7 @@ def classify(obj: dict) -> str | None:
             if q.startswith(prefix):
                 return kind
     # Also accept unwrapped doc array elements
-    docs = obj.get("doc", [])
+    docs = _docs(obj)
     if docs and isinstance(docs, list):
         event = (docs[0] or {}).get("event", "")
         for key, kind in (
@@ -90,16 +103,20 @@ def classify(obj: dict) -> str | None:
 
 def parse_match_stats(obj: dict) -> dict | None:
     """Parse Sportradar GISMO stats_match_stats/{match_id} metadata (team IDs, names, season ID)."""
-    docs = obj.get("doc", [])
+    docs = _docs(obj)
     if not docs:
         return None
-    match = (docs[0].get("data") or {}).get("match") or {}
+    data = _d(docs[0].get("data"))
+    match = _d(data.get("match")) or data              # some answers hold the teams straight under data
     match_id = match.get("_id")
+    if not match_id:                                    # the address ends with the match number
+        tail = str(_d(obj).get("queryUrl") or "").rstrip("/").split("/")[-1]
+        match_id = tail if tail.isdigit() else None
     if not match_id:
         return None
-    teams = match.get("teams") or {}
-    h = teams.get("home") or {}
-    a = teams.get("away") or {}
+    teams = _d(match.get("teams"))
+    h = _d(teams.get("home"))
+    a = _d(teams.get("away"))
     if not h.get("_id") or not a.get("_id"):
         return None
     return {
@@ -127,7 +144,7 @@ def parse_match_stats(obj: dict) -> dict | None:
 
 def parse_usual_lineup(obj: dict) -> dict | None:
     """Parse Sportradar GISMO stats_team_usuallineup/{team_id}/{season_id} response."""
-    docs = obj.get("doc", [])
+    docs = _docs(obj)
     if not docs:
         return None
     data = (docs[0] or {}).get("data") or {}
@@ -237,11 +254,11 @@ def parse_team_lastx(obj: dict) -> dict | None:
     }
     Returns None if the response can't be parsed.
     """
-    docs = obj.get("doc", [])
+    docs = _docs(obj)
     if not docs:
         return None
-    inner = docs[0].get("data", {})
-    team_obj = inner.get("team", {})
+    inner = _d(docs[0].get("data"))
+    team_obj = _d(inner.get("team"))
     team_id = team_obj.get("_id")
     team_name = team_obj.get("name") or team_obj.get("mediumname") or str(team_id)
     if not team_id:
@@ -249,25 +266,25 @@ def parse_team_lastx(obj: dict) -> dict | None:
     raw_sid = team_obj.get("_sid") or ((inner.get("matches") or [{}])[0] or {}).get("_sid")
     sport_id = f"sr:sport:{int(raw_sid)}" if raw_sid else "sr:sport:1"
 
-    tournaments = inner.get("tournaments", {})
+    tournaments = _d(inner.get("tournaments"))
     # friendly flags
-    friendly_tids = {str(tid) for tid, t in tournaments.items() if t.get("friendly")}
+    friendly_tids = {str(tid) for tid, t in tournaments.items() if _d(t).get("friendly")}
 
-    matches_raw = inner.get("matches", [])
+    matches_raw = [m for m in (inner.get("matches") or []) if isinstance(m, dict)]
     matches = []
     latest_form = {}
 
     for m in matches_raw:
         try:
-            teams_obj = m.get("teams", {})
-            home_name = teams_obj.get("home", {}).get("name", "")
-            away_name = teams_obj.get("away", {}).get("name", "")
-            is_home = home_name == team_name or teams_obj.get("home", {}).get("uid") == team_id
+            teams_obj = _d(m.get("teams"))
+            home_name = _d(teams_obj.get("home")).get("name", "")
+            away_name = _d(teams_obj.get("away")).get("name", "")
+            is_home = home_name == team_name or _d(teams_obj.get("home")).get("uid") == team_id
 
             tid = str(m.get("_tid", ""))
             is_friendly = tid in friendly_tids
 
-            result_obj = m.get("result", {})
+            result_obj = _d(m.get("result"))
             outcome = _winner(result_obj, home_name if is_home else away_name, team_name)
             gf, ga = _ft_goals(m, home_name if is_home else away_name, team_name)
 
@@ -276,12 +293,11 @@ def parse_team_lastx(obj: dict) -> dict | None:
             date_iso = datetime.datetime.fromtimestamp(uts, datetime.timezone.utc).strftime("%Y-%m-%d") if uts else ""
 
             # Form index from this match (total 5-window is most useful)
-            form_entries = m.get("form", [])
-            if form_entries:
-                form_data = form_entries[0].get("form", {})
-                latest_form = form_data  # keep the most recent (first = latest)
+            form_entries = m.get("form") or []
+            if isinstance(form_entries, list) and form_entries and isinstance(form_entries[0], dict):
+                latest_form = _d(form_entries[0].get("form"))  # keep the most recent (first = latest)
 
-            match_tournament = tournaments.get(tid, {}).get("name") or m.get("_tid", "")
+            match_tournament = _d(tournaments.get(tid)).get("name") or m.get("_tid", "")
 
             matches.append({
                 "match_id": m.get("_id"),
@@ -295,12 +311,12 @@ def parse_team_lastx(obj: dict) -> dict | None:
                 "tournament": match_tournament,
                 "is_friendly": is_friendly,
             })
-        except (KeyError, TypeError, ValueError):
+        except (KeyError, TypeError, ValueError, AttributeError):
             continue
 
     # Form indices: use the latest match's form entry (most recent performance index)
     def _fi(window: str) -> float | None:
-        v = latest_form.get("total", {}).get(window)
+        v = _d(latest_form.get("total")).get(window)
         if v is not None:
             try:
                 return round(float(v), 6)
@@ -332,7 +348,7 @@ def parse_h2h(obj: dict) -> dict | None:
     }
     or None.
     """
-    docs = obj.get("doc", [])
+    docs = _docs(obj)
     if not docs:
         return None
     inner = docs[0].get("data", {})
@@ -385,7 +401,7 @@ def parse_standings(obj: dict) -> list[dict] | None:
     Returns a list of row dicts for league_standings upsert, or None.
     Each row: {tournament_id, team_name, pos, played, won, drawn, lost, gf, ga, gd, points, fetched_at}
     """
-    docs = obj.get("doc", [])
+    docs = _docs(obj)
     if not docs:
         return None
     inner = docs[0].get("data", {})
@@ -460,7 +476,7 @@ def _num_val(node, default=None):
 
 def parse_season_uniqueteamstats(obj: dict) -> dict | None:
     """Parse stats_season_uniqueteamstats/{season_id} for league-wide corners, cards, shots & possession."""
-    docs = obj.get("doc", [])
+    docs = _docs(obj)
     if not docs:
         return None
     data = (docs[0] or {}).get("data") or {}
@@ -510,7 +526,7 @@ def parse_season_uniqueteamstats(obj: dict) -> dict | None:
 
 def parse_season_overunder(obj: dict) -> dict | None:
     """Parse stats_season_overunder/{season_id} for FT/1H/2H Over/Under & half win rates per team."""
-    docs = obj.get("doc", [])
+    docs = _docs(obj)
     if not docs:
         return None
     data = (docs[0] or {}).get("data") or {}
@@ -528,7 +544,7 @@ def parse_season_overunder(obj: dict) -> dict | None:
 
 def parse_season_topgoals(obj: dict) -> dict | None:
     """Parse stats_season_topgoals/{season_id} grouped by unique team ID."""
-    docs = obj.get("doc", [])
+    docs = _docs(obj)
     if not docs:
         return None
     data = (docs[0] or {}).get("data") or {}
@@ -562,7 +578,7 @@ def parse_season_topgoals(obj: dict) -> dict | None:
 
 def parse_team_disciplinary(obj: dict) -> dict | None:
     """Parse stats_season_teamdisciplinary/{season_id}/{uid} (Home vs Away cards & penalties)."""
-    docs = obj.get("doc", [])
+    docs = _docs(obj)
     if not docs:
         return None
     data = (docs[0] or {}).get("data") or {}
@@ -593,7 +609,7 @@ def parse_team_disciplinary(obj: dict) -> dict | None:
 
 def parse_team_scoringconceding(obj: dict) -> dict | None:
     """Parse stats_season_teamscoringconceding/{season_id}/{uid}/-1."""
-    docs = obj.get("doc", [])
+    docs = _docs(obj)
     if not docs:
         return None
     data = (docs[0] or {}).get("data") or {}
@@ -618,7 +634,7 @@ def parse_team_scoringconceding(obj: dict) -> dict | None:
 
 def parse_match_info(obj: dict) -> dict | None:
     """Parse match_info/{match_id} for referee, managers, stadium, and coverage flags."""
-    docs = obj.get("doc", [])
+    docs = _docs(obj)
     if not docs:
         return None
     data = (docs[0] or {}).get("data") or {}
@@ -650,7 +666,7 @@ def parse_match_info(obj: dict) -> dict | None:
 
 def parse_match_funfacts(obj: dict) -> dict | None:
     """Parse match_funfacts/{match_id} for automated trend strings."""
-    docs = obj.get("doc", [])
+    docs = _docs(obj)
     if not docs:
         return None
     data = (docs[0] or {}).get("data") or {}
@@ -666,7 +682,7 @@ def parse_match_funfacts(obj: dict) -> dict | None:
 
 def parse_match_squads(obj: dict) -> dict | None:
     """Parse match_squads/{match_id} for confirmed starting XI & substitutes."""
-    docs = obj.get("doc", [])
+    docs = _docs(obj)
     if not docs:
         return None
     data = (docs[0] or {}).get("data") or {}
@@ -729,7 +745,7 @@ _LIVE_VAL_MAP = {
 
 def parse_match_detailsextended(obj: dict) -> dict | None:
     """Parse match_detailsextended/{match_id} live stats (corners, cards, shots, attacks)."""
-    docs = obj.get("doc", [])
+    docs = _docs(obj)
     if not docs:
         return None
     data = (docs[0] or {}).get("data") or {}
@@ -754,7 +770,7 @@ def parse_match_detailsextended(obj: dict) -> dict | None:
 
 def parse_match_timeline(obj: dict) -> dict | None:
     """Parse match_timeline/{match_id} for live events (corners, cards, goals, shots)."""
-    docs = obj.get("doc", [])
+    docs = _docs(obj)
     if not docs:
         return None
     data = (docs[0] or {}).get("data") or {}
@@ -790,7 +806,7 @@ def parse_match_timeline(obj: dict) -> dict | None:
 
 def parse_match_situation(obj: dict) -> dict | None:
     """Parse stats_match_situation/{match_id} for recent attack/dangerous pressure."""
-    docs = obj.get("doc", [])
+    docs = _docs(obj)
     if not docs:
         return None
     data = (docs[0] or {}).get("data") or {}

@@ -113,3 +113,5 @@ h1 { color: var(--ink); }
 .q-rule-banner, .quant-pipeline, .sidebar-badge { display: none !important; }
 
 .cm-activity small.warn { color: var(--accent, #c40606); font-weight: 600; display: block; margin-top: 4px; }
+
+.cm-activity small { display: block; margin-top: 3px; }

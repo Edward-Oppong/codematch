@@ -19,6 +19,17 @@ def get_blob(con, key):
     return (json.loads(r["body"]), r["saved_at"], r["n"]) if r else None
 
 
+def unread_samples(con):
+    """One example per kind of stats answer that could not be read, newest first, for Settings."""
+    out = []
+    for r in con.execute("SELECT body FROM blobs WHERE key LIKE 'sr_sample:%' ORDER BY saved_at DESC LIMIT 12"):
+        try:
+            out.append(json.loads(r["body"]))
+        except ValueError:
+            pass
+    return out
+
+
 def banned_ids(con):
     r = get_blob(con, "banned")
     return set(r[0]) if r else set()
