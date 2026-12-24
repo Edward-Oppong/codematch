@@ -185,11 +185,41 @@ def _keep_sample(con, sr_kind, obj, why):
         pass
 
 
+def nothing_to_read(obj, sr_kind):
+    """Why a Sportradar answer holds no stats, or None when it should have been readable. An empty answer is the
+    answer: a new season, a small league or a team Sportradar does not cover. It is not a parsing fault."""
+    try:
+        doc = (obj.get("doc") or [None])[0]
+    except Exception:
+        return None
+    if not isinstance(doc, dict) or "data" not in doc and doc.get("event") != "exception":
+        return None
+    data = doc.get("data")
+    if doc.get("event") == "exception":
+        msg = data.get("message") if isinstance(data, dict) else None
+        return f"Sportradar said: {msg or 'an error'}"
+    if not data:
+        return "an empty answer, so no games or players on record yet"
+    if isinstance(data, dict):
+        if sr_kind == "team_disciplinary" and not data.get("stats"):
+            return "no season numbers for this team yet"
+        if sr_kind == "team_scoringconceding" and not (set(data) - {"team", "_doc"}):
+            return "no season numbers for this team yet"
+        if sr_kind == "season_topgoals" and not data.get("players"):
+            return "no scorers on record yet"
+        if sr_kind == "standings" and not data.get("tables"):
+            return "no table yet for this league"
+    return None
+
+
 def _handle_sportradar(con, obj: dict, sr_kind: str):
     """Handle a Sportradar GISMO response. Returns (kind_str, [(ok, message)])."""
     kind, msgs = _handle_sportradar_inner(con, obj, sr_kind)
     bad = [m for ok, m in msgs if not ok]
     if bad:
+        why = nothing_to_read(obj, sr_kind)
+        if why:                                  # Sportradar answered, but it has nothing for this team, season or match
+            return kind, [(True, f"Sportradar had no data ({sr_kind}): {why}")]
         _keep_sample(con, sr_kind, obj, bad[0])
     return kind, msgs
 
