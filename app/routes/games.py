@@ -29,7 +29,9 @@ def index():
                           for g in games if (g["start_ms"] or 0) + settle.AFTER_KICKOFF_MS < now 
                           and g["event_id"] not in results_map]
 
-    return render_template("games/index.html", games=games, start=start, end=end, q=q, leagues=leagues,
+    from ..analysis import today as _today
+    stats_states = {g["event_id"]: _today.stats_state(con, g) for g in games if (g["start_ms"] or 0) >= now}
+    return render_template("games/index.html", stats_states=stats_states, games=games, start=start, end=end, q=q, leagues=leagues,
                            chosen=set(tids),
                            snippet=snippets.events_snippet(partial[:40]) if partial else None,
                            n_partial=len(partial),
