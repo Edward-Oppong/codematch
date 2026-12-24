@@ -647,7 +647,9 @@ def done():
     store.save_settings(con, bridge_used=True)
     if j and stats_skipped(j):                  # keep them, so one click on a match's Statistics tab gets them all
         store.put_blob(con, "sr_pending", "meta", {"urls": list(j.get("sr_queued") or [])[:300], "ts": int(time.time())})
-    if not made_codes(j) and j.get("received"):         # a fetch of games, not a code being made
+    from ..analysis import today as today_rules
+    stats_in = j.get("sr_received", 0) > 0 or not today_rules.needs_stats(con)
+    if not made_codes(j) and (j.get("received") or j.get("sr_received")) and stats_in:   # games with their stats, then the review
         try:
             from .activity import review_after_fetch
             from flask import current_app

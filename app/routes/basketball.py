@@ -5,6 +5,7 @@ from . import day_range, now_ms, num
 from .. import store
 from ..analysis import basketball, basketball_model, bb_backtest, bb_elo, bb_rating, bettypes, calibrate, devig, features, picks, reasoning, settle
 from ..analysis import flow, parlay_builder, supervisor
+from ..analysis import today as today_rules
 from ..analysis import target as reach
 from ..db import get_db
 from ..sources.basketball_data import importer as bb_importer
@@ -571,10 +572,12 @@ def singles():
             if r["kelly_cash"] is not None:
                 r["kelly_cash"] = r["kelly_cash"] * scale
 
+    rows, waiting = today_rules.split_by_stats(con, rows)           # no decision on a game until its stats are in
     ai_note = supervisor.annotate_rows(con, rows, store.settings(con).get("mode", "safe"))
     return render_template(
         "basketball/singles.html",
         ai_note=ai_note,
+        waiting=waiting,
         rows=rows,
         n_games=len(ids),
         start=start,

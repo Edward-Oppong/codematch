@@ -88,6 +88,24 @@ def games_with_candidates(con, sport, start_ms, end_ms, cal_adj=None, limit=80):
     return out
 
 
+def needs_stats(con):
+    return store.settings(con).get("need_stats", True) is not False
+
+
+def split_by_stats(con, rows):
+    """(rows whose game has stats, names of games still waiting for stats). With the 'only pick games that have
+    stats' rule off, every row is ready. Rows carry the engine's reading in r['reason']."""
+    if not needs_stats(con):
+        return rows, []
+    ready, waiting = [], {}
+    for r in rows:
+        if (r.get("reason") or {}).get("basis") == "prices and stats":
+            ready.append(r)
+        else:
+            waiting.setdefault(r["event_id"], r.get("match") or f'{r.get("home", "")} v {r.get("away", "")}')
+    return ready, list(waiting.values())
+
+
 def settled_calibration(con):
     """Return {canonical_family: edge_fraction} from settled code legs, if enough history exists."""
     codes = [c["code"] for c in store.codes(con)]
