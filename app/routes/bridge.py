@@ -500,16 +500,15 @@ def _sr_queue_event_dict(con, data: dict, now: int, already: set[str], add: list
         return
 
     need_match_stats = False
-    for team_name in (home, away):
-        row = con.execute(
-            "SELECT team_id, fetched_at FROM team_form_cache WHERE team_name=? COLLATE NOCASE LIMIT 1",
-            (team_name,),
-        ).fetchone()
+    from ..analysis import features
+    ids = features.match_team_ids(con, str(data.get("eventId") or ""))      # by match id when its answer is saved
+    for team_name, tid_known in zip((home, away), ids):
+        row = features.form_row(con, team_name, tid_known)
         if not row:
             need_match_stats = True
             continue
-        team_id = row[0]
-        fetched_at = row[1] or 0
+        team_id = row["team_id"]
+        fetched_at = row["fetched_at"] or 0
         if now - fetched_at < _SR_STALE_SECS:
             continue       # fresh enough
         url = f"{GISMO_BASE}/stats_team_lastx/{team_id}"

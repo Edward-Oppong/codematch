@@ -422,19 +422,23 @@ def _handle(con, obj):
                 sid = lg.get("sportId") or ((evs[0].get("sport") or {}).get("id") if evs else None) or "sr:sport:1"
                 league = {"id": lg["id"], "name": lg.get("name", lg["id"]), "category": lg.get("categoryName"),
                           "sport_id": sid}
+                results = [(e, store.save_event(con, e, league=league, commit=False)) for e in evs]
+                con.commit()
+                left = [r for _e, r in results if r.startswith(store.LEFT_OUT)]
+                evs = [e for e, r in results if not r.startswith(store.LEFT_OUT)]
                 store.put_blob(con, f"league:{lg['id']}", "league", {**league, "eventIds": [e["eventId"] for e in evs]},
                                n=len(evs), name=league["name"])
-                for e in evs:
-                    store.save_event(con, e, league=league, commit=False)
-                con.commit()
+                skipped = (f"; left out {len(left)} without odds or a kick-off time ("
+                           + ", ".join(r[len(store.LEFT_OUT) + 1:].split(":")[0] for r in left[:3])
+                           + ("..." if len(left) > 3 else "") + ")") if left else ""
                 if sid == "sr:sport:2":
-                    msgs.append((True, f"Basketball league {league['name']}: saved {len(evs)} games"))
+                    msgs.append((True, f"Basketball league {league['name']}: saved {len(evs)} games{skipped}"))
                 else:
                     fams = [markets.families_present(e) for e in evs]
                     nb, nc = sum(f["bookings"] for f in fams), sum(f["corners"] for f in fams)
                     extra = (f" ({nb} with bookings, {nc} with corners)" if nb or nc else
                              " with their main odds only (no bookings or corners in this response)")
-                    msgs.append((True, f"League {league['name']}: saved {len(evs)} games{extra}"))
+                    msgs.append((True, f"League {league['name']}: saved {len(evs)} games{extra}{skipped}"))
         elif kind == "directory":
             ids = lambda d: {t["id"] for c in d["data"]["sportList"][0]["categories"] for t in c.get("tournaments", [])}
             sid = directory_sport_id(obj)

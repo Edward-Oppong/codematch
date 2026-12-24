@@ -74,7 +74,7 @@ def games_with_candidates(con, sport, start_ms, end_ms, cal_adj=None, limit=80):
                 continue
             readable = is_bb or reasoning._mask_obj(label, v) is not None
             why = gate.check({"odds": v.get("odds"), "prob": v.get("prob"), "start_ms": g.get("start_ms")}, now,
-                             g.get("saved_at"), r["verdict"], readable)
+                             v.get("mkt_at") or g.get("saved_at"), r["verdict"], readable)
             if why:
                 held[why] = held.get(why, 0) + 1
                 continue
@@ -91,16 +91,28 @@ def games_with_candidates(con, sport, start_ms, end_ms, cal_adj=None, limit=80):
     return out
 
 
+def _ago(hours):
+    """'12 min', '5 h' or '9 days' for an age in hours."""
+    if hours < 1:
+        return f"{max(1, int(hours * 60))} min"
+    if hours < 48:
+        return f"{int(hours)} h"
+    return f"{int(hours // 24)} days"
+
+
 def stats_state(con, g):
-    """Where one game stands with stats: ('found' | 'none' | 'asked' | 'not asked', words for the page).
-    found: both teams have saved form. none: Sportradar said it has no such match. asked: the stats were requested
-    but nothing came back to save."""
-    have = 0
-    for name in (g.get("home"), g.get("away")):
-        if name and con.execute("SELECT 1 FROM team_form_cache WHERE team_name=? COLLATE NOCASE LIMIT 1", (name,)).fetchone():
-            have += 1
-    if have == 2:
-        return "found", "stats saved"
+    """Where one game stands with stats: ('found' | 'old' | 'none' | 'asked' | 'not asked', words for the page).
+    found: both teams have saved form that is not too old (the words say how old). old: it is older than the
+    Settings limit, so it is ignored until fetched again. none: Sportradar said it has no such match. asked: the
+    stats were requested but nothing came back to save. Teams are found by the match id when its answer is saved,
+    by name otherwise."""
+    h_id, a_id = features.match_team_ids(con, g.get("event_id"))
+    rows = [features.form_row(con, g.get("home") or "", h_id), features.form_row(con, g.get("away") or "", a_id)]
+    if all(rows):
+        oldest = max((time.time() - (r["fetched_at"] or 0)) / 3600.0 for r in rows)
+        if oldest > features.stats_max_age_h(con):
+            return "old", f"stats are {_ago(oldest)} old, so they are ignored until fetched again"
+        return "found", f"stats saved, fetched {_ago(oldest)} ago"
     mid = str(g.get("event_id") or "").split(":")[-1]
     if store.get_blob(con, f"sr_none:{mid}"):
         return "none", "Sportradar has no stats for this match"
