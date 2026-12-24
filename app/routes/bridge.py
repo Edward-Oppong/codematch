@@ -579,6 +579,11 @@ def _sr_add_for_event(con, text, j):
         )
         return add
 
+    # Fixtures come first. Stats are only asked for the games the person ticked (the stats-games route, whose
+    # match answers are followed above), so a league or game fetch does not queue stats of its own.
+    if not j.get("with_stats"):
+        return []
+
     data = obj.get("data") if isinstance(obj, dict) else None
 
     # Case 2: SportyBet single event arrived
@@ -759,7 +764,9 @@ def status():
         from flask import render_template
         out["check_html"] = render_template("_odds_check.html", c=odds_check(get_db(), j))
     if j["status"] == "done" and j.get("league_import") and not j.get("check"):
-        out["redirect_to"] = j.get("redirect_to") or url_for("leagues.singles")
+        out["redirect_to"] = j.get("redirect_to") or url_for("games.index")        # the fixtures, to tick the ones you want
+    if j["status"] == "done" and j.get("stats_job") and j.get("sr_received", 0):
+        out["redirect_to"] = url_for("simple.today_page")                              # stats are in: the decisions and stakes
     return jsonify(**out)
 
 

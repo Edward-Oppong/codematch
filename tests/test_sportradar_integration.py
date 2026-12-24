@@ -397,14 +397,14 @@ def test_bridge_auto_queues_stale_sportradar_form(tmp_path):
             "markets": [],
         },
     })
-    add = _sr_add_for_event(con, ev_text, {"requests": []})
+    add = _sr_add_for_event(con, ev_text, {"requests": [], "with_stats": True})
     assert len(add) == 1
     assert add[0]["sr_gismo"] is True
     assert add[0]["url"].endswith("/stats_team_lastx/44")
     assert add[0]["label"] == "form: Liverpool"
 
     # Already queued URL is not duplicated
-    add2 = _sr_add_for_event(con, ev_text, {"requests": [{"url": add[0]["url"]}]})
+    add2 = _sr_add_for_event(con, ev_text, {"requests": [{"url": add[0]["url"]}], "with_stats": True})
     assert add2 == []
     con.close()
 
@@ -441,7 +441,7 @@ def test_bridge_auto_queues_sportradar_for_league_and_caches_token(app, client):
     }
     with app.app_context():
         con = get_db()
-        add = _sr_add_for_event(con, json.dumps(league_payload), {"requests": []})
+        add = _sr_add_for_event(con, json.dumps(league_payload), {"requests": [], "with_stats": True})
         urls = [r["url"] for r in add]
         assert any(u.endswith("/stats_match_stats/72221292") for u in urls)
         assert any(u.endswith("/stats_match_stats/72221299") for u in urls)
@@ -467,5 +467,6 @@ def test_bridge_auto_queues_sportradar_for_league_and_caches_token(app, client):
     imp = client.post(f"/bridge/import?job={j2['id']}&k={k}", data=json.dumps(league_payload), headers=sb, content_type="text/plain").get_json()
     assert imp["ok"] is True
     assert imp["sr_token"] == tok
-    assert any(item["url"].endswith("/stats_match_stats/72221292") for item in imp["add"])
+    # fixtures first: a league answer does not queue stats; those come for the games the person ticks
+    assert not any("/stats_match_stats/" in item["url"] for item in imp["add"])
 
