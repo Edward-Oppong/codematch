@@ -734,3 +734,24 @@ def test_games_with_stats_are_reviewed_as_before(client, app, loaded, monkeypatc
     monkeypatch.setattr(llm, "_call", _verdict_all(1, "Fits the price and the stats."))
     html = client.get("/quick").get_data(as_text=True)
     assert "Waiting for stats" not in html and "Fits the price and the stats" in html
+
+
+# ---- one button to get the stats of every upcoming game ----
+
+def test_stats_button_on_the_pages_that_need_stats(client, loaded):
+    for url in ("/quick", "/leagues/singles", "/basketball/singles"):
+        assert "Get stats for these games" in client.get(url).get_data(as_text=True), url
+
+
+def test_stats_queue_builds_one_job_for_all_games(client, app, loaded):
+    from app.routes.bridge import GISMO_BASE, key
+    con = connect(app.config["DB_PATH"])
+    r = client.post("/bridge/stats-queue", data={"sport": "fb", "days": "all"}, headers={"Origin": "http://localhost"})
+    body = r.get_json()
+    assert r.status_code == 200, body
+    assert body["n"] >= 1 and body["notes"] and "Statistics tab" in body["notes"][0]     # no pass yet, so it says so
+    far = 4102444800
+    j = client.get(f"/bridge/job?v=6&k={key(con)}&srt=exp={far}~hmac=abc", headers={"Origin": "https://www.sportybet.com"}).get_json()
+    assert j["requests"] and all(q["sr_gismo"] and q["url"].startswith(GISMO_BASE) for q in j["requests"])
+    st = client.get(f"/bridge/status?job={j['id']}").get_json()
+    assert st["sr_total"] == 0 and st["total"] == len(j["requests"])            # shown as one stats job, not 0 of N items

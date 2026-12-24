@@ -24,7 +24,8 @@ def _fetch_job(con):
         text = summary(j) if j.get("status") == "done" else ""
     except Exception:
         text = ""
-    return {"label": j.get("label") or "Fetch", "status": j.get("status"), "received": j.get("received", 0),
+    return {"label": j.get("label") or "Fetch", "status": j.get("status"),
+            "received": j.get("sr_received", 0) if j.get("stats_job") else j.get("received", 0),
             "total": len(j.get("requests") or []), "stats_received": j.get("sr_received", 0),
             "stats_total": len(j.get("sr_queued") or []), "failed": j.get("failed", 0), "summary": text,
             "stats_note": STATS_SKIPPED if stats_skipped(j) else None,

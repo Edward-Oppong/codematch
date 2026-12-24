@@ -189,6 +189,36 @@ def _follow_hub(con, j, text):
     return add
 
 
+@bp.post("/stats-queue")
+def stats_queue():
+    """One job that fetches the stats of every upcoming game in a window: Today, Value Singles and the rest read the
+    same saved stats, so this is the one way to get them all. Needs the stats pass (see stats_pass_until)."""
+    _from_app()
+    from . import now_ms
+    from .simple import _window
+    con = get_db()
+    sport = request.form.get("sport") or "all"
+    start_ms, end_ms = _window(request.form.get("days") or "3", request.form.get("date") or "")
+    now_s, add, already = int(time.time()), [], set()
+    for sp, sid in (("fb", "sr:sport:1"), ("bb", "sr:sport:2")):
+        if sport not in ("all", sp):
+            continue
+        imported = {l["tournament_id"] for l in store.imported_leagues(con, sport_id=sid)}
+        for g in store.list_events(con, max(start_ms, now_ms()), end_ms, sorted(imported) or None, sport_id=sid)[:120]:
+            _sr_queue_event_dict(con, {"homeTeamName": g["home"], "awayTeamName": g["away"], "eventId": g["event_id"],
+                                       "estimateStartTime": g["start_ms"]}, now_s, already, add)
+    if not add:
+        return jsonify(error="Stats for these games are already up to date, or no games are saved yet. Fetch the league games first."), 400
+    notes = []
+    if not stats_pass_until(con):
+        notes.append("No stats pass yet. On the SportyBet tab, open any match, tap its Statistics tab, then click CodeMatch there.")
+    job = {"id": secrets.token_hex(6), "label": "Stats for the upcoming games", "requests": add[:300],
+           "created": int(time.time()), "status": "waiting", "received": 0, "failed": 0, "msgs": [],
+           "sr_queued": [r["url"] for r in add[:300]], "stats_job": True}
+    _save(con, job)
+    return jsonify(id=job["id"], n=len(job["requests"]), notes=notes)
+
+
 @bp.post("/queue")
 def queue():
     _from_app()
@@ -678,10 +708,10 @@ def status():
         return jsonify(status="unknown")
     out = dict(
         status=j["status"],
-        received=j["received"],
+        received=j.get("sr_received", 0) if j.get("stats_job") else j["received"],
         total=len(j["requests"]),
-        sr_received=j.get("sr_received", 0),
-        sr_total=len(j.get("sr_queued", [])),
+        sr_received=0 if j.get("stats_job") else j.get("sr_received", 0),
+        sr_total=0 if j.get("stats_job") else len(j.get("sr_queued", [])),
         failed=j.get("failed", 0),
         msgs=j["msgs"][-40:],
         summary=summary(j),

@@ -44,6 +44,7 @@
 </div>
 {% endif %}
 
+{{ m.stats_button(sport, days, date_val or "") }}
 {% if waiting %}
 <section class="card waiting-stats">
   <h3>Waiting for stats: {{ waiting|length }} game{{ 's' if waiting|length != 1 }}</h3>
