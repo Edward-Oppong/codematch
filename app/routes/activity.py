@@ -49,9 +49,23 @@ def _stats_pass(con):
     return int(t) if t else None
 
 
+def _resume_after_rest(con):
+    """When Groq's rest is over, review the games it had to leave, once. The panel asks for the feed every few
+    seconds while it is open, so the retry happens without anyone pressing anything."""
+    st = store.settings(con)
+    if not st.get("groq_retry_pending") or llm.paused_until(con) or not llm.active(con) or activity.running(con, "groq"):
+        return
+    store.save_settings(con, groq_retry_pending=False)
+    review_after_fetch(current_app._get_current_object(), con)
+
+
 @bp.get("/activity")
 def feed():
     con = get_db()
+    try:
+        _resume_after_rest(con)
+    except Exception:
+        pass                                     # a retry is a convenience; the feed must always answer
     cfg = llm.config(con)
     st = store.settings(con)
     return jsonify(

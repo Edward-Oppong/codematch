@@ -1,5 +1,7 @@
 # Audit, October 2026
 
+> **Current flow, December 2026.** The source of truth is [ARCHITECTURE.md](ARCHITECTURE.md). Games are decided only once their team stats are in. Each game gets one decision (the program shortlists, Groq takes one option or leaves the game out, and a swap is applied, never offered as a second set of odds). Value Singles is the full market list, reached from Today. Parts of this document describe the earlier layout.
+
 What was checked, what was found and fixed, and what is still open. The checks live on as tests
 (`tests/test_audit.py`, `tests/test_security.py`); put real SportyBet exports in `tests/fixtures/real/` and the
 market checks run on every game in them.

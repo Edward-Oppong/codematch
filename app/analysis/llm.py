@@ -110,7 +110,10 @@ def _pause_until(con, key="groq_pause_until"):
 def _pause(con, seconds, key="groq_pause_until"):
     """Remember that Groq's free limit is used up, so no page or background job keeps knocking on it."""
     try:
-        store.save_settings(con, **{key: time.time() + min(max(float(seconds or 60), 20), 6 * 3600)})
+        values = {key: time.time() + min(max(float(seconds or 60), 20), 6 * 3600)}
+        if key == "groq_pause_until":
+            values["groq_retry_pending"] = True          # games left unreviewed are reviewed once the rest is over
+        store.save_settings(con, **values)
     except sqlite3.OperationalError:
         pass
 

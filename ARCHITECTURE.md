@@ -75,7 +75,7 @@ stats. Its instructions are the markdown files in `app/agent/` (role, boundaries
 skills). The files steer it. The code in `analysis/llm.py` is the safety net and holds whatever the files say:
 
 1. It can only choose a listed option or leave the game out; any other answer is discarded.
-2. A pass needs a reason and sure confidence; passing most of a batch is not trusted.
+2. A pass needs a stated reason and a confidence level; passing most of a batch is not trusted.
 3. It cannot swap to an option with a clearly lower chance than the best on the list.
 4. "High" confidence is capped at "medium" when there are no stats and no web notes.
 5. Web notes need a named source and can only lower trust; instructions inside them are data.
@@ -83,7 +83,7 @@ skills). The files steer it. The code in `analysis/llm.py` is the safety net and
 7. Every verdict is written to `llm_log`, and the results page shows whether the chances shown match what happens.
 
 Where it runs: Today, Build a slip, Check a code (audit and surgeon), Value Singles for both sports, Fixtures, and the
-final make-a-code gate on every page. Review happens when a page opens and is saved for 6 hours.
+final make-a-code gate on every page. Review happens when a page opens and is saved for 6 hours. Groq calls go one at a time per model, in batches of 5 games. When Groq says the free limit is used up, the app rests until the time Groq names (`llm._pause`), uses the built-in rules meanwhile and says so on the page and in the Activity panel.
 
 ## Screen layout and the activity panel
 
@@ -103,3 +103,19 @@ Stats gaps: Settings, Data health lists teams with no stats record and offers on
 
 ## Stats come first
 A game is only decided once its team stats are in (`today.games_with_candidates`, setting `need_stats`, on by default). Games without stats are listed as "Waiting for stats" on Today and never reach Groq, a slip or a code. Settings has one switch to judge them on prices alone instead.
+
+## One decision per game
+The system decides. It never shows two different odds for one game and asks the person to choose.
+For each game the program draws up a short list (`today.shortlist`: the best option in the mode's band and near rivals). Groq takes one of them or leaves the game out (`supervisor`, `llm.judge`). If Groq takes a different option than the program ranked first, that is a swap and it is applied, not offered: the card shows only the chosen pick, with "Groq took this one". Without Groq, or when Groq is resting, the program's first option stands and is marked "Not reviewed". The card never carries an "other mode" alternative.
+The one place that still shows swaps for a person to accept is Check a code (audit) and Batch Surgeon, because those work on codes pulled from SportyBet, where the person decides later whether to rebuild the code. Their swaps are suggestions on an existing code, not a second pick for a new one.
+
+## Games that could not be reviewed
+A game is unreviewed when Groq is off, has no key, is resting after its free limit, left the game out of a bad batch, or failed. Unreviewed picks are shown as "Not reviewed", never as approved, and strict review blocks making codes from them.
+Solution: when the rest ends the review starts again by itself (`routes/activity._resume_after_rest`, flag `groq_retry_pending`, checked each time the panel asks for the feed). Games are reviewed soonest kickoff first, answers are cached for 6 hours, so a game is never asked twice. A review also waits until the game's stats are in.
+
+## Today and the full market list
+Today is the decision page: one pick per game, after stats, rules and Groq, with the stake figures on the card, ready to tick and make a code.
+Value Singles (`/leagues/singles`, `/basketball/singles`) is the same engine shown as a full list: every market on every game, ranked by edge, with the stake sizing table. It is no longer a menu item. It is reached from a link on Today ("Every market") and the menu marks Today as active there. It uses the same stats rule and the same supervisor, so it never shows a game whose stats are missing.
+
+## Stats pass
+SportyBet's stats service needs a pass that only a match's Statistics tab gives. The app keeps the pass it sees (`bridge._save_sr_token`) and shows it in the Activity panel. With a pass, a league fetch queues the stats of every team in the same trip. Without one the stats are kept as pending and fetched on the next click from a Statistics tab. "Get stats for these games" (`POST /bridge/stats-queue`) queues the stats for every upcoming game in one job.

@@ -45,6 +45,7 @@
 {% endif %}
 
 {{ m.stats_button(sport, days, date_val or "") }}
+<p class="small muted every-market">One pick per game, already decided. <a href="{{ url_for('leagues.singles') }}">Every market, football</a> · <a href="{{ url_for('basketball.singles') }}">Every market, basketball</a> (the full list with stake sizes).</p>
 {% if waiting %}
 <section class="card waiting-stats">
   <h3>Waiting for stats: {{ waiting|length }} game{{ 's' if waiting|length != 1 }}</h3>
@@ -57,7 +58,7 @@
   {{ s.tickbar() }}
   <div class="picks">{% for c in cards %}
     <div>{{ s.pick_card(c) }}
-    {% if c.alt %}<p class="small muted alt">{{ 'Pays more' if other == 'pays' else 'Safer' }} on this game: {{ c.alt.say }} at {{ '%.2f'|format(c.alt.odds) }}</p>{% endif %}</div>
+    </div>
   {% endfor %}</div>
   {% if held %}<p class="muted small">Held back before showing: {{ held }}.</p>{% endif %}
   {% if skipped %}<p class="muted small">{{ skipped }} other game{{ 's' if skipped != 1 }} had nothing we'd suggest.</p>{% endif %}
