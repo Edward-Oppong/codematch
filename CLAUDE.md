@@ -30,6 +30,8 @@ Build `codematch.zip` without `data`, `venv`, `.git`, `.pytest_cache` and `__pyc
 - Unreviewed games are retried by themselves when Groq's rest ends. Never loop on a rate limit: honour `groq_pause_until`.
 - Value Singles is a full list view, reached from Today, not a separate decision path. It must use the same rules.
 
-The council: Groq's verdicts go through `analysis/council.py` at the end of `llm.judge`. Majority rules, disagreement leaves the
-game out, the reviewers only choose among options already priced and gated, and the app stays under 45 free requests a day.
+Two supervisors: Groq and the first OpenRouter model each review, read each other where they differ, and must agree (or a
+referee, the second model, breaks the tie two of three); otherwise the game is left out. This is `analysis/council.py`, called at
+the end of `llm.judge`. They only choose among options already priced and gated, and the app stays under 45 free requests a day.
+Reset fetch (`POST /bridge/reset`, `bridge.clear_leftovers`) empties the fetch queue; every new fetch also drops stats left by an earlier one.
 The OpenRouter key lives in `.env` or Settings, never in code, tests or the zip.

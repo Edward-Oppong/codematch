@@ -120,13 +120,19 @@ Value Singles (`/leagues/singles`, `/basketball/singles`) is the same engine sho
 ## Stats pass
 SportyBet's stats service needs a pass that only a match's Statistics tab gives. The app keeps the pass it sees (`bridge._save_sr_token`) and shows it in the Activity panel. With a pass, a league fetch queues the stats of every team in the same trip. Without one the stats are kept as pending and fetched on the next click from a Statistics tab. "Get stats for these games" (`POST /bridge/stats-queue`) queues the stats for every upcoming game in one job.
 
-## The council (extra reviewers)
+## Two supervisors that council each other (Groq and OpenRouter)
 
-Groq reviews every game first. Up to two free OpenRouter models (Settings, Council) then read the same short list the engine
-already priced and gated, and each chooses one numbered option or leaves the game out. `app/analysis/council.py` counts the
-votes: a pick needs more than half of the reviewers that answered; no majority, or a majority for leaving the game out,
-leaves the game out. Nobody can add a pick or change a number. A reviewer that fails is skipped and the rest decide. If only
-Groq answered, Groq's verdict stands.
+Groq (`llm.judge`) and the first free OpenRouter model (Settings, Two supervisors) each read the same short list the engine
+already priced and gated and choose one numbered option or leave the game out. `app/analysis/council.py` then runs:
+
+1. both review on their own;
+2. where they chose differently, each is shown the other's choice and reason (`other_supervisor`) and answers again;
+3. if they now agree, that stands, at most medium confidence;
+4. if they still disagree, the optional second OpenRouter model votes as referee (two of three win); with no referee, or no
+   majority, or a majority for leaving it out, the game is left out.
+
+Nobody can add a pick or change a number. If the OpenRouter side cannot answer (limit, error, no key), Groq's verdict stands
+and the page says Groq alone decided.
 
 OpenRouter's free models are capped per account at 50 requests a day and 20 a minute, so games go five to a request, answers
 are kept for 6 hours, and the app stops at 45 requests a day. The key is `OPENROUTER_API_KEY` in `.env` or Settings, never in code.

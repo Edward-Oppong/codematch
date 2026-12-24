@@ -231,3 +231,42 @@ def test_activity_counts_a_stats_job_as_stats(app):
     out = activity._job_view(j) if hasattr(activity, "_job_view") else None
     if out is not None:
         assert out["received"] == 3 and out["stats_job"] is True and out["games"] == 2
+
+
+# ---------- Reset fetch: nothing left over ----------
+def test_reset_empties_the_queue_but_keeps_games_and_stats(app, arsenal):
+    from app.routes import bridge
+    con = _con(app)
+    store.save_event(con, future(arsenal))
+    _form(con, 11, "Arsenal", 1)
+    bridge._save(con, {"id": "j1", "label": "x", "requests": [], "created": int(time.time()), "status": "waiting",
+                       "received": 0, "failed": 0, "msgs": []})
+    store.put_blob(con, "sr_pending", "meta", {"urls": ["u"], "ts": int(time.time())})
+    store.put_blob(con, "sr_asked:5", "meta", {"ts": 1})
+    store.put_blob(con, "sr_none:5", "meta", {"why": "x", "ts": 1})
+    r = app.test_client().post("/bridge/reset", headers={"Origin": "http://localhost", "Referer": "http://localhost/leagues/"})
+    assert r.status_code == 302 and r.headers["Location"].endswith("/leagues/?reset=done")
+    con = _con(app)
+    assert bridge._job(con) is None and store.get_blob(con, "sr_pending") is None and store.get_blob(con, "sr_asked:5") is None
+    assert store.get_blob(con, "sr_none:5") is not None                     # what Sportradar answered is kept
+    assert con.execute("SELECT COUNT(*) FROM events").fetchone()[0] == 1
+    assert con.execute("SELECT COUNT(*) FROM team_form_cache").fetchone()[0] == 1
+
+
+def test_reset_will_not_send_you_to_another_site(app):
+    r = app.test_client().post("/bridge/reset", headers={"Origin": "http://localhost", "Referer": "https://evil.example/x"})
+    assert r.status_code == 302 and "evil.example" not in r.headers["Location"]
+
+
+def test_a_new_fetch_drops_stats_left_by_an_earlier_one(app):
+    from app.routes import bridge
+    con = _con(app)
+    store.put_blob(con, "sr_pending", "meta", {"urls": ["u1", "u2"], "ts": int(time.time())})
+    bridge.make_job(con, "new fetch", [{"url": "https://www.sportybet.com/api/ng/factsCenter/x"}])
+    assert store.get_blob(con, "sr_pending")[0]["urls"] == []
+
+
+def test_reset_buttons_are_on_the_pages(app):
+    c = app.test_client()
+    for url in ("/leagues/", "/quick"):
+        assert 'action="/bridge/reset"' in c.get(url).get_data(as_text=True), url

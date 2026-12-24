@@ -72,6 +72,7 @@
       <div class="act-block" id="act-pass"></div>
       <div class="act-block" id="act-groq"></div>
       <div class="act-block" id="act-job" hidden></div>
+      <form method="post" action="{{ url_for('bridge.reset') }}" class="act-block"><button class="secondary small" title="Empties the fetch queue. Saved games and stats stay.">Reset fetch</button></form>
       <ol class="act-list" id="act-list"></ol>
       <p class="muted small" id="act-empty">Nothing has run yet. Fetches, stats and reviews appear here as they happen.</p>
     </div>
