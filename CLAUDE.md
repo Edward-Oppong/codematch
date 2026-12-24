@@ -29,3 +29,7 @@ Build `codematch.zip` without `data`, `venv`, `.git`, `.pytest_cache` and `__pyc
 - Stats come first. A game is decided only when its stats are in (setting `need_stats`); the automatic review also waits for stats.
 - Unreviewed games are retried by themselves when Groq's rest ends. Never loop on a rate limit: honour `groq_pause_until`.
 - Value Singles is a full list view, reached from Today, not a separate decision path. It must use the same rules.
+
+The council: Groq's verdicts go through `analysis/council.py` at the end of `llm.judge`. Majority rules, disagreement leaves the
+game out, the reviewers only choose among options already priced and gated, and the app stays under 45 free requests a day.
+The OpenRouter key lives in `.env` or Settings, never in code, tests or the zip.

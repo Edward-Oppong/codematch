@@ -62,6 +62,29 @@ happens in your own browser, with your own SportyBet session; the app never cont
   {% if groq.from_env %}<p class="muted small">A key is set in the GROQ_API_KEY environment variable and is used first.</p>{% endif %}
 </section>
 
+<section class="card" id="council">
+  <h2>Council: more reviewers</h2>
+  <p class="muted">Groq reviews each game first. Up to two free OpenRouter models then read the same short list and vote.
+  A pick needs most reviewers behind it; if they disagree, the game is left out. They cannot add a pick or change a number.
+  A free key is at openrouter.ai. Free models are capped at {{ council.cap }} requests a day here (OpenRouter's own cap is 50),
+  so games go five to a request and answers are kept for hours.</p>
+  <form method="post" action="{{ url_for('imports.council_save') }}" class="stack">
+    <label>OpenRouter key <input type="password" name="or_key" autocomplete="off" placeholder="{{ 'saved, ends ' + council.tail if council.saved else 'paste your key' }}"></label>
+    <label>Reviewer models (up to two, separated by commas) <input name="or_models" value="{{ council.models|join(', ') }}"></label>
+    <label><input type="checkbox" name="council_on" value="1"{{ ' checked' if council.on }}> Use the council</label>
+    <p class="muted small">Free requests left today: {{ council.left }} of {{ council.cap }}.
+    {% if council.from_env %}A key is set in the OPENROUTER_API_KEY environment variable and is used first.{% endif %}</p>
+    <p><button>Save</button>
+    <button formaction="{{ url_for('imports.council_test') }}" class="secondary">Save and test</button>
+    <button formaction="{{ url_for('imports.council_models') }}" class="secondary">Find free models</button></p>
+  </form>
+  {% if or_list %}
+  <h3>Free models right now</h3>
+  <table class="plain">{% for mdl in or_list %}<tr><td>{{ mdl.id }}<td class="muted small">{{ mdl.context or '' }}
+    <td><form method="post" action="{{ url_for('imports.council_pick') }}" style="display:inline"><input type="hidden" name="model" value="{{ mdl.id }}"><button class="secondary small">Add to council</button></form>{% endfor %}</table>
+  {% endif %}
+</section>
+
 <section class="card">
   <p><a href="{{ url_for('leagues.index') }}#get-leagues"><b>Add football leagues</b></a> ·
      <a href="{{ url_for('basketball.index') }}#get-leagues"><b>Add basketball leagues</b></a></p>

@@ -9,13 +9,13 @@ from flask import Blueprint, render_template, request, send_file
 
 from .. import store
 from ..db import get_db
-from ..analysis import llm
+from ..analysis import council, llm
 from ..sources.sportybet import importer, snippets
 
 bp = Blueprint("imports", __name__, url_prefix="/import")
 
 
-def _page(msgs=(), models=None):
+def _page(msgs=(), models=None, or_list=None):
     from .bridge import is_key_pinned, key
     con = get_db()
     cfg = llm.config(con)
@@ -23,7 +23,10 @@ def _page(msgs=(), models=None):
     from . import now_ms
     health = record.data_health(con, now_ms())
     groq = {"saved": bool(cfg["key"]), "tail": cfg["key"][-4:], "model": cfg["model"], "on": cfg["on"], "research": cfg["research"], "strict": cfg["strict"], "research_model": cfg["research_model"], "from_env": cfg["from_env"]}
-    return render_template("imports/index.html", msgs=msgs, groq=groq, health=health, directory_snippet=snippets.directory_snippet(),
+    cc = council.config(con)
+    cncl = {"saved": bool(cc["key"]), "tail": cc["key"][-4:], "models": cc["models"], "on": cc["on"], "from_env": cc["from_env"],
+            "left": council.left_today(con), "cap": council.DAILY_CAP}
+    return render_template("imports/index.html", msgs=msgs, groq=groq, council=cncl, or_list=or_list, health=health, directory_snippet=snippets.directory_snippet(),
                            bb_directory_snippet=snippets.basketball_directory_snippet(),
                            counts=store.counts(con), models=models, bookmarklet=snippets.bookmarklet(request.host_url, key(con)),
                            bridge_pinned=is_key_pinned(), samples=store.unread_samples(con), need_stats=store.settings(con).get("need_stats", True) is not False)
@@ -112,6 +115,51 @@ def alias_save():
     con.execute("INSERT OR REPLACE INTO team_aliases_sport(alias, sport_id, canonical_name) VALUES(?,?,?)", (alias, sport, canon))
     con.commit()
     return _page([(True, f"{alias} will now be matched to {canon}.")])
+
+
+def _council_store():
+    con = get_db()
+    values = {"council_on": bool(request.form.get("council_on"))}
+    models = [" ".join(m.split()) for m in (request.form.get("or_models") or "").replace("\n", ",").split(",")]
+    values["or_models"] = ",".join([m for m in models if m and len(m) <= 120][:council.MAX_REVIEWERS])
+    key = (request.form.get("or_key") or "").strip()
+    if key:
+        values["or_key"] = key
+    store.save_settings(con, **values)
+    return con
+
+
+@bp.post("/council")
+def council_save():
+    _council_store()
+    return _page([(True, "Council settings saved.")])
+
+
+@bp.post("/council-test")
+def council_test():
+    con = _council_store()
+    ok, msg = council.test_connection(con)
+    return _page([(ok, msg)])
+
+
+@bp.post("/council-models")
+def council_models():
+    con = _council_store()
+    models, why = council.list_models(con)
+    if why:
+        return _page([(False, f"Could not get the model list: {why}.")])
+    return _page([(True, f"OpenRouter lists {len(models)} free models right now. Pick up to two below.")], or_list=models)
+
+
+@bp.post("/council-pick")
+def council_pick():
+    con = get_db()
+    name = " ".join((request.form.get("model") or "").split())
+    if not name or len(name) > 120:
+        return _page([(False, "Pick a model from the list.")])
+    cur = [m for m in council.config(con)["models"] if m != name]
+    store.save_settings(con, or_models=",".join((cur + [name])[-council.MAX_REVIEWERS:]))
+    return _page([(True, f"{name} added to the council. It keeps the last {council.MAX_REVIEWERS} you pick.")])
 
 
 @bp.post("/groq-test")
