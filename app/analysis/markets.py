@@ -645,9 +645,13 @@ def build_priced(event, family="goals"):
                 continue
             if o.get("isActive") != 1 or odds <= 1:
                 continue
-            out[f"{r[1]}: {o['desc']}"] = {"win": r[2], "push": r[3], "odds": odds, "prob": prob,
-                                           "ret": odds * prob, "market": desc, "mid": mid, "spec": spec,
-                                           "oid": o.get("id"), "family": family, "desc": o.get("desc", "")}
+            label = f"{r[1]}: {o['desc']}"
+            same = out.get(label)
+            if same and same["win"] == r[2] and same["push"] == r[3] and same["odds"] >= odds:
+                continue         # the same bet offered twice (Correct Score in two markets): keep the better price
+            out[label] = {"win": r[2], "push": r[3], "odds": odds, "prob": prob,
+                          "ret": odds * prob, "market": desc, "mid": mid, "spec": spec,
+                          "oid": o.get("id"), "family": family, "desc": o.get("desc", "")}
     _resolve_refunds(out)
     return out
 
