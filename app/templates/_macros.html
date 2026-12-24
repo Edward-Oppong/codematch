@@ -102,6 +102,14 @@
 </nav>
 {% endmacro %}
 
+{% macro leagues_soon_button(days='2') %}
+<form class="fetch leagues-soon" onsubmit="return false">
+  <input type="hidden" name="days" value="{{ days }}">
+  <button type="button" class="secondary" data-cm-queue="{{ url_for('leagues.queue_soon') }}" data-label="Leagues playing soon">Fetch only leagues with games in the next {{ days }} days</button>
+  <span class="cm-status muted small" aria-live="polite">Uses the games already saved, so each league needs one full fetch first.</span>
+</form>
+{% endmacro %}
+
 {% macro stats_button(sport='all', days='3', date='') %}
 <form class="fetch stats-fetch" onsubmit="return false">
   <input type="hidden" name="sport" value="{{ sport }}"><input type="hidden" name="days" value="{{ days }}"><input type="hidden" name="date" value="{{ date }}">

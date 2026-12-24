@@ -566,6 +566,33 @@ def queue():
     return jsonify(id=job["id"], n=len(job["requests"]))
 
 
+@bp.post("/queue-soon")
+def queue_soon():
+    """Fetch only the leagues that have games in the next few days (football and basketball), instead of every league.
+    It goes by the games already saved, so a league has to have been fetched once."""
+    import time
+    from .bridge import make_job, _save
+    con = get_db()
+    try:
+        days = min(max(int(request.form.get("days") or 2), 1), 7)
+    except ValueError:
+        days = 2
+    now_ms = int(time.time() * 1000)
+    fb = store.leagues_playing(con, "sr:sport:1", now_ms, days)
+    bb = store.leagues_playing(con, "sr:sport:2", now_ms, days)
+    if not fb and not bb:
+        return jsonify(error="No saved games to go by yet. Tick your leagues below and fetch them once; after that this button fetches only the leagues that play soon."), 400
+    reqs = (list(snippets.leagues_snippet(fb).requests) if fb else []) + (
+        list(snippets.basketball_leagues_snippet(bb).requests) if bb else [])
+    label = f"{len(fb)} football and {len(bb)} basketball leagues playing in {days} day{'s' if days != 1 else ''}"
+    job = make_job(con, label, reqs)
+    if not job:
+        return jsonify(error="nothing to fetch"), 400
+    job["league_import"] = True
+    _save(con, job)
+    return jsonify(id=job["id"], n=len(job["requests"]))
+
+
 @bp.post("/directory/queue")
 def queue_directory():
     """Fetch the league list again with the CodeMatch button, so leagues and tournaments added on SportyBet since
