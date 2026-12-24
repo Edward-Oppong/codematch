@@ -656,3 +656,26 @@ def test_skipped_stats_are_fetched_when_a_pass_shows_up(client, app, loaded):
     assert [q["url"] for q in r["requests"]] == urls and all(q["sr_gismo"] for q in r["requests"])
     r = client.get(f"/bridge/job?v=6&k={key(con)}&srt=exp={far}~hmac=abc", headers={"Origin": "https://www.sportybet.com"}).get_json()
     assert r["requests"] == []                          # used once
+
+
+def test_panel_reports_the_stats_pass(client, app, loaded):
+    from app.routes import bridge
+    from app.routes.bridge import key
+    con = connect(app.config["DB_PATH"])
+    assert client.get("/activity").get_json()["stats_pass"] is None
+    far = 4102444800
+    client.get(f"/bridge/job?v=6&k={key(con)}&srt=exp={far}~hmac=abc", headers={"Origin": "https://www.sportybet.com"})
+    assert client.get("/activity").get_json()["stats_pass"] == far
+    assert 'id="act-pass"' in client.get("/").get_data(as_text=True)
+
+
+def test_league_games_queue_their_stats_when_a_pass_is_saved(client, app, loaded):
+    """With a pass saved, the button is handed the pass with its job, so queued stats are fetched in the same trip."""
+    from app.routes import bridge
+    from app.routes.bridge import key
+    con = connect(app.config["DB_PATH"])
+    far = 4102444800
+    bridge._save_sr_token(con, f"exp={far}~hmac=abc")
+    bridge.make_job(con, "League games", [{"url": "https://www.sportybet.com/x"}])
+    r = client.get(f"/bridge/job?v=6&k={key(con)}", headers={"Origin": "https://www.sportybet.com"}).get_json()
+    assert r["sr_token"] == f"exp={far}~hmac=abc" and r["requests"]

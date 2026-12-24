@@ -249,6 +249,17 @@ def _stats_catch_up_job(con):
     return job
 
 
+def stats_pass_until(con):
+    """When the saved stats pass runs out (epoch seconds), or 0 when there is none to use."""
+    if not _get_sr_token(con):
+        return 0
+    row = store.get_blob(con, "sr_token")
+    d = row[0] if row and isinstance(row[0], dict) else {}
+    if d.get("exp"):
+        return int(d["exp"])
+    return int(d.get("ts") or 0) + 540
+
+
 @bp.get("/job")
 def job():
     con = get_db()
