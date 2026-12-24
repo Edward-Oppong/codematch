@@ -971,6 +971,10 @@ def reason_pick(
     else:
         mkt_p = posted_p
 
+    # A long shot must never be lifted above its own de-vigged price: with the posted chance at 0.6% and the
+    # de-vigged one at 0.13%, a 0.5% floor made a 135.0 price look like +67% value.
+    floor = min(floor, mkt_p) if mkt_p > 0 else floor
+
     # 2. Independent stats probability (when Sportradar or DC stats exist)
     if cnt_bundle:
         stat_p = poisson.count_market_prob(cnt_bundle.get("stat"), label)
@@ -1006,7 +1010,10 @@ def reason_pick(
         # the de-vigged price that is misfit, not an edge (on one real game it produced 'edges' of up to +128%).
         # Trust the model only as far as independent evidence (team stats, lineups) backs it.
         trust = 0.15 + 0.85 * _clamp(evidence / 0.6, 0.0, 1.0)
-        reasoned_p = mkt_p + trust * (raw_reasoned_p - mkt_p)
+        # Only what the stats MOVED the model by counts: the model's own misfit against the de-vigged price (up to
+        # 2.7 points on one real game) is not evidence, so the model is compared with itself before the stats.
+        stat_move = raw_reasoned_p - (mkt_model_p if mkt_model_p is not None else mkt_p)
+        reasoned_p = _clamp(mkt_p + trust * stat_move, floor, 0.995)
     else:
         # Non-goal / unmodeled lines: start from de-vigged prob + small bounded stat alignment
         reasoned_p = _clamp(mkt_p + stat_nudge * 0.5, floor, 0.995)
@@ -1094,6 +1101,10 @@ def reason_pick(
         gap_vs_mkt = reasoned_p - mkt_p
         if gap_vs_mkt > 0.10:
             reasoned_p = _clamp(mkt_p + 0.10 + 0.35 * (gap_vs_mkt - 0.10), floor, 0.995)
+            gap_vs_mkt = reasoned_p - mkt_p
+        elif gap_vs_mkt < -0.10:
+            # the same cap downwards: the stats cannot overturn the market in either direction
+            reasoned_p = _clamp(mkt_p - 0.10 + 0.35 * (gap_vs_mkt + 0.10), floor, 0.995)
             gap_vs_mkt = reasoned_p - mkt_p
         if stat_p is not None and gap_vs_mkt > 0.12:
             large_disagreement = True
