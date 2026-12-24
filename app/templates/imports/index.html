@@ -16,6 +16,14 @@ happens in your own browser, with your own SportyBet session; the app never cont
     <label><input type="checkbox" name="need" value="1" {{ 'checked' if need_stats else '' }} onchange="this.form.submit()"> Only pick games that have stats</label>
     <small class="muted">On: games with no stats wait. Off: they are judged on prices alone.</small>
   </form>
+  {% if samples %}
+  <details class="notice"><summary>{{ samples|length }} kind{{ 's' if samples|length != 1 }} of stats answer could not be read. Open this and send it so it can be fixed.</summary>
+    {% for x in samples %}<p><b>{{ x.kind }}</b>: {{ x.why }}</p>
+    <textarea readonly rows="6" style="width:100%;font:12px monospace" onclick="this.select()">{{ x.shape|tojson }}
+
+{{ x.head }}</textarea>{% endfor %}
+  </details>
+  {% endif %}
   {% if health.form_teams == 0 %}<p class="notice">No team stats are saved at all. The fetch has not brought any in, so every pick is judged on prices only.</p>{% endif %}
   {% if health.gaps and health.form_teams %}
   <p>These teams have no stats record. If the stats are saved under another name, match them:</p>

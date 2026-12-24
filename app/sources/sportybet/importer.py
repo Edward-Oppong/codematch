@@ -9,6 +9,7 @@ stats_season_standings) which SportyBet's stats widget loads from lmt.fn.sportra
 """
 import base64
 import json
+import time
 from collections import Counter
 
 from ... import store
@@ -163,8 +164,37 @@ def _upsert_match_intel(con, match_id: int, col: str, val_json: str, fetched_at:
     con.commit()
 
 
+def _outline(x, depth=4):
+    """The shape of a response (keys and types, no values), so a format we do not read can be fixed."""
+    if depth == 0:
+        return type(x).__name__
+    if isinstance(x, dict):
+        return {k: _outline(v, depth - 1) for k, v in list(x.items())[:25]}
+    if isinstance(x, list):
+        return [_outline(x[0], depth - 1), f"... {len(x)} items"] if x else []
+    return type(x).__name__
+
+
+def _keep_sample(con, sr_kind, obj, why):
+    """Keep one example of an answer we could not read, for Settings, Data health. No keys or personal data are in it."""
+    try:
+        head = json.dumps(obj, ensure_ascii=False)[:2500]
+        store.put_blob(con, f"sr_sample:{sr_kind}", "meta", {"kind": sr_kind, "why": why, "shape": _outline(obj), "head": head,
+                                                              "ts": int(time.time())})
+    except Exception:
+        pass
+
+
 def _handle_sportradar(con, obj: dict, sr_kind: str):
     """Handle a Sportradar GISMO response. Returns (kind_str, [(ok, message)])."""
+    kind, msgs = _handle_sportradar_inner(con, obj, sr_kind)
+    bad = [m for ok, m in msgs if not ok]
+    if bad:
+        _keep_sample(con, sr_kind, obj, bad[0])
+    return kind, msgs
+
+
+def _handle_sportradar_inner(con, obj: dict, sr_kind: str):
     try:
         if sr_kind == "match_stats":
             parsed = sr_parser.parse_match_stats(obj)

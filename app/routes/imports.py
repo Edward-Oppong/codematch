@@ -26,7 +26,7 @@ def _page(msgs=(), models=None):
     return render_template("imports/index.html", msgs=msgs, groq=groq, health=health, directory_snippet=snippets.directory_snippet(),
                            bb_directory_snippet=snippets.basketball_directory_snippet(),
                            counts=store.counts(con), models=models, bookmarklet=snippets.bookmarklet(request.host_url, key(con)),
-                           bridge_pinned=is_key_pinned(), need_stats=store.settings(con).get("need_stats", True) is not False)
+                           bridge_pinned=is_key_pinned(), samples=store.unread_samples(con), need_stats=store.settings(con).get("need_stats", True) is not False)
 
 
 @bp.route("/", methods=["GET", "POST"])
