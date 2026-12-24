@@ -1,5 +1,7 @@
 # CodeMatch · Quantitative Sports Odds Analytics & Accumulator Optimization Platform
 
+> **Current flow, December 2026.** The source of truth is [ARCHITECTURE.md](ARCHITECTURE.md). Games are decided only once their team stats are in. Each game gets one decision (the program shortlists, Groq takes one option or leaves the game out, and a swap is applied, never offered as a second set of odds). Value Singles is the full market list, reached from Today. Parts of this document describe the earlier layout.
+
 <p align="center">
   <img src="docs/images/codematch-hero.jpg" alt="CodeMatch Portfolio Hero" width="100%" />
 </p>

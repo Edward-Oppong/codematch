@@ -22,3 +22,10 @@ Direct, short, plain words, no jargon. No dashes as separators in writing or int
 ## Delivering
 
 Build `codematch.zip` without `data`, `venv`, `.git`, `.pytest_cache` and `__pycache__`. Unzip it fresh and run the tests there. Tell the user to copy their own `data` folder over.
+
+## Decision rules added in December 2026
+
+- One decision per game. Never show two different odds for a game and say one is better. Groq's swap is applied, not offered. Check a code and Batch Surgeon are the only places that suggest swaps, because they work on pulled codes.
+- Stats come first. A game is decided only when its stats are in (setting `need_stats`); the automatic review also waits for stats.
+- Unreviewed games are retried by themselves when Groq's rest ends. Never loop on a rate limit: honour `groq_pause_until`.
+- Value Singles is a full list view, reached from Today, not a separate decision path. It must use the same rules.

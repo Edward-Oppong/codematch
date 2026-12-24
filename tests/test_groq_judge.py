@@ -461,7 +461,7 @@ def test_menu_marks_the_right_item_on_merged_pages(client):
     def active(path):
         html = client.get(path).get_data(as_text=True)
         return re.findall(r'nav-item active"><span class="nav-icon">[^<]*</span> ([^<\n]+)', html)
-    assert active("/basketball/singles") == ["Value Singles"]
+    assert active("/basketball/singles") == ["Today"]
     assert active("/basketball/games") == ["Games"]
     assert active("/results/") == ["My results"]
     assert active("/codes/combo") == ["Codes"]
@@ -786,3 +786,40 @@ def test_review_waits_for_stats(client, app, loaded, monkeypatch):
     bridge._save(con, j)
     client.post(f"/bridge/done?job={j['id']}&k={key(con)}", headers={"Origin": "https://www.sportybet.com"})
     assert any(i["title"] == "Reviewing every game" for i in client.get("/activity").get_json()["items"])
+
+
+# ---- no second odds offered; unreviewed games are retried ----
+
+def test_today_never_offers_a_second_set_of_odds(client, app, loaded):
+    html = client.get("/quick").get_data(as_text=True)
+    assert "on this game:" not in html and 'class="small muted alt"' not in html
+
+
+def test_groq_swap_is_applied_not_offered(client, app, loaded, monkeypatch):
+    _save(app, groq_key="test-key", groq_on=True, groq_research=False)
+    seen = {}
+    def two_options(cfg, messages, **kw):
+        data = json.loads(messages[1]["content"])
+        seen["n"] = max(len(g["options"]) for g in data["games"])
+        return json.dumps({"games": [{"id": g["id"], "choice": len(g["options"]), "reason": "Takes the safer price.", "confidence": "medium"}
+                                      for g in data["games"]]})
+    monkeypatch.setattr(llm, "_call", two_options)
+    html = client.get("/quick").get_data(as_text=True)
+    assert "Groq took this one" in html or "Groq agrees" in html
+    assert "Safer on this game" not in html and "Pays more on this game" not in html
+
+
+def test_unreviewed_games_are_reviewed_when_the_rest_is_over(client, app, loaded, monkeypatch):
+    from app import store
+    import time
+    _save(app, groq_key="test-key", groq_on=True, groq_research=False)
+    con = connect(app.config["DB_PATH"])
+    store.save_settings(con, groq_retry_pending=True, groq_pause_until=time.time() + 600)
+    monkeypatch.setattr(llm, "_call", _verdict_all(1, "ok"))
+    client.get("/activity")                                            # still resting: nothing starts
+    assert client.get("/activity").get_json()["items"] == []
+    store.save_settings(con, groq_pause_until=time.time() - 1)
+    client.get("/activity")                                            # the rest is over: the review starts once
+    items = client.get("/activity").get_json()["items"]
+    assert any(i["title"] == "Reviewing every game" for i in items)
+    assert not store.settings(con).get("groq_retry_pending")

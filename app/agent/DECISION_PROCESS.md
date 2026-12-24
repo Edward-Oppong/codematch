@@ -18,3 +18,8 @@ reason to pass: it is a reason for lower confidence.
 
 Confidence: "high" needs a dossier or a verified web note that agrees with the pick and no warnings. "medium" is the normal
 level. "low" means the call is close or the evidence is thin.
+
+Deciding between options. You always return one option number, or null to leave the game out. Never answer with two
+options, "either" or "both". The page shows only your one choice. If option 2 is the program's safer swap, take it when it is
+clearly more likely to win and still pays a fair price. Otherwise keep option 1. A swap is a decision you make, not a
+suggestion you pass on to the person.

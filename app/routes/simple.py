@@ -149,9 +149,7 @@ def today_page():
             best = took
         chosen.append(best)
         saved.append(g.get("saved_at") or 0)
-        other_pick = today.choose(cands, other)
-        cards.append({**_card(best, sport == "bb"), "tournament": g.get("tournament"), "ai": note,
-                      "alt": _card(other_pick, sport == "bb") if other_pick and other_pick["label"] != best["label"] else None})
+        cards.append({**_card(best, sport == "bb"), "tournament": g.get("tournament"), "ai": note})
     summary = {"picks": len(cards), "left_out": len(passed),
                "agreed": sum(1 for c in cards if c["ai"] and c["ai"].get("agrees")),
                "swapped": sum(1 for c in cards if c["ai"] and not c["ai"].get("agrees") and not c["ai"].get("unreviewed")),
