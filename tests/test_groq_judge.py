@@ -679,3 +679,15 @@ def test_league_games_queue_their_stats_when_a_pass_is_saved(client, app, loaded
     bridge.make_job(con, "League games", [{"url": "https://www.sportybet.com/x"}])
     r = client.get(f"/bridge/job?v=6&k={key(con)}", headers={"Origin": "https://www.sportybet.com"}).get_json()
     assert r["sr_token"] == f"exp={far}~hmac=abc" and r["requests"]
+
+
+def test_unused_response_types_are_not_counted_as_unreadable(client, app, loaded):
+    from app.routes import bridge
+    from app.routes.bridge import key
+    con = connect(app.config["DB_PATH"])
+    j = bridge.make_job(con, "Fetch leagues", [{"url": "https://www.sportybet.com/x"}])
+    k = key(con)
+    r = client.post(f"/bridge/import?job={j['id']}&k={k}", data='{"bizCode": 10000, "data": {"foo": 1}}',
+                    headers={"Origin": "https://www.sportybet.com"})
+    got = client.get(f"/bridge/status?job={j['id']}&k={k}", headers={"Origin": "https://www.sportybet.com"}).get_json()
+    assert not any("isn't a response type" in str(m) for m in got.get("msgs", []))
