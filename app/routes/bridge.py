@@ -587,6 +587,10 @@ def import_one():
             j["sr_received"] = j.get("sr_received", 0) + 1
         else:
             j["received"] += 1
+        unused = [m for m in msgs if not m[0] and "isn't a response type the app uses" in m[1]]
+        if unused and not j.get("check"):
+            j["ignored"] = j.get("ignored", 0) + len(unused)       # pages SportyBet sends along that CodeMatch has no use for
+            msgs = [m for m in msgs if m not in unused]
         j["msgs"] += [list(m) for m in msgs]
         return add
 
