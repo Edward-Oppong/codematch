@@ -40,7 +40,11 @@ SportyBet. Codes CodeMatch makes have already been through layers 1 to 7, so the
    and Over 2.5 (fit error 0.0106, now 0.0004). They now read only the full game total. Combos that mix full time with
    one half ("Double Chance & 1H BTTS") were priced on the full time grid, up to 26 points off the bookmaker; they are
    now left to the bookmaker's price. The test holds every goal pick within 6 points of the market.
-5. Reasoning. A model fitted only to SportyBet's own prices knows nothing the prices do not, so it is trusted only as
+5. Reasoning. Layer 5 audit fixes (`tests/test_reasoning_layer.py`): only what the stats move the model by now counts
+   (the model's own misfit against the de-vigged price, up to 2.7 points, no longer leaks in as edge); the 10 point cap
+   on how far stats may pull a chance from the market now also applies downwards; a long shot is never lifted above its
+   own de-vigged price by the 0.5% floor (a 135.0 price at 0.13% looked like +67% value).
+   A model fitted only to SportyBet's own prices knows nothing the prices do not, so it is trusted only as
    far as independent evidence (team stats, lineups) goes: weight 0.15 with none, 1.0 with plenty. A model that lands
    more than 10pp from SportyBet's de-vigged chance triggers divergence dampening and rechecking rather than aggressive
    sizing. Each estimate carries an error band (`est_error`); `STRONG` verdicts and full fractional Kelly sizing
