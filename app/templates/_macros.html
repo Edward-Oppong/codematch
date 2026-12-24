@@ -110,6 +110,11 @@
 </form>
 {% endmacro %}
 
+{% macro tick_stats_button(label="Get stats for the ticked games") %}
+<button type="button" class="secondary" data-cm-queue="{{ url_for('bridge.stats_games') }}" data-label="Stats for ticked games">{{ label }}</button>
+<span class="cm-status muted small" aria-live="polite">Open a match's Statistics tab on SportyBet first, then click CodeMatch there. Up to 30 games at a time.</span>
+{% endmacro %}
+
 {% macro stats_button(sport='all', days='3', date='') %}
 <form class="fetch stats-fetch" onsubmit="return false">
   <input type="hidden" name="sport" value="{{ sport }}"><input type="hidden" name="days" value="{{ days }}"><input type="hidden" name="date" value="{{ date }}">

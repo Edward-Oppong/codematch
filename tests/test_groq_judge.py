@@ -921,3 +921,58 @@ def test_empty_answer_arrives_through_the_bridge_without_a_failure(app, client):
     assert msgs and all(ok for ok, _ in msgs) and msgs[0][1].startswith("Sportradar had no data")
     j = {"sr_queued": ["u"], "sr_received": 0, "sr_empty": 3, "status": "done"}
     assert not bridge.stats_skipped(j)
+
+
+# ---- stats for the ticked games ----
+
+def test_ticked_games_ask_for_their_match_first(client, app, loaded):
+    from app.routes.bridge import key
+    con = connect(app.config["DB_PATH"])
+    ev = con.execute("SELECT event_id FROM events WHERE event_id LIKE 'sr:match:%' LIMIT 2").fetchall()
+    assert ev
+    ids = [e["event_id"] for e in ev]
+    r = client.post("/bridge/stats-games", data={"eid": ids}, headers={"Origin": "http://localhost"})
+    body = r.get_json()
+    assert r.status_code == 200, body
+    assert body["n"] == len(ids)
+    j = client.get(f"/bridge/job?v=6&k={key(con)}", headers={"Origin": "https://www.sportybet.com"}).get_json()
+    assert all("/stats_match_stats/" in q["url"] for q in j["requests"])
+
+
+def test_stats_games_needs_a_tick_and_ignores_junk(client):
+    r = client.post("/bridge/stats-games", data={}, headers={"Origin": "http://localhost"})
+    assert r.status_code == 400
+    r = client.post("/bridge/stats-games", data={"eid": ["nonsense", "sr:match:abc"]}, headers={"Origin": "http://localhost"})
+    assert r.status_code == 400
+
+
+def test_game_stats_state_in_words(app, loaded):
+    from app.analysis import today
+    from app import store
+    con = connect(app.config["DB_PATH"])
+    g = {"event_id": "sr:match:777", "home": "Zzz FC", "away": "Yyy FC"}
+    assert today.stats_state(con, g)[0] == "not asked"
+    store.put_blob(con, "sr_asked:777", "meta", {"ts": 1})
+    assert today.stats_state(con, g)[0] == "asked"
+    store.put_blob(con, "sr_none:777", "meta", {"why": "x", "ts": 1})
+    assert today.stats_state(con, g)[0] == "none"
+
+
+def test_empty_match_answer_is_remembered_for_that_match(app):
+    from app.sources.sportybet import importer
+    from app import store
+    con = connect(app.config["DB_PATH"])
+    obj = {"queryUrl": "stats_match_stats/555", "doc": [{"event": "exception", "data": {"message": "No such match."}}]}
+    importer._handle_sportradar(con, obj, "match_stats")
+    assert store.get_blob(con, "sr_none:555")
+
+
+def test_waiting_card_and_games_page_have_tick_boxes(client, loaded):
+    assert 'data-cm-queue="/bridge/stats-games"' in client.get("/games/").get_data(as_text=True)
+
+
+@pytest.mark.stats_required
+def test_today_waiting_card_lets_you_tick_games(client, loaded):
+    html = client.get("/quick").get_data(as_text=True)
+    assert "Waiting for stats" in html
+    assert 'name="eid"' in html and "/bridge/stats-games" in html and "stats not asked for yet" in html

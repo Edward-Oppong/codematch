@@ -30,9 +30,11 @@
 {% if snippet %}{{ m.snippet(snippet, "Fetch every market for the " ~ ([n_partial, 40]|min) ~ " games below that only have league markets",
    note=("Only the first 40 are included; narrow the dates for the rest. " if n_partial > 40 else "") ~ "One game every 1.5 seconds.") }}{% endif %}
 {% if games %}
+<form class="fetch stats-games" onsubmit="return false">
 <div class="scroll"><table>
-<tr><th>Kick-off<th>Game<th>League<th>Markets<th>Result<th>Odds imported</tr>
+<tr><th>Stats<th>Kick-off<th>Game<th>League<th>Markets<th>Result<th>Odds imported</tr>
 {% for g in games %}<tr class="{{ 'past' if (g.start_ms or 0) < now_ms() }}">
+<td>{% if (g.start_ms or 0) >= now_ms() %}{% set ss = stats_states.get(g.event_id) %}<label title="{{ ss[1] if ss else '' }}"><input type="checkbox" name="eid" value="{{ g.event_id }}"{{ ' disabled' if ss and ss[0] == 'none' }}> <small class="muted">{{ ss[1] if ss else '' }}</small></label>{% endif %}
 <td>{{ g.start_ms|kickoff }}
 <td><a href="{{ url_for('games.game', event_id=g.event_id) }}">{{ g.home }} v {{ g.away }}</a>
 <td class="muted">{{ g.category or '' }} {{ g.tournament or '' }}
@@ -49,5 +51,7 @@
 </td>
 <td class="muted">{{ g.saved_at|ago }}</tr>{% endfor %}
 </table></div>
+{{ m.tick_stats_button() }}
+</form>
 {% else %}<p class="muted">No imported games in these dates. Import a league from the <a href="{{ url_for('leagues.index') }}">Leagues</a> page first.</p>{% endif %}
 {% endblock %}

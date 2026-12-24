@@ -88,6 +88,24 @@ def games_with_candidates(con, sport, start_ms, end_ms, cal_adj=None, limit=80):
     return out
 
 
+def stats_state(con, g):
+    """Where one game stands with stats: ('found' | 'none' | 'asked' | 'not asked', words for the page).
+    found: both teams have saved form. none: Sportradar said it has no such match. asked: the stats were requested
+    but nothing came back to save."""
+    have = 0
+    for name in (g.get("home"), g.get("away")):
+        if name and con.execute("SELECT 1 FROM team_form_cache WHERE team_name=? COLLATE NOCASE LIMIT 1", (name,)).fetchone():
+            have += 1
+    if have == 2:
+        return "found", "stats saved"
+    mid = str(g.get("event_id") or "").split(":")[-1]
+    if store.get_blob(con, f"sr_none:{mid}"):
+        return "none", "Sportradar has no stats for this match"
+    if store.get_blob(con, f"sr_asked:{mid}"):
+        return "asked", "asked, nothing came back to save"
+    return "not asked", "stats not asked for yet"
+
+
 def needs_stats(con):
     return store.settings(con).get("need_stats", True) is not False
 

@@ -9,6 +9,7 @@ stats_season_standings) which SportyBet's stats widget loads from lmt.fn.sportra
 """
 import base64
 import json
+import re
 import time
 from collections import Counter
 
@@ -219,6 +220,9 @@ def _handle_sportradar(con, obj: dict, sr_kind: str):
     if bad:
         why = nothing_to_read(obj, sr_kind)
         if why:                                  # Sportradar answered, but it has nothing for this team, season or match
+            m = re.search(r"stats_match_stats/(\d+)", str(obj.get("queryUrl") or ""))
+            if m:                                # so the game can say "Sportradar has no stats for this match"
+                store.put_blob(con, f"sr_none:{m.group(1)}", "meta", {"why": why, "ts": int(time.time())})
             return kind, [(True, f"Sportradar had no data ({sr_kind}): {why}")]
         _keep_sample(con, sr_kind, obj, bad[0])
     return kind, msgs

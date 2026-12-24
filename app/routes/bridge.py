@@ -189,6 +189,9 @@ def _follow_hub(con, j, text):
     return add
 
 
+MAX_TICKED_STATS = 30
+
+
 @bp.post("/stats-queue")
 def stats_queue():
     """One job that fetches the stats of every upcoming game in a window: Today, Value Singles and the rest read the
@@ -217,6 +220,36 @@ def stats_queue():
            "sr_queued": [r["url"] for r in add[:300]], "stats_job": True}
     _save(con, job)
     return jsonify(id=job["id"], n=len(job["requests"]), notes=notes)
+
+
+@bp.post("/stats-games")
+def stats_games():
+    """Stats for the games the person ticked. Each game starts with its match, whose answer names both teams and the
+    season; the rest of the stats are then asked for from those ids (see _sr_add_for_event)."""
+    _from_app()
+    con = get_db()
+    eids = [e for e in dict.fromkeys(request.form.getlist("eid")) if e.startswith("sr:match:")][:MAX_TICKED_STATS]
+    if not eids:
+        return jsonify(error="Tick at least one game first."), 400
+    add, already = [], set()
+    for e in eids:
+        row = con.execute("SELECT home, away FROM events WHERE event_id=?", (e,)).fetchone()
+        mid = e.split(":")[-1]
+        if not row or not mid.isdigit():
+            continue
+        _q_sr(add, already, f"match stats: {row['home']} v {row['away']}", f"{GISMO_BASE}/stats_match_stats/{mid}")
+        store.put_blob(con, f"sr_asked:{mid}", "meta", {"ts": int(time.time())})
+        con.execute("DELETE FROM blobs WHERE key=?", (f"sr_none:{mid}",))
+    con.commit()
+    if not add:
+        return jsonify(error="Those games are not saved. Fetch the league games first."), 400
+    notes = [] if stats_pass_until(con) else [
+        "No stats pass yet. On the SportyBet tab, open any match, tap its Statistics tab, then click CodeMatch there."]
+    job = {"id": secrets.token_hex(6), "label": f"Stats for {len(add)} ticked game{'s' if len(add) != 1 else ''}",
+           "requests": add, "created": int(time.time()), "status": "waiting", "received": 0, "failed": 0, "msgs": [],
+           "sr_queued": [r["url"] for r in add], "stats_job": True}
+    _save(con, job)
+    return jsonify(id=job["id"], n=len(add), notes=notes)
 
 
 @bp.post("/queue")
