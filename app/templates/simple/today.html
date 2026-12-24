@@ -50,7 +50,7 @@
 {% if waiting %}
 <section class="card waiting-stats">
   <h3>Waiting for stats: {{ waiting|length }} game{{ 's' if waiting|length != 1 }}</h3>
-  <p class="small">Groq and the rules only decide a game once its team stats are in, so these are not picked yet. Open any match on SportyBet, tap its Statistics tab, click the CodeMatch button there, then fetch the league games again.</p>
+  <p class="small">Groq and the rules only decide a game once its team stats are in, so these are not picked yet. Tick the games you want, open any match on SportyBet, tap its Statistics tab, click CodeMatch there, then press the button below. Stats are fetched only for the games you tick.</p>
   <form class="fetch stats-games" onsubmit="return false">
     <ul class="plain">{% for w in waiting_games %}<li><label><input type="checkbox" name="eid" value="{{ w.eid }}"{{ ' checked' if w.state in ('not asked', 'asked') and loop.index <= 30 }}{{ ' disabled' if w.state == 'none' }}> {{ w.name }}</label> <small class="muted">{{ w.words }}</small></li>{% endfor %}</ul>
     {{ m.tick_stats_button() }}

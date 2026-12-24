@@ -1116,3 +1116,27 @@ def test_council_model_list_keeps_only_free_chat_models(monkeypatch, app):
     monkeypatch.setattr(council.urllib.request, "urlopen", lambda *a, **k: R(body))
     models, why = council.list_models(connect(app.config["DB_PATH"]))
     assert why is None and [m["id"] for m in models] == ["x/big:free", "z/small:free"]
+
+
+# ---- fixtures first, stats only for the games ticked ----
+
+def test_a_league_or_game_fetch_does_not_queue_stats_by_itself(app):
+    from app.routes.bridge import _sr_add_for_event
+    con = connect(app.config["DB_PATH"])
+    ev = json.dumps({"data": {"eventId": "sr:match:73263218", "homeTeamName": "A", "awayTeamName": "B", "markets": []}})
+    assert _sr_add_for_event(con, ev, {"requests": []}) == []
+    lg = json.dumps({"data": [{"events": [{"eventId": "sr:match:1", "homeTeamName": "A", "awayTeamName": "B",
+                                           "estimateStartTime": 9999999999999}]}]})
+    assert _sr_add_for_event(con, lg, {"requests": []}) == []
+
+
+def test_a_finished_league_fetch_sends_you_to_the_fixtures_and_stats_to_today(client, app):
+    from app.routes import bridge
+    con = connect(app.config["DB_PATH"])
+    j = {"id": "j1", "label": "x", "requests": [{"url": "https://www.sportybet.com/a"}], "created": 1, "status": "done",
+         "received": 1, "failed": 0, "msgs": [], "league_import": True}
+    bridge._save(con, j)
+    assert client.get("/bridge/status?job=j1", headers={"Origin": "http://localhost"}).get_json()["redirect_to"] == "/games/"
+    j2 = {**j, "id": "j2", "league_import": False, "stats_job": True, "sr_received": 3}
+    bridge._save(con, j2)
+    assert client.get("/bridge/status?job=j2", headers={"Origin": "http://localhost"}).get_json()["redirect_to"] == "/quick"

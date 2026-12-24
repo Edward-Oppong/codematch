@@ -130,3 +130,10 @@ Groq answered, Groq's verdict stands.
 
 OpenRouter's free models are capped per account at 50 requests a day and 20 a minute, so games go five to a request, answers
 are kept for 6 hours, and the app stops at 45 requests a day. The key is `OPENROUTER_API_KEY` in `.env` or Settings, never in code.
+
+## Fixtures first, then stats
+
+A league or game fetch brings fixtures only; it queues no stats (`_sr_add_for_event` returns nothing unless the job has
+`with_stats`). When it finishes, the page opens Games, where the person ticks the fixtures they want. The ticked games go to
+`/bridge/stats-games`, which asks Sportradar for each match first and then, from the match answer, the teams, head to head,
+lineups and table. When the stats are in, the page opens Today, where Groq and the council decide and the stakes are shown.

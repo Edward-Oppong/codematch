@@ -440,7 +440,7 @@ def test_basketball_stats_match_stats_and_bridge_queuing(app, client):
     with app.app_context():
         con = get_db()
         # Before team_form_cache has these teams, event queues stats_match_stats/73263218
-        q1 = _sr_add_for_event(con, ev_text, {"requests": []})
+        q1 = _sr_add_for_event(con, ev_text, {"requests": [], "with_stats": True})
         assert any(r["url"].endswith("/stats_match_stats/73263218") and r["sr_gismo"] for r in q1)
 
         # When stats_match_stats arrives, bridge queues team_lastx, H2H, and season_livetable
