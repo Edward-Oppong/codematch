@@ -778,6 +778,17 @@ def leagues_in_use(con, sport_id, now_ms, back_days=2):
     return [(r["tournament_id"], names.get(r["tournament_id"], r["tournament_id"])) for r in rows]
 
 
+def leagues_playing(con, sport_id, now_ms, days=2, back_days=1):
+    """[(tournament id, name)] of the leagues of one sport with a saved game from {back_days} day ago to {days} days
+    ahead. These are the leagues worth fetching again when only the next few days matter."""
+    cond = "(sport_id = ? OR sport_id IS NULL)" if sport_id == "sr:sport:1" else "sport_id = ?"
+    rows = con.execute(f"SELECT DISTINCT tournament_id FROM events WHERE tournament_id IS NOT NULL AND {cond} "
+                       "AND start_ms >= ? AND start_ms < ? ORDER BY tournament_id",
+                       (sport_id, now_ms - back_days * 86400000, now_ms + days * 86400000)).fetchall()
+    names = league_names(con)
+    return [(r["tournament_id"], names.get(r["tournament_id"], r["tournament_id"])) for r in rows]
+
+
 def league_names(con):
     """tournament id -> 'Country League', from imported games and the league directory, for codes that arrive with
     only a tournament id (Code Hub)."""

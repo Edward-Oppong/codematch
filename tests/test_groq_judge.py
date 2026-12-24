@@ -853,3 +853,35 @@ def test_unreadable_answers_are_kept_as_a_sample_and_shown(client, app):
     assert s and s[0]["kind"] == "match_stats" and "weird" in s[0]["head"]
     html = client.get("/import/").get_data(as_text=True)
     assert "could not be read" in html and "weird" in html
+
+
+# ---- fetch only the leagues that play soon ----
+
+def test_fetch_only_leagues_with_games_soon(client, app, loaded):
+    from app.routes.bridge import key
+    r = client.post("/leagues/queue-soon", data={"days": "7"}, headers={"Origin": "http://localhost"})
+    body = r.get_json()
+    assert r.status_code == 200, body
+    assert body["n"] >= 1
+    j = client.get(f"/bridge/job?v=6&k={key(connect(app.config['DB_PATH']))}", headers={"Origin": "https://www.sportybet.com"}).get_json()
+    assert len(j["requests"]) == body["n"]
+
+
+def test_fetch_soon_says_what_is_missing_when_nothing_is_saved(client, app):
+    r = client.post("/leagues/queue-soon", data={"days": "2"}, headers={"Origin": "http://localhost"})
+    assert r.status_code == 400 and "fetch them once" in r.get_json()["error"]
+
+
+def test_league_window_leaves_out_leagues_with_no_game_soon(app, loaded):
+    import time
+    from app import store
+    con = connect(app.config["DB_PATH"])
+    now = int(time.time() * 1000)
+    assert store.leagues_playing(con, "sr:sport:1", now, days=3650)          # games exist far ahead
+    assert store.leagues_playing(con, "sr:sport:1", now + 4000 * 86400000, days=1, back_days=0) == []
+    html = None
+
+
+def test_buttons_for_leagues_soon_show(client, loaded):
+    for url in ("/quick", "/leagues/"):
+        assert "Fetch only leagues with games in the next 2 days" in client.get(url).get_data(as_text=True), url

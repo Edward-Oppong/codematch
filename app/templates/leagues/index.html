@@ -177,6 +177,7 @@ falls and the bookmaker's margin compounds with each leg, even when every pick i
     📥 Get leagues &amp; games <span class="muted" style="font-weight: normal; font-size: 14px;">(browse &amp; import from SportyBet)</span>
   </summary>
   <div style="margin-top: 14px;">
+{{ m.leagues_soon_button("2") }}
 {% if not has_directory %}
 <p>First fetch the league list, which lists every league SportyBet offers.</p>
 {{ m.snippet(directory_snippet, "Fetch the league list", open=True) }}
