@@ -44,6 +44,7 @@
 </div>
 {% endif %}
 
+{{ m.reset_fetch_button() }}
 {{ m.leagues_soon_button("2") }}
 {{ m.stats_button(sport, days, date_val or "") }}
 <p class="small muted every-market">One pick per game, already decided. <a href="{{ url_for('leagues.singles') }}">Every market, football</a> · <a href="{{ url_for('basketball.singles') }}">Every market, basketball</a> (the full list with stake sizes).</p>

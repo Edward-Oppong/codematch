@@ -1,14 +1,17 @@
-"""A council of reviewers: Groq plus up to two free OpenRouter models.
+"""Two supervisors that also council each other: Groq and a free OpenRouter model.
 
-Groq reviews every game first (see llm.py). Each OpenRouter reviewer then reads the same short list the engine already
-priced and gated, and also chooses one numbered option or leaves the game out. Nobody can add a pick or change a number.
-The reviewers vote:
+Both read the same short list the engine already priced and gated, and each chooses one numbered option or leaves
+the game out. Nobody can add a pick or change a number. The steps:
 
-  a choice backed by most of the reviewers that answered goes through,
-  no majority, or a majority for leaving the game out, means the game is left out.
+  1. each supervisor reviews on its own (Groq in llm.py, the first OpenRouter model here),
+  2. where they chose differently, each reads the other's choice and reason and answers again,
+  3. if they now agree, that decision stands (at most medium confidence, since it took a second look),
+  4. if they still disagree, a second OpenRouter model, when one is set, votes as referee (two of three win),
+     otherwise the game is left out.
 
 OpenRouter's free models are capped per account (50 requests a day, 20 a minute), so games go five to a request, answers
-are kept for hours, and the app stops at DAILY_CAP requests a day. When a reviewer cannot answer, the others decide.
+are kept for hours, and the app stops at DAILY_CAP requests a day. When one supervisor cannot answer, the other's
+verdict stands alone and the page says so.
 """
 import hashlib
 import json
@@ -210,41 +213,166 @@ def decide(votes):
     return None, count, n, False             # no majority: the reviewers disagree
 
 
+CROSS_NOTE = ("A second supervisor reviewed these same games on its own and chose differently. For each game you are "
+              "shown their choice (an option number, or null for leave out) and their reason. Read it, weigh it on the "
+              "evidence only, and give your own final answer in the same JSON format. Keep your choice if it still "
+              "holds and switch only if their reason is better. Never switch just to agree.")
+
+
+def _show(v):
+    """A verdict as the other supervisor sees it: a 1-based option number or null, and the reason."""
+    return {"option": (v["choice"] + 1) if v.get("choice") is not None else None, "reason": str(v.get("reason") or "")[:200]}
+
+
+def _parse(reply, chunk, mode):
+    listed = reply.get("games") if isinstance(reply, dict) else reply
+    by_id = {str(x.get("id")): x for x in (listed if isinstance(listed, list) else []) if isinstance(x, dict)}
+    out = {}
+    for g in chunk:
+        v = llm._clean(by_id.get(str(g["id"])), len(g["options"]))
+        v = llm._trust_rules(v, g, mode) if v else None
+        if v is not None:
+            out[g["id"]] = v
+    return out
+
+
+def _cross_messages(chunk, others, mode, task):
+    numbered = [{**g, "options": [{"option": n + 1, **o} for n, o in enumerate(g["options"])],
+                 "other_supervisor": _show(others[g["id"]])} for g in chunk]
+    return [{"role": "system", "content": llm.system_prompt(task) + "\n\n" + CROSS_NOTE},
+            {"role": "user", "content": json.dumps({"mode": mode, "games": numbered}, ensure_ascii=False)}]
+
+
+def _cross_openrouter(con, cfg, model, games, others, mode, task):
+    """The OpenRouter supervisor's second answer for games where it and Groq differed."""
+    got = {}
+    for i in range(0, len(games), BATCH):
+        if left_today(con) <= 0 or _paused(con):
+            break
+        chunk = games[i:i + BATCH]
+        _spend(con)
+        try:
+            reply = llm._json_from(_call(cfg, model, _cross_messages(chunk, others, mode, task)))
+        except CouncilError as e:
+            if e.wait:
+                store.save_settings(con, or_pause_until=time.time() + e.wait)
+            break
+        except ValueError:
+            continue
+        got.update(_parse(reply, chunk, mode))
+    return got
+
+
+def _cross_groq(con, games, others, mode, task):
+    """Groq's second answer for games where it and the OpenRouter supervisor differed."""
+    gcfg = llm.config(con)
+    got = {}
+    if not gcfg.get("key"):
+        return got
+    for i in range(0, len(games), BATCH):
+        chunk = games[i:i + BATCH]
+        try:
+            reply = json.loads(llm._call(gcfg, _cross_messages(chunk, others, mode, task)))
+        except llm.LLMError as e:
+            if e.wait:
+                llm._pause(con, e.wait)
+            break
+        except ValueError:
+            continue
+        got.update(_parse(reply, chunk, mode))
+    return got
+
+
+_LOWER = {"high": "medium"}
+
+
+def _short(model):
+    return model.split("/")[-1].replace(":free", "")
+
+
 def apply(con, games, mode, verdicts, task="pick"):
-    """Groq's verdicts after the other reviewers have voted. Games the council cannot judge keep Groq's verdict."""
+    """Groq's verdicts after the OpenRouter supervisor has reviewed, and both have read each other where they
+    differed. Games the second supervisor cannot judge keep Groq's verdict. Returns (verdicts, note)."""
     cfg = config(con)
     if not (active(con) and verdicts and games):
         return verdicts, None
-    note = None
     by_game = {g["id"]: g for g in games if g["id"] in verdicts}
-    aid = activity.start(con, "council", f"Council: {len(cfg['models'])} more reviewers on {len(by_game)} games", mode)
-    answers = {gid: [verdicts[gid]] for gid in by_game}
-    for model in cfg["models"]:
+    main = cfg["models"][0]
+    referee = cfg["models"][1] if len(cfg["models"]) > 1 else None
+    name = _short(main)
+    aid = activity.start(con, "council", f"Two supervisors, Groq and {name}, on {len(by_game)} games", mode)
+    log = logging.getLogger("codematch")
+    a = {gid: verdicts[gid] for gid in by_game}
+    try:
+        b = _ask(con, cfg, main, list(by_game.values()), mode, task)
+    except Exception:
+        log.exception("Second supervisor %s failed", main)
+        b = {}
+    # step 2: where they differ, each reads the other and answers again
+    differ = [gid for gid in by_game if gid in b and b[gid]["choice"] != a[gid]["choice"]]
+    a2, b2 = {}, {}
+    if differ:
+        gl = [by_game[g] for g in differ]
         try:
-            for gid, v in _ask(con, cfg, model, list(by_game.values()), mode, task).items():
-                answers[gid].append(v)
+            a2 = _cross_groq(con, gl, {g: b[g] for g in differ}, mode, task)
         except Exception:
-            logging.getLogger("codematch").exception("Council reviewer %s failed", model)
-    out, changed = dict(verdicts), 0
-    for gid, vs in answers.items():
-        if len(vs) < 2:
+            log.exception("Groq's second look failed")
+        try:
+            b2 = _cross_openrouter(con, cfg, main, gl, {g: a[g] for g in differ}, mode, task)
+        except Exception:
+            log.exception("Second look by %s failed", main)
+    final = {}                                  # gid -> (verdict a, verdict b) after the second look
+    for gid in differ:
+        final[gid] = (a2.get(gid, a[gid]), b2.get(gid, b[gid]))
+    # step 4: a referee for the games they still disagree on
+    still = [gid for gid, (fa, fb) in final.items() if fa["choice"] != fb["choice"]]
+    ref = {}
+    if still and referee:
+        try:
+            ref = _ask(con, cfg, referee, [by_game[g] for g in still], mode, task)
+        except Exception:
+            log.exception("Referee %s failed", referee)
+    out, changed, agreed_first, agreed_after, left_out = dict(verdicts), 0, 0, 0, 0
+    for gid in by_game:
+        if gid not in b:
             continue                                 # only Groq answered: nothing to compare
-        choice, k, n, agreed = decide([v["choice"] for v in vs])
-        base = verdicts[gid]
-        if choice is not None:
-            first = next(v for v in vs if v["choice"] == choice)
-            out[gid] = {**first, "reason": f"{k} of {n} reviewers agreed. {first['reason']}"[:200]}
+        va, vb = a[gid], b[gid]
+        if gid not in final:                         # they agreed on their own
+            agreed_first += 1
+            if va["choice"] is not None:
+                out[gid] = {**va, "reason": f"Groq and {name} agreed. {va['reason']}"[:200]}
+            continue
+        fa, fb = final[gid]
+        if fa["choice"] == fb["choice"]:
+            agreed_after += 1
+            if fa["choice"] is None:
+                out[gid] = {"choice": None, "confidence": "medium",
+                            "reason": f"Groq and {name} disagreed, then both chose to leave it out."}
+            else:
+                out[gid] = {**fa, "confidence": _LOWER.get(fa.get("confidence"), fa.get("confidence", "medium")),
+                            "reason": f"Groq and {name} disagreed, then agreed after reading each other. {fa['reason']}"[:200]}
         else:
-            why = ("The reviewers disagreed, so the game is left out." if not agreed
-                   else f"{k} of {n} reviewers chose to leave this game out.")
-            out[gid] = {"choice": None, "confidence": "medium", "reason": why}
-        if out[gid]["choice"] != base["choice"]:
+            votes = [fa["choice"], fb["choice"]] + ([ref[gid]["choice"]] if gid in ref else [])
+            choice, k, n, agreed = decide(votes)
+            if choice is not None and n == 3:
+                first = next(v for v in (fa, fb, ref[gid]) if v["choice"] == choice)
+                out[gid] = {**first, "confidence": _LOWER.get(first.get("confidence"), first.get("confidence", "medium")),
+                            "reason": f"The supervisors disagreed; {k} of {n} agreed with the referee. {first['reason']}"[:200]}
+            else:
+                left_out += 1
+                why = ("Most of the supervisors chose to leave this game out." if agreed and n == 3 else
+                       f"Groq and {name} still disagree after reading each other, so the game is left out.")
+                out[gid] = {"choice": None, "confidence": "medium", "reason": why}
+        if out[gid]["choice"] != va["choice"]:
             changed += 1
     left = left_today(con)
-    if _paused(con):
-        note = "The extra reviewers' free limit is used up for now, so Groq alone decided the rest."
-    elif left <= 0:
-        note = "The extra reviewers' free daily limit is used up, so Groq alone decided the rest."
-    activity.finish(con, aid, "done", f"{changed} decisions changed by the vote. {left} free requests left today."
+    note = None
+    if by_game and not b:
+        note = ("The second supervisor's free limit is used up for now, so Groq alone decided." if _paused(con) or left <= 0
+                else "The second supervisor did not answer, so Groq alone decided.")
+    elif _paused(con) or left <= 0:
+        note = "The second supervisor's free limit is used up for now, so Groq alone decided the rest."
+    activity.finish(con, aid, "done", f"{agreed_first} agreed at once, {agreed_after} after reading each other, "
+                    f"{left_out} still split. {changed} decisions changed. {left} free requests left today."
                     + (f" {note}" if note else ""))
     return out, note

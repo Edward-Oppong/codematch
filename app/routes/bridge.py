@@ -18,7 +18,9 @@ import secrets
 import threading
 import time
 
-from flask import Blueprint, abort, current_app, jsonify, request, url_for
+from urllib.parse import parse_qsl, urlencode, urlparse
+
+from flask import Blueprint, abort, current_app, jsonify, redirect, request, url_for
 
 from .. import store
 from ..db import get_db
@@ -120,6 +122,31 @@ def _save(con, job):
     store.put_blob(con, "bridge_job", "meta", job)
 
 
+def _start(con, job):
+    """Save a NEW fetch. Stats lined up by an earlier fetch are dropped first, so nothing old rides along."""
+    store.put_blob(con, "sr_pending", "meta", {"urls": []})
+    _save(con, job)
+
+
+def clear_leftovers(con):
+    """Everything a fetch leaves behind: the waiting or running job, stats lined up for later, and the 'asked for
+    stats' marks. Saved games, stats and answers stay; only the queue is emptied."""
+    con.execute("DELETE FROM blobs WHERE key IN ('bridge_job', 'sr_pending') OR key LIKE 'sr_asked:%'")
+    con.commit()
+
+
+@bp.post("/reset")
+def reset():
+    """The Reset fetch button: empty the queue, then go back to the page it was pressed on."""
+    _from_app()
+    clear_leftovers(get_db())
+    ref = urlparse(request.referrer or "")
+    if ref.netloc and ref.netloc != request.host:
+        return redirect(url_for("simple.today_page", reset="done"))
+    q = [(k, v) for k, v in parse_qsl(ref.query) if k != "reset"] + [("reset", "done")]
+    return redirect((ref.path or url_for("simple.today_page")) + "?" + urlencode(q))
+
+
 def _update_job(con, job_id, fn):
     """Atomically read-modify-write bridge_job so concurrent bookmarklet workers (C=4) never clobber
     each other's fetched/msgs/received updates."""
@@ -152,7 +179,7 @@ def make_job(con, label, requests_, check=None, follow=None):
         job["check"] = check
     if follow:
         job["follow"] = follow
-    _save(con, job)
+    _start(con, job)
     return job
 
 
@@ -219,7 +246,7 @@ def stats_queue():
     job = {"id": secrets.token_hex(6), "label": "Stats for the upcoming games", "requests": add[:300],
            "created": int(time.time()), "status": "waiting", "received": 0, "failed": 0, "msgs": [],
            "sr_queued": [r["url"] for r in add[:300]], "stats_job": True}
-    _save(con, job)
+    _start(con, job)
     return jsonify(id=job["id"], n=len(job["requests"]), notes=notes)
 
 
@@ -249,7 +276,7 @@ def stats_games():
     job = {"id": secrets.token_hex(6), "label": f"Stats for {len(add)} ticked game{'s' if len(add) != 1 else ''}",
            "requests": add, "created": int(time.time()), "status": "waiting", "received": 0, "failed": 0, "msgs": [],
            "sr_queued": [r["url"] for r in add], "stats_job": True}
-    _save(con, job)
+    _start(con, job)
     return jsonify(id=job["id"], n=len(add), notes=notes)
 
 

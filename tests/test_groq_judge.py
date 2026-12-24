@@ -1026,28 +1026,87 @@ def test_council_majority_rules():
     assert council.decide([]) == (None, 0, 0, False)
 
 
-def test_council_all_agree_keeps_the_pick(app, monkeypatch):
-    from app.analysis import council
-    con = _council_setup(app)
-    monkeypatch.setattr(council, "_call", lambda cfg, model, msgs: _reply({"g1": 0}))
-    out, note = council.apply(con, [_cgame()], "safe", {"g1": {"choice": 0, "reason": "ok", "confidence": "medium"}})
-    assert out["g1"]["choice"] == 0 and out["g1"]["reason"].startswith("3 of 3 reviewers agreed")
+def _groq_cfg(monkeypatch, reply_for=None):
+    """Groq is on, and its second look answers with reply_for(game id) (an option index or None)."""
+    monkeypatch.setattr(llm, "config", lambda con: {"key": "k", "model": "m", "on": True})
+    seen = []
+
+    def call(cfg, msgs, **k):
+        seen.append(1)
+        return _reply({"g1": reply_for})
+    monkeypatch.setattr(llm, "_call", call)
+    return seen
 
 
-def test_council_two_of_three_wins_and_disagreement_leaves_the_game_out(app, monkeypatch):
+def _fake_or(monkeypatch, first, cross=None, referee=None):
+    """OpenRouter answers: `first` the supervisor's own review, `cross` its second look, `referee` the second model."""
     from app.analysis import council
-    con = _council_setup(app)
-    answers = {"m1:free": 0, "m2:free": 1}
-    monkeypatch.setattr(council, "_call", lambda cfg, model, msgs: _reply({"g1": answers[model]}))
-    groq = {"g1": {"choice": 0, "reason": "ok", "confidence": "medium"}}
-    out, _ = council.apply(con, [_cgame()], "safe", groq)
-    assert out["g1"]["choice"] == 0 and out["g1"]["reason"].startswith("2 of 3")
-    con2 = _council_setup(app, "m3:free,m4:free")
-    answers2 = {"m3:free": 1, "m4:free": None}
-    monkeypatch.setattr(council, "_call", lambda cfg, model, msgs: _reply({"g1": answers2[model]})
-                        if answers2[model] is not None else json.dumps({"games": [{"id": "g1", "choice": None, "reason": "injury news", "confidence": "high"}]}))
-    out, _ = council.apply(con2, [_cgame(2) | {"id": "g1"}], "safe", groq)
-    assert out["g1"]["choice"] is None and "disagreed" in out["g1"]["reason"]
+    calls = []
+
+    def call(cfg, model, msgs):
+        crossing = council.CROSS_NOTE in msgs[0]["content"]
+        calls.append((model, crossing))
+        if model.startswith("ref") or model == "m2:free":
+            return _reply({"g1": referee})
+        return _reply({"g1": cross if crossing else first})
+    monkeypatch.setattr(council, "_call", call)
+    return calls
+
+
+GROQ0 = {"g1": {"choice": 0, "reason": "ok", "confidence": "medium"}}
+
+
+def test_two_supervisors_that_agree_need_no_second_look(app, monkeypatch):
+    from app.analysis import council
+    con = _council_setup(app, "m1:free")
+    seen = _groq_cfg(monkeypatch, 0)
+    calls = _fake_or(monkeypatch, first=0)
+    out, note = council.apply(con, [_cgame()], "safe", GROQ0)
+    assert out["g1"]["choice"] == 0 and out["g1"]["reason"].startswith("Groq and m1 agreed")
+    assert calls == [("m1:free", False)] and not seen
+
+
+def test_supervisors_that_differ_read_each_other_and_can_agree(app, monkeypatch):
+    from app.analysis import council
+    con = _council_setup(app, "m1:free")
+    seen = _groq_cfg(monkeypatch, 1)                      # Groq switches to option 2 after reading the other
+    calls = _fake_or(monkeypatch, first=1, cross=1)
+    out, _ = council.apply(con, [_cgame()], "safe", GROQ0)
+    assert out["g1"]["choice"] == 1 and "agreed after reading each other" in out["g1"]["reason"]
+    assert seen and ("m1:free", True) in calls
+
+
+def test_supervisors_that_still_differ_leave_the_game_out_without_a_referee(app, monkeypatch):
+    from app.analysis import council
+    con = _council_setup(app, "m1:free")
+    _groq_cfg(monkeypatch, 0)                             # Groq keeps option 1
+    _fake_or(monkeypatch, first=1, cross=1)               # the other keeps option 2
+    out, _ = council.apply(con, [_cgame()], "safe", GROQ0)
+    assert out["g1"]["choice"] is None and "still disagree" in out["g1"]["reason"]
+
+
+def test_referee_breaks_a_tie_two_of_three(app, monkeypatch):
+    from app.analysis import council
+    con = _council_setup(app, "m1:free,m2:free")
+    _groq_cfg(monkeypatch, 0)
+    calls = _fake_or(monkeypatch, first=1, cross=1, referee=0)
+    out, _ = council.apply(con, [_cgame()], "safe", GROQ0)
+    assert out["g1"]["choice"] == 0 and "2 of 3" in out["g1"]["reason"]
+    assert ("m2:free", False) in calls
+    _groq_cfg(monkeypatch, 0)
+    _fake_or(monkeypatch, first=1, cross=1, referee=None)
+    out, _ = council.apply(_council_setup(app, "m3:free,ref4:free"), [_cgame()], "safe", GROQ0)
+    assert out["g1"]["choice"] is None
+
+
+def test_agreement_after_a_second_look_is_never_high_confidence(app, monkeypatch):
+    from app.analysis import council
+    con = _council_setup(app, "m1:free")
+    monkeypatch.setattr(llm, "config", lambda con: {"key": "k", "model": "m", "on": True})
+    monkeypatch.setattr(llm, "_call", lambda cfg, msgs, **k: json.dumps({"games": [{"id": "g1", "choice": 2, "reason": "x", "confidence": "high"}]}))
+    _fake_or(monkeypatch, first=1, cross=1)
+    out, _ = council.apply(con, [_cgame()], "safe", GROQ0)
+    assert out["g1"]["choice"] == 1 and out["g1"]["confidence"] != "high"
 
 
 def test_council_stops_at_the_daily_cap_and_keeps_groqs_verdict(app, monkeypatch):
@@ -1057,34 +1116,29 @@ def test_council_stops_at_the_daily_cap_and_keeps_groqs_verdict(app, monkeypatch
     store.put_blob(con, council._day_key(), "meta", {"n": council.DAILY_CAP})
     calls = []
     monkeypatch.setattr(council, "_call", lambda *a: calls.append(1) or _reply({"g1": 1}))
-    groq = {"g1": {"choice": 0, "reason": "ok", "confidence": "medium"}}
-    out, note = council.apply(con, [_cgame()], "safe", groq)
-    assert not calls and out == groq and "daily limit" in note
+    out, note = council.apply(con, [_cgame()], "safe", GROQ0)
+    assert not calls and out == GROQ0 and "limit" in note
 
 
-def test_council_reviewer_failure_leaves_the_others_to_decide(app, monkeypatch):
+def test_second_supervisor_failure_leaves_groq_alone(app, monkeypatch):
     from app.analysis import council
-    con = _council_setup(app)
+    con = _council_setup(app, "m1:free")
 
     def call(cfg, model, msgs):
-        if model == "m2:free":
-            raise council.CouncilError("OpenRouter could not be reached")
-        return _reply({"g1": 0})
+        raise council.CouncilError("OpenRouter could not be reached")
     monkeypatch.setattr(council, "_call", call)
-    out, _ = council.apply(con, [_cgame()], "safe", {"g1": {"choice": 0, "reason": "ok", "confidence": "medium"}})
-    assert out["g1"]["choice"] == 0 and out["g1"]["reason"].startswith("2 of 2")
+    out, note = council.apply(con, [_cgame()], "safe", GROQ0)
+    assert out == GROQ0 and "Groq alone" in note
 
 
-def test_council_answers_are_kept_so_a_reload_costs_nothing(app, monkeypatch):
+def test_supervisor_answers_are_kept_so_a_reload_costs_nothing(app, monkeypatch):
     from app.analysis import council
-    con = _council_setup(app)
-    n = []
-    monkeypatch.setattr(council, "_call", lambda cfg, model, msgs: n.append(1) or _reply({"g1": 0}))
-    groq = {"g1": {"choice": 0, "reason": "ok", "confidence": "medium"}}
-    council.apply(con, [_cgame()], "safe", groq)
-    first = len(n)
-    council.apply(con, [_cgame()], "safe", groq)
-    assert first == 2 and len(n) == 2
+    con = _council_setup(app, "m1:free")
+    _groq_cfg(monkeypatch, 0)
+    calls = _fake_or(monkeypatch, first=0)
+    council.apply(con, [_cgame()], "safe", GROQ0)
+    council.apply(con, [_cgame()], "safe", GROQ0)
+    assert len(calls) == 1
 
 
 def test_council_off_without_key_or_models(app):
