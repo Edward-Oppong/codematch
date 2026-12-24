@@ -42,6 +42,12 @@ def _problems(j):
     return [f"{n} x {k}" for k, n in sorted(seen.items(), key=lambda t: -t[1])[:4]]
 
 
+def _stats_pass(con):
+    from .bridge import stats_pass_until
+    t = stats_pass_until(con)
+    return int(t) if t else None
+
+
 @bp.get("/activity")
 def feed():
     con = get_db()
@@ -52,7 +58,7 @@ def feed():
         groq={"state": "off" if not cfg["key"] else ("paused" if not cfg["on"] else "on"), "strict": cfg["strict"],
               "research": cfg["research"], "model": cfg["model"],
               "paused_until": int(llm.paused_until(con)) or None},
-        cover=st.get("last_cover"), now=int(time.time()))
+        cover=st.get("last_cover"), now=int(time.time()), stats_pass=_stats_pass(con))
 
 
 def warm(db_path, sport, mode, start_ms, end_ms):
