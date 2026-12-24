@@ -102,10 +102,12 @@
 </nav>
 {% endmacro %}
 
-{% macro sport_switch(active='fb') %}
+{% macro sport_switch(active='fb', page='leagues') %}
+{% set fb_url = url_for({'singles': 'leagues.singles', 'games': 'games.index'}.get(page, 'leagues.index')) %}
+{% set bb_url = url_for({'singles': 'basketball.singles', 'games': 'basketball.games'}.get(page, 'basketball.index')) %}
 <nav class="tabs" aria-label="Sport">
-  <a href="{{ url_for('leagues.index') }}" class="{{ 'on' if active == 'fb' else '' }}">⚽ Football</a>
-  <a href="{{ url_for('basketball.index') }}" class="{{ 'on' if active == 'bb' else '' }}">🏀 Basketball</a>
+  <a href="{{ fb_url }}" class="{{ 'on' if active == 'fb' else '' }}">⚽ Football</a>
+  <a href="{{ bb_url }}" class="{{ 'on' if active == 'bb' else '' }}">🏀 Basketball</a>
 </nav>
 {% endmacro %}
 
@@ -130,7 +132,8 @@
 
 {% macro bankroll_tabs(active='bankroll') %}
 <nav class="tabs" aria-label="Bankroll Navigation">
-  <a href="{{ url_for('results.index') }}" class="{{ 'on' if active == 'bankroll' else '' }}">💰 Bankroll &amp; Kelly</a>
+  <a href="{{ url_for('simple.my_results') }}" class="{{ 'on' if active == 'mine' else '' }}">📈 My results</a>
+  <a href="{{ url_for('results.index') }}" class="{{ 'on' if active == 'bankroll' else '' }}">💰 Bankroll &amp; sizing</a>
   <a href="{{ url_for('results.settlement') }}" class="{{ 'on' if active == 'settlement' else '' }}" style="margin-left:auto; opacity:0.8;">🏁 Optional Settlement</a>
 </nav>
 {% endmacro %}

@@ -15,7 +15,7 @@ from ..sources.sportybet import importer, snippets
 bp = Blueprint("imports", __name__, url_prefix="/import")
 
 
-def _page(msgs=()):
+def _page(msgs=(), models=None):
     from .bridge import is_key_pinned, key
     con = get_db()
     cfg = llm.config(con)
@@ -25,7 +25,7 @@ def _page(msgs=()):
     groq = {"saved": bool(cfg["key"]), "tail": cfg["key"][-4:], "model": cfg["model"], "on": cfg["on"], "research": cfg["research"], "strict": cfg["strict"], "research_model": cfg["research_model"], "from_env": cfg["from_env"]}
     return render_template("imports/index.html", msgs=msgs, groq=groq, health=health, directory_snippet=snippets.directory_snippet(),
                            bb_directory_snippet=snippets.basketball_directory_snippet(),
-                           counts=store.counts(con), bookmarklet=snippets.bookmarklet(request.host_url, key(con)),
+                           counts=store.counts(con), models=models, bookmarklet=snippets.bookmarklet(request.host_url, key(con)),
                            bridge_pinned=is_key_pinned())
 
 
@@ -64,6 +64,30 @@ def _groq_store():
 def groq_save():
     _groq_store()
     return _page([(True, "Groq settings saved.")])
+
+
+@bp.post("/groq-models")
+def groq_models():
+    con = _groq_store()
+    models, why = llm.list_models(con)
+    if why:
+        return _page([(False, f"Could not get the model list: {why}.")])
+    if not models:
+        return _page([(False, "Groq returned no chat models for this key.")])
+    return _page([(True, f"Groq says this key can use {len(models)} chat models. Pick one below.")], models=models)
+
+
+@bp.post("/groq-model")
+def groq_model():
+    """Use one of the models Groq listed, for the review or for the web lookup, then test it."""
+    con = get_db()
+    name = " ".join((request.form.get("model") or "").split())
+    which = "groq_research_model" if request.form.get("for") == "research" else "groq_model"
+    if not name or len(name) > 120:
+        return _page([(False, "Pick a model from the list.")])
+    store.save_settings(con, **{which: name})
+    ok, msg = llm.test_connection(con)
+    return _page([(True, f"Saved {name} for {'web lookup' if which == 'groq_research_model' else 'reviewing picks'}."), (ok, msg)])
 
 
 @bp.post("/alias")

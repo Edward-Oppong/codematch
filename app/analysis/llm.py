@@ -236,6 +236,35 @@ def judge(con, games, mode, task="pick"):
     return out, note
 
 
+MODELS_URL = "https://api.groq.com/openai/v1/models"
+_NOT_CHAT = ("whisper", "tts", "guard", "orpheus", "embed", "playai", "safeguard")
+
+
+def list_models(con):
+    """(models, message): the chat models this key can use right now, asked from Groq. Names change over time, so the
+    Settings page asks instead of trusting a name saved in the app."""
+    cfg = config(con)
+    if not cfg["key"]:
+        return [], "No key saved yet."
+    req = urllib.request.Request(MODELS_URL, headers={"Authorization": f"Bearer {cfg['key']}", "User-Agent": "CodeMatch/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            data = json.loads(r.read().decode("utf-8"))
+        rows = data["data"]
+    except urllib.error.HTTPError as e:
+        return [], {401: "the key was refused", 403: "the key was refused"}.get(e.code, f"Groq answered with error {e.code}")
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return [], "Groq could not be reached"
+    except (KeyError, ValueError, TypeError):
+        return [], "Groq's reply could not be read"
+    out = []
+    for m in rows if isinstance(rows, list) else []:
+        mid = str((m or {}).get("id") or "")
+        if mid and m.get("active", True) and not any(w in mid.lower() for w in _NOT_CHAT):
+            out.append({"id": mid, "context": m.get("context_window"), "owner": m.get("owned_by")})
+    return sorted(out, key=lambda m: m["id"]), None
+
+
 def test_connection(con):
     """(ok, message) from one tiny request, for the Settings page."""
     cfg = config(con)
@@ -246,7 +275,8 @@ def test_connection(con):
                            {"role": "user", "content": "ping"}], timeout=15)
         return (True, f"Groq answered with {cfg['model']}.") if "ok" in text else (False, "Groq's reply could not be read.")
     except LLMError as e:
-        return False, f"Not working: {e}."
+        hint = " Press Find working models below and pick one." if "model name" in str(e) else ""
+        return False, f"Not working: {e}.{hint}"
 
 
 def _json_from(text):

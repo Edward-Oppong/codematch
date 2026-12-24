@@ -2,9 +2,10 @@
 {% import "_macros.html" as m with context %}
 {% block title %}Import · CodeMatch{% endblock %}
 {% block body %}
-<h1>Import</h1>
+<h1>Import and settings</h1>
 <p class="lede">Get data from sportybet.com into CodeMatch. SportyBet only answers real browsers, so the fetching
 happens in your own browser, with your own SportyBet session; the app never contacts SportyBet itself.</p>
+<p class="muted small"><a href="{{ url_for('results.index') }}">Bankroll and stake sizing</a> · <a href="{{ url_for('codes.guide') }}">Full guide</a></p>
 {{ m.messages(msgs) }}
 
 <section class="card" id="health">
@@ -36,8 +37,16 @@ happens in your own browser, with your own SportyBet session; the app never cont
     <p class="muted small">Web notes are unverified. They can make Groq leave a pick out. They can never make it trust a pick more.
     Groq's instructions are the files in the app/agent folder; edit them and restart.</p>
     <p><button>Save</button>
-    <button formaction="{{ url_for('imports.groq_test') }}" class="secondary">Save and test</button></p>
+    <button formaction="{{ url_for('imports.groq_test') }}" class="secondary">Save and test</button>
+    <button formaction="{{ url_for('imports.groq_models') }}" class="secondary">Find working models</button></p>
   </form>
+  {% if models %}
+  <h3>Models your key can use</h3>
+  <p class="muted small">Review needs a normal chat model. Web lookup needs a "compound" model, which can search the web.</p>
+  <table class="plain">{% for mdl in models %}<tr><td>{{ mdl.id }}<td class="muted small">{{ mdl.context or '' }}
+    <td><form method="post" action="{{ url_for('imports.groq_model') }}" style="display:inline"><input type="hidden" name="model" value="{{ mdl.id }}"><button class="secondary small">Use for review</button></form>
+        <form method="post" action="{{ url_for('imports.groq_model') }}" style="display:inline"><input type="hidden" name="model" value="{{ mdl.id }}"><input type="hidden" name="for" value="research"><button class="secondary small">Use for web lookup</button></form></tr>{% endfor %}</table>
+  {% endif %}
   {% if groq.from_env %}<p class="muted small">A key is set in the GROQ_API_KEY environment variable and is used first.</p>{% endif %}
 </section>
 
