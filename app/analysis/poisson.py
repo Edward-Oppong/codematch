@@ -78,10 +78,10 @@ def _extract_anchor_probs(picks_list: list[dict]) -> tuple[float, float, float, 
         elif low in ("1x2: away", "1x2: 2", "1x2 - away", "match result: away"):
             p_a, o_a = prob, odds
         elif "over 2.5" in low and ("total" in low or "o/u" in low or low.startswith("over 2.5") or ": over 2.5" in low):
-            if not any(x in low for x in ("1st", "2nd", "1h ", "2h ", "corner", "card", "booking", "home total", "away total", " & ")):
+            if not any(x in low for x in ("1st", "2nd", "1h ", "2h ", "corner", "card", "booking", "home total", "away total", " & ", "combo", "ht/ft", "early", "minute")):
                 p_o25, o_o25 = prob, odds
         elif "under 2.5" in low and ("total" in low or "o/u" in low or low.startswith("under 2.5") or ": under 2.5" in low):
-            if not any(x in low for x in ("1st", "2nd", "1h ", "2h ", "corner", "card", "booking", "home total", "away total", " & ")):
+            if not any(x in low for x in ("1st", "2nd", "1h ", "2h ", "corner", "card", "booking", "home total", "away total", " & ", "combo", "ht/ft", "early", "minute")):
                 p_u25, o_u25 = prob, odds
 
     if o_h and o_h > 1.0 and o_d and o_d > 1.0 and o_a and o_a > 1.0:
@@ -104,17 +104,22 @@ def _extract_anchor_probs(picks_list: list[dict]) -> tuple[float, float, float, 
     return th, td, ta, min(max(to25, 0.05), 0.95)
 
 
+_NOT_FULL_TIME_TOTAL = ("1st", "2nd", "1h ", "2h ", "corner", "card", "booking", "home total", "away total", " & ",
+                        "combo", "ht/ft", "early", "minute", "/")
+
+
 def _extract_extra_total_anchors(picks_list: list[dict]) -> dict[float, float]:
     """Extract de-vigged Over 3.5 / 4.5 probabilities to pin blowout tails on lopsided matches."""
     pairs: dict[float, dict[str, tuple[float | None, float | None]]] = {}
     for p in picks_list:
         lbl = (p.get("label") or "").lower().strip()
-        if any(x in lbl for x in ("1st", "2nd", "1h ", "2h ", "corner", "card", "booking", "home total", "away total")):
+        if any(x in lbl for x in _NOT_FULL_TIME_TOTAL):
             continue
         for line in (3.5, 4.5):
-            if f"over {line}" in lbl:
+            # only the full-game total itself ("Total: Over 3.5"), never a combo or a window of the game
+            if lbl in (f"total: over {line}", f"over {line}", f"o/u: over {line}"):
                 pairs.setdefault(line, {})["over"] = (p.get("odds"), p.get("prob"))
-            elif f"under {line}" in lbl:
+            elif lbl in (f"total: under {line}", f"under {line}", f"o/u: under {line}"):
                 pairs.setdefault(line, {})["under"] = (p.get("odds"), p.get("prob"))
     out: dict[float, float] = {}
     for line, side in pairs.items():
@@ -374,6 +379,12 @@ def model_prob(fit: dict | None, label: str) -> float | None:
         if not m:
             return None
         return _euro_hcap_prob(mat, m.group(1).lower(), int(m.group(2)), int(m.group(3)))
+
+    # A combo that mixes full time with one half ("Double Chance & 1H BTTS") needs the joint chance of the full
+    # time score and a half score, which one score grid cannot give. Priced on the full time grid it was wrong by
+    # up to 26 points, so it is left to the bookmaker's own price.
+    if " & " in prefix and re.search(r"(?:&|\s)\s*(?:1h|2h|1st half|2nd half)\b", prefix):
+        return None
 
     # ── Combo markets (e.g. "1X2 & Total: Home & Under 3.5", "Double Chance & BTTS: 1X & Yes")
     if " & " in out and (
