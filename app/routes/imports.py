@@ -9,7 +9,7 @@ from flask import Blueprint, render_template, request, send_file
 
 from .. import store
 from ..db import get_db
-from ..analysis import council, llm
+from ..analysis import council, features, llm
 from ..sources.sportybet import importer, snippets
 
 bp = Blueprint("imports", __name__, url_prefix="/import")
@@ -29,7 +29,8 @@ def _page(msgs=(), models=None, or_list=None):
     return render_template("imports/index.html", msgs=msgs, groq=groq, council=cncl, or_list=or_list, health=health, directory_snippet=snippets.directory_snippet(),
                            bb_directory_snippet=snippets.basketball_directory_snippet(),
                            counts=store.counts(con), models=models, bookmarklet=snippets.bookmarklet(request.host_url, key(con)),
-                           bridge_pinned=is_key_pinned(), samples=store.unread_samples(con), need_stats=store.settings(con).get("need_stats", True) is not False)
+                           bridge_pinned=is_key_pinned(), samples=store.unread_samples(con), need_stats=store.settings(con).get("need_stats", True) is not False,
+                           stats_days=features.stats_max_age_h(con) / 24.0)
 
 
 @bp.route("/", methods=["GET", "POST"])
@@ -91,6 +92,18 @@ def groq_model():
     store.save_settings(con, **{which: name})
     ok, msg = llm.test_connection(con)
     return _page([(True, f"Saved {name} for {'web lookup' if which == 'groq_research_model' else 'reviewing picks'}."), (ok, msg)])
+
+
+@bp.post("/stats-age")
+def stats_age():
+    """How many days old a team's saved stats may be before they are ignored."""
+    con = get_db()
+    try:
+        days = max(1, min(int(float(request.form.get("days", ""))), 60))
+    except ValueError:
+        return _page([(False, "Type a whole number of days, from 1 to 60.")])
+    store.save_settings(con, stats_max_days=days)
+    return _page([(True, f"Stats older than {days} days are now ignored until they are fetched again.")])
 
 
 @bp.post("/need-stats")

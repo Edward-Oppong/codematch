@@ -69,7 +69,7 @@ def test_steam_consensus_and_singles_sharp_sort(app, client):
             ("ev1", "goals", "1X2: Away", 4.20, 0.22, 0.96, 0, 0, 0.0, "", "1", "", "3", "Away", "k3", "main", "2", "1X2", 1, 0.96),
             ("ev1", "goals", "Total: Over 2.5", 1.75, 0.55, 0.96, 0, 0, 0.0, "", "18", "total=2.5", "12", "Over 2.5", "k4", "main", "Over", "Total", 1, 0.96),
         ]
-        con.executemany("INSERT INTO picks VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", picks_data)
+        con.executemany("INSERT INTO picks VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL)", picks_data)
         con.execute("INSERT INTO priced_at VALUES('ev1', ?, 0)", (int(time.time()),))
         # History showing Total: Over 2.5 steamed from 1.90 down to 1.75
         con.execute("INSERT INTO history VALUES('ev1', 'goals', 'Total: Over 2.5', 1.90, 0.51, 1000)")

@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS leg_results(
 CREATE TABLE IF NOT EXISTS picks(
     event_id TEXT, family TEXT, label TEXT, odds REAL, prob REAL, ret REAL, push INTEGER, cond INTEGER,
     push_prob REAL, refund_on TEXT, mid TEXT, spec TEXT, oid TEXT,
-    odesc TEXT, bkey TEXT, cat TEXT, side TEXT, bname TEXT, prob_ok INTEGER, mkt_kept REAL);
+    odesc TEXT, bkey TEXT, cat TEXT, side TEXT, bname TEXT, prob_ok INTEGER, mkt_kept REAL, mkt_at INTEGER);
 CREATE INDEX IF NOT EXISTS picks_ev ON picks(event_id, family);
 CREATE INDEX IF NOT EXISTS picks_bkey ON picks(bkey, event_id);
 CREATE INDEX IF NOT EXISTS picks_val ON picks(prob_ok, cond, ret, prob);
@@ -446,6 +446,8 @@ CREATE TABLE IF NOT EXISTS league_standings(
         con.execute("ALTER TABLE events ADD COLUMN sport_id TEXT DEFAULT 'sr:sport:1'")
         con.execute("UPDATE events SET sport_id='sr:sport:2' WHERE body LIKE '%\"sr:sport:2\"%'")
     con.execute("CREATE INDEX IF NOT EXISTS events_sport ON events(sport_id, start_ms)")
+    if "mkt_at" not in {r["name"] for r in con.execute("PRAGMA table_info(picks)")}:
+        con.execute("ALTER TABLE picks ADD COLUMN mkt_at INTEGER")      # when each pick's price was fetched
     have_ls = {r["name"] for r in con.execute("PRAGMA table_info(league_standings)")}
     for col in ("pos_home", "pos_away", "played_home", "played_away",
                 "gf_home", "ga_home", "gf_away", "ga_away", "points_home", "points_away"):

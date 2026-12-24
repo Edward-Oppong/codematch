@@ -65,33 +65,71 @@ def _priced_by_family(ev):
 
 
 # ---------- games ----------
+LEFT_OUT = "Left out"
+
+
+def _mkey(m):
+    """One market's identity inside a game: its id and specifier."""
+    return (str(m.get("id")), m.get("specifier") or "")
+
+
+def incomplete_reason(ev, info=None):
+    """Why a game can't be saved, or None. A game with no odds can't be priced, and one with no kick-off time can't
+    be told apart from one that has started, so neither is kept."""
+    if not ev.get("eventId"):
+        return "no game id"
+    if not ev.get("markets"):
+        return "no odds in this copy"
+    info = info or event_info(ev, None)
+    if not info.get("start_ms"):
+        return "no kick-off time"
+    return None
+
+
+def _merged(old_body, old_saved_at, ev, ts):
+    """A newer copy with fewer markets (a league fetch) over an older fuller one: the markets in the newer copy
+    take its prices and fetch time, the others stay as they were with the time they were fetched."""
+    new_markets = [{**m, "_at": ts} for m in ev.get("markets") or []]
+    have = {_mkey(m) for m in new_markets}
+    kept = [m if m.get("_at") else {**m, "_at": old_saved_at}
+            for m in old_body.get("markets") or [] if _mkey(m) not in have]
+    fresh = {k: v for k, v in ev.items() if k != "markets"}
+    return {**old_body, **fresh, "markets": new_markets + kept}, len(new_markets), len(kept)
+
+
 def save_event(con, ev, league=None, saved_at=None, history=True, commit=True):
-    """Save one game. A game imported with all its markets is not replaced by a later copy with fewer
-    (a league import), but the newer prices still go into the history."""
+    """Save one game. A game with no odds or no kick-off time is left out (the message starts with LEFT_OUT).
+    A newer copy with fewer markets refreshes the markets it has and keeps the rest of the older copy, each market
+    with the time its price was fetched; every price still goes into the history."""
     info = event_info(ev, league)
-    sport_id = info.get("sport_id") or "sr:sport:1"
-    n = len(ev.get("markets") or [])
-    ts = saved_at or int(time.time())
-    priced = _priced_by_family(ev) if n else {}
-    if history and n:
-        record_history(con, ev, ts, priced)
-    old = con.execute("SELECT n_markets, tournament_id FROM events WHERE event_id=?", (info["event_id"],)).fetchone()
     name = f'{info["home"]} v {info["away"]}'
+    why = incomplete_reason(ev, info)
+    if why:
+        return f"{LEFT_OUT} {name}: {why}"
+    ts = saved_at or int(time.time())
+    n = len(ev.get("markets") or [])
+    ev = {**ev, "markets": [{**m, "_at": ts} for m in ev["markets"]]}
+    sport_id = info.get("sport_id") or "sr:sport:1"
+    priced = _priced_by_family(ev)
+    if history:
+        record_history(con, ev, ts, priced)
+    old = con.execute("SELECT n_markets, saved_at, body FROM events WHERE event_id=?", (info["event_id"],)).fetchone()
     if old and old["n_markets"] > n:
-        if not old["tournament_id"] and info["tournament_id"]:
-            con.execute("UPDATE events SET tournament_id=?, tournament=?, category=?, sport_id=? WHERE event_id=?",
-                        (info["tournament_id"], info["tournament"], info["category"], sport_id, info["event_id"]))
-        msg = (f"{name}: kept the fuller copy already imported ({old['n_markets']} markets, this one had {n}); "
-               "its prices were still recorded")
+        ev, n_new, n_old = _merged(json.loads(old["body"]), old["saved_at"], ev, ts)
+        info = event_info(ev, league)
+        sport_id = info.get("sport_id") or sport_id
+        priced = _priced_by_family(ev)
+        msg = (f"{name}: prices refreshed for {n_new} markets, {n_old} others kept from the earlier copy "
+               "(each keeps the time it was fetched)")
     else:
-        con.execute(
-            """INSERT OR REPLACE INTO events(event_id, tournament_id, tournament, category, home, away,
-                                              start_ms, n_markets, saved_at, body, sport_id)
-               VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
-            (info["event_id"], info["tournament_id"], info["tournament"], info["category"], info["home"],
-             info["away"], info["start_ms"], n, ts, json.dumps(ev), sport_id))
-        save_picks(con, ev, priced, ts)
         msg = f"{name}: saved {n} markets"
+    con.execute(
+        """INSERT OR REPLACE INTO events(event_id, tournament_id, tournament, category, home, away,
+                                          start_ms, n_markets, saved_at, body, sport_id)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+        (info["event_id"], info["tournament_id"], info["tournament"], info["category"], info["home"],
+         info["away"], info["start_ms"], len(ev["markets"]), ts, json.dumps(ev), sport_id))
+    save_picks(con, ev, priced, ts)
     if commit:
         con.commit()
     return msg
@@ -134,7 +172,7 @@ def list_events(con, start_ms=None, end_ms=None, tournament_ids=None, q=None, wi
 # Leagues and target odds only need each pick's odds, chance and SportyBet ids. Reading those from rows is much faster
 # than loading the whole saved game (often over 1 MB) and working out every market again on each page view.
 PICK_COLS = ("family", "label", "odds", "prob", "ret", "push", "cond", "push_prob", "refund_on", "mid", "spec", "oid",
-             "odesc", "bkey", "cat", "side", "bname", "prob_ok", "mkt_kept")
+             "odesc", "bkey", "cat", "side", "bname", "prob_ok", "mkt_kept", "mkt_at")
 
 
 def save_picks(con, ev, priced_by_family, saved_at):
@@ -146,6 +184,7 @@ def save_picks(con, ev, priced_by_family, saved_at):
     is_bb = ((ev.get("sport") or {}).get("id") or "sr:sport:1") == "sr:sport:2"
     classifier = bettypes.classify_basketball if is_bb else bettypes.classify
     checks = bettypes.market_checks(ev)
+    fetched = {_mkey(m): m.get("_at") for m in ev.get("markets") or []}     # when each market's price was fetched
     rows = []
     for fam, priced in priced_by_family.items():
         for label, v in priced.items():
@@ -154,7 +193,8 @@ def save_picks(con, ev, priced_by_family, saved_at):
             reliable = reliable and not v.get("cond") and v.get("prob") is not None and 0 < v["prob"] < 1
             rows.append((event_id, fam, label, v["odds"], v["prob"], v["ret"], 1 if v.get("push") else 0,
                          1 if v.get("cond") else 0, v.get("push_prob"), v.get("refund_on"), v["mid"], v["spec"],
-                         v.get("oid"), v.get("desc"), key, cat, side, name, 1 if reliable else 0, kept))
+                         v.get("oid"), v.get("desc"), key, cat, side, name, 1 if reliable else 0, kept,
+                         fetched.get((str(v["mid"]), v["spec"] or "")) or saved_at))
     con.execute("DELETE FROM picks WHERE event_id=?", (event_id,))
     con.executemany(f"INSERT INTO picks(event_id, {', '.join(PICK_COLS)}) VALUES(?,{','.join('?' * len(PICK_COLS))})",
                     rows)

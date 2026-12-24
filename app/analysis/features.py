@@ -334,8 +334,53 @@ def _lookup_team_row(con, table: str, team_name: str, sport_id: str | None = Non
     return None
 
 
-def sportradar_form(con, team_name: str, sport_id: str | None = None) -> dict:
-    """Return cached Sportradar form-index data for `team_name` (fuzzy name match).
+DEFAULT_STATS_MAX_DAYS = 7
+
+
+def stats_max_age_h(con) -> float:
+    """How old a team's saved stats may be before they are ignored, in hours (Settings, default 7 days)."""
+    from .. import store
+    try:
+        days = float(store.settings(con).get("stats_max_days") or DEFAULT_STATS_MAX_DAYS)
+    except (TypeError, ValueError):
+        days = DEFAULT_STATS_MAX_DAYS
+    return max(1.0, min(days, 60.0)) * 24.0
+
+
+def match_team_ids(con, event_id) -> tuple:
+    """(home team id, away team id) for a game, from the Sportradar match answer saved for its match id;
+    (None, None) when that answer was never fetched. The match id is the same on both sides, so this is the safe link."""
+    tail = str(event_id or "").split(":")[-1]
+    if not str(event_id or "").startswith("sr:match:") or not tail.isdigit():
+        return None, None
+    from .. import store
+    got = store.get_blob(con, f"sr_match:{tail}")
+    if not got or not isinstance(got[0], dict):
+        return None, None
+    def _id(side):
+        try:
+            return int((got[0].get(side) or {}).get("team_id"))
+        except (TypeError, ValueError):
+            return None
+    return _id("home"), _id("away")
+
+
+def form_row(con, team_name: str = "", team_id=None):
+    """A team's saved form row, found by Sportradar team id first and by exact name (any case) only without one."""
+    if team_id:
+        row = con.execute("SELECT * FROM team_form_cache WHERE team_id=? LIMIT 1", (int(team_id),)).fetchone()
+        if row:
+            return row
+    if team_name:
+        return con.execute("SELECT * FROM team_form_cache WHERE team_name=? COLLATE NOCASE LIMIT 1",
+                           (team_name,)).fetchone()
+    return None
+
+
+def sportradar_form(con, team_name: str, sport_id: str | None = None, team_id=None) -> dict:
+    """Return cached Sportradar form-index data for a team: by `team_id` when the match answer gave it, else by
+    `team_name` (fuzzy name match). Stats older than the Settings limit (7 days by default) are ignored: found is
+    False and stale is True.
 
     Returns:
         {
@@ -357,16 +402,22 @@ def sportradar_form(con, team_name: str, sport_id: str | None = None) -> dict:
         "home_avg_gf": None, "home_avg_ga": None, "home_n": 0,
         "away_avg_gf": None, "away_avg_ga": None, "away_n": 0,
         "o25_rate": None, "btts_rate": None, "cs_rate": None, "fts_rate": None,
-        "last_match_date": None,
+        "last_match_date": None, "via": None, "stale": False,
     }
-    if not team_name:
+    if not team_name and not team_id:
         return empty
     try:
         import time, json as _json
-        row = _lookup_team_row(con, "team_form_cache", team_name, sport_id=sport_id)
+        row, via = None, "match id"
+        if team_id:
+            row = form_row(con, team_id=team_id)
+        if row is None:
+            row, via = _lookup_team_row(con, "team_form_cache", team_name, sport_id=sport_id), "team name"
         if row is None:
             return empty
         age_h = (time.time() - row["fetched_at"]) / 3600.0
+        if age_h > stats_max_age_h(con):
+            return {**empty, "age_hours": round(age_h, 1), "stale": True, "via": via}
         matches = _json.loads(row["recent_json"]) if row["recent_json"] else []
         comp_matches = [m for m in matches if not m.get("is_friendly")]
         # Build WDL string from non-friendly matches, most recent last
@@ -401,6 +452,7 @@ def sportradar_form(con, team_name: str, sport_id: str | None = None) -> dict:
             "fts_rate": round(sum(1 for m in scored if float(m["gf"]) == 0) / n_s, 3) if n_s else None,
             "last_match_date": last_date,
             "tournaments": sorted({str(m.get("tournament") or "").strip() for m in scored if m.get("tournament")}),
+            "via": via, "stale": False, "team_name": row["team_name"],
         }
     except Exception:
         return empty
@@ -629,8 +681,18 @@ def sportradar_match_context(
     """Convenience wrapper: return Sportradar form, standings, usual XI, season corners/cards/shots,
     discipline/scoring splits, top scorers, referee, funfacts, confirmed squads & live telemetry.
     """
-    home_sr = sportradar_form(con, home_team, sport_id=sport_id)
-    away_sr = sportradar_form(con, away_team, sport_id=sport_id)
+    h_id, a_id = match_team_ids(con, event_id)          # the match id links the teams exactly; names are the fallback
+    home_sr = sportradar_form(con, home_team, sport_id=sport_id, team_id=h_id)
+    away_sr = sportradar_form(con, away_team, sport_id=sport_id, team_id=a_id)
+    # stats past the age limit are ignored whole: no standing, lineup or season extras are attached either
+    if home_sr.get("stale"):
+        home_team = ""
+    elif home_sr.get("via") == "match id" and home_sr.get("team_name"):
+        home_team = home_sr["team_name"]        # the name Sportradar's own tables use, whatever SportyBet calls the team
+    if away_sr.get("stale"):
+        away_team = ""
+    elif away_sr.get("via") == "match id" and away_sr.get("team_name"):
+        away_team = away_sr["team_name"]
     home_st = league_standing_row(con, home_team, sport_id=sport_id)
     away_st = league_standing_row(con, away_team, sport_id=sport_id)
     home_sr["league_pos"] = home_st["pos"] if home_st else None

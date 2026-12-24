@@ -16,6 +16,11 @@ happens in your own browser, with your own SportyBet session; the app never cont
     <label><input type="checkbox" name="need" value="1" {{ 'checked' if need_stats else '' }} onchange="this.form.submit()"> Only pick games that have stats</label>
     <small class="muted">On: games with no stats wait. Off: they are judged on prices alone.</small>
   </form>
+  <form method="post" action="{{ url_for('imports.stats_age') }}" class="row">
+    <label>Ignore stats older than <input type="number" name="days" min="1" max="60" value="{{ stats_days|round|int }}" style="width:4.5em"> days</label>
+    <button type="submit" class="small">Save</button>
+    <small class="muted">Old stats are not used. The game waits until you fetch them again.</small>
+  </form>
   {% if samples %}
   <details class="notice"><summary>{{ samples|length }} kind{{ 's' if samples|length != 1 }} of stats answer could not be read. Open this and send it so it can be fixed.</summary>
     {% for x in samples %}<p><b>{{ x.kind }}</b>: {{ x.why }}</p>

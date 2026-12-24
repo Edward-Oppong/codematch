@@ -25,7 +25,7 @@ SportyBet. Codes CodeMatch makes have already been through layers 1 to 7, so the
 
 ## What each layer guarantees
 
-1. Intake. Nothing is saved without a game id and its markets; codes keep where they came from (hub, pasted or made).
+1. Intake. A game is saved only with a game id, at least one market and a kick-off time; the others are left out and the import message counts and names them. Every market carries the time its price was fetched (`_at`), and every pick carries that time (`picks.mkt_at`). A newer copy with fewer markets (a league fetch) refreshes the prices it has and keeps the other markets from the older copy, each with its own fetch time, so the gate (12 hours) judges every pick by its own age. Stats are linked to a game by its match id (the saved `stats_match_stats` answer gives both team ids); team names are only the fallback when that answer was never fetched. Saved stats older than the Settings limit (7 days by default) are ignored whole (form, lineups, table, season extras), and the game waits for a fresh fetch; the Games and Today pages say how old each game's stats are. Codes keep where they came from (hub, pasted or made).
 2. Pricing. Every stored pick has odds above 1, a chance above 0 and up to 1, and `ret = odds x chance + refund chance`
    within 2 points. Checked on all 1,292 picks of a real game, no violations.
 3. Meaning. A pick's win and refund sets never overlap, and "how two picks relate" gives the same answer both ways round.

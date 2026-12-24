@@ -56,7 +56,7 @@
   <h3>Waiting for stats: {{ waiting|length }} game{{ 's' if waiting|length != 1 }}</h3>
   <p class="small">Groq and the rules only decide a game once its team stats are in, so these are not picked yet. Tick the games you want, open any match on SportyBet, tap its Statistics tab, click CodeMatch there, then press the button below. Stats are fetched only for the games you tick.</p>
   <form class="fetch stats-games" method="post">
-    <ul class="plain">{% for w in waiting_games %}<li><label><input type="checkbox" name="eid" value="{{ w.eid }}"{{ ' checked' if w.state in ('not asked', 'asked') and loop.index <= 30 }}{{ ' disabled' if w.state == 'none' }}> {{ w.name }}</label> <small class="muted">{{ w.words }}</small></li>{% endfor %}</ul>
+    <ul class="plain">{% for w in waiting_games %}<li><label><input type="checkbox" name="eid" value="{{ w.eid }}"{{ ' checked' if w.state in ('not asked', 'asked', 'old') and loop.index <= 30 }}{{ ' disabled' if w.state == 'none' }}> {{ w.name }}</label> <small class="muted">{{ w.words }}</small></li>{% endfor %}</ul>
     {{ m.tick_stats_button() }}
     <p class="small" style="margin-top:10px"><button type="submit" formaction="{{ url_for('simple.ai_lookup') }}" class="secondary">Let the AI look up the ticked games online instead</button>
     <span class="muted">For games Sportradar has no stats for. The AI reads what it can find online and decides from that and the prices. These picks are marked "No stats", and a game with nothing usable found stays out.</span></p>
