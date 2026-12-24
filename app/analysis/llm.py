@@ -13,6 +13,7 @@ import logging
 import os
 import pathlib
 import re
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 import urllib.error
@@ -25,7 +26,7 @@ URL = "https://api.groq.com/openai/v1/chat/completions"
 DEFAULT_MODEL = "llama-3.3-70b-versatile"
 RESEARCH_MODEL = "groq/compound-mini"      # Groq's model with built in web search
 CACHE_SECONDS = 6 * 3600       # the same facts get the same answer, so reloading a page costs nothing
-BATCH = 10                     # games per request
+BATCH = 5                      # games per request; small enough for a free account's tokens per minute
 TIMEOUT = 25
 RESEARCH_TIMEOUT = 45
 RESEARCH_BUDGET_S = 50          # most time one page load may spend on web research
@@ -72,7 +73,59 @@ def system_prompt(task="pick", research=False):
 
 
 class LLMError(Exception):
-    pass
+    def __init__(self, msg="", wait=None):
+        super().__init__(msg)
+        self.wait = wait                  # seconds Groq asked us to wait, when the free limit was hit
+
+
+_LOCKS = {}                               # one request at a time per model, so reviews do not compete for the same tokens
+_LOCKS_GUARD = threading.Lock()
+_BUDGET = {}                              # model -> (tokens left this minute, when that count is refreshed), from Groq's headers
+
+
+def _lock_for(model):
+    with _LOCKS_GUARD:
+        return _LOCKS.setdefault(model, threading.Lock())
+
+
+def _seconds(text):
+    """'7m12.5s', '1.2s', '350ms' or '30' as seconds; None if unreadable."""
+    m = re.fullmatch(r"\s*(?:(\d+)h)?(?:(\d+)m(?!s))?(?:([\d.]+)s)?(?:([\d.]+)ms)?\s*", str(text or ""))
+    if m and any(m.groups()):
+        h, mi, s, ms = m.groups()
+        return int(h or 0) * 3600 + int(mi or 0) * 60 + float(s or 0) + float(ms or 0) / 1000
+    try:
+        return float(text)
+    except (TypeError, ValueError):
+        return None
+
+
+def _pause_until(con, key="groq_pause_until"):
+    try:
+        return float(store.settings(con).get(key) or 0)
+    except (sqlite3.OperationalError, TypeError, ValueError):
+        return 0.0
+
+
+def _pause(con, seconds, key="groq_pause_until"):
+    """Remember that Groq's free limit is used up, so no page or background job keeps knocking on it."""
+    try:
+        store.save_settings(con, **{key: time.time() + min(max(float(seconds or 60), 20), 6 * 3600)})
+    except sqlite3.OperationalError:
+        pass
+
+
+def paused_until(con):
+    """Epoch seconds until which Groq is left alone (0 when it is not paused)."""
+    t = _pause_until(con)
+    return t if t > time.time() else 0.0
+
+
+def _paused_note(con, key="groq_pause_until"):
+    t = _pause_until(con, key)
+    if t <= time.time():
+        return None
+    return f"Groq's free limit is used up until about {time.strftime('%H:%M', time.localtime(t))}, so the built-in rules chose."
 
 
 def config(con):
@@ -100,20 +153,38 @@ def _call(cfg, messages, timeout=TIMEOUT, json_mode=True, model=None):
     if json_mode:                       # the web search models do not take a JSON mode, so those replies are parsed below
         payload["response_format"] = {"type": "json_object"}
     body = json.dumps(payload).encode()
-    req = urllib.request.Request(URL, data=body, method="POST", headers={
-        "Authorization": f"Bearer {cfg['key']}", "Content-Type": "application/json", "User-Agent": "CodeMatch/1.0"})
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            data = json.loads(r.read().decode("utf-8"))
-        return data["choices"][0]["message"]["content"]
-    except urllib.error.HTTPError as e:
-        why = {401: "the key was refused", 403: "the key was refused", 404: "that model name was not found",
-               429: "Groq's free limit is used up for now"}.get(e.code, f"Groq answered with error {e.code}")
-        raise LLMError(why)
-    except (urllib.error.URLError, TimeoutError, OSError):
-        raise LLMError("Groq could not be reached")
-    except (KeyError, IndexError, ValueError):
-        raise LLMError("Groq's reply could not be read")
+    used = payload["model"]
+    need = len(body) // 3 + payload["max_tokens"] // 2          # a rough count of the tokens this request will use
+    with _lock_for(used):
+        left, resets = _BUDGET.get(used, (None, 0))
+        if left is not None and left < need and resets > time.time():
+            wait = resets - time.time()
+            if wait > 20:                                        # too long to wait on a page load
+                raise LLMError("Groq's free limit is used up for now", wait=wait)
+            time.sleep(wait + 0.5)
+        req = urllib.request.Request(URL, data=body, method="POST", headers={
+            "Authorization": f"Bearer {cfg['key']}", "Content-Type": "application/json", "User-Agent": "CodeMatch/1.0"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                hdr = getattr(r, "headers", None)
+                if hdr is not None:
+                    rem, reset = hdr.get("x-ratelimit-remaining-tokens"), _seconds(hdr.get("x-ratelimit-reset-tokens"))
+                    if rem is not None and str(rem).isdigit() and reset is not None:
+                        _BUDGET[used] = (int(rem), time.time() + reset)
+                data = json.loads(r.read().decode("utf-8"))
+            return data["choices"][0]["message"]["content"]
+        except urllib.error.HTTPError as e:
+            if e.code == 429:
+                h = getattr(e, "headers", None) or {}
+                wait = _seconds(h.get("retry-after")) if hasattr(h, "get") else None
+                raise LLMError("Groq's free limit is used up for now", wait=wait or 60)
+            why = {401: "the key was refused", 403: "the key was refused", 404: "that model name was not found"
+                   }.get(e.code, f"Groq answered with error {e.code}")
+            raise LLMError(why)
+        except (urllib.error.URLError, TimeoutError, OSError):
+            raise LLMError("Groq could not be reached")
+        except (KeyError, IndexError, ValueError):
+            raise LLMError("Groq's reply could not be read")
 
 
 def _clean(item, n_options):
@@ -214,6 +285,8 @@ def judge(con, games, mode, task="pick"):
         else:
             todo.append(g)
     note = None
+    if todo and _paused_note(con):
+        return out, _paused_note(con)
     aid = activity.start(con, "groq", f"Groq reviewing {len(todo)} game{'s' if len(todo) != 1 else ''}", mode) if todo else None
     got_before = len(out)
     for i in range(0, len(todo), BATCH):
@@ -224,7 +297,11 @@ def judge(con, games, mode, task="pick"):
         try:
             reply = json.loads(_call(cfg, msg))
         except LLMError as e:
-            note = f"{e}, so the built-in rules chose."
+            if e.wait:
+                _pause(con, e.wait)
+                note = _paused_note(con) or f"{e}, so the built-in rules chose."
+            else:
+                note = f"{e}, so the built-in rules chose."
             break
         except ValueError:
             note = "Groq's reply could not be read, so the built-in rules chose."
@@ -333,7 +410,6 @@ def _clean_notes(reply):
 
 
 @_never_raise(dict)
-@_never_raise(dict)
 def research(con, games, cached_only=False):
     """Look up the games that have no stats, on the web, with Groq's search model.
     games: [{id, match, tournament, kickoff, ...}]. Returns ({id: [notes]}, note). Notes are unverified and
@@ -354,6 +430,8 @@ def research(con, games, cached_only=False):
     note = None
     if cached_only:
         return out, None
+    if todo and _paused_note(con, "groq_pause_research"):
+        return out, _paused_note(con, "groq_pause_research")
     if len(todo) > RESEARCH_MAX:
         note = f"Web research covered {RESEARCH_MAX} games this time; reload to cover the rest."
         todo = todo[:RESEARCH_MAX]
@@ -368,11 +446,14 @@ def research(con, games, cached_only=False):
         try:
             return item, _clean_notes(_json_from(_call(cfg, msg, timeout=RESEARCH_TIMEOUT, json_mode=False, model=cfg["research_model"]))), None
         except LLMError as e:
+            if e.wait:
+                waits.append(e.wait)            # saved below, in the main thread, because the database stays there
             return item, None, str(e)
         except ValueError:
             return item, [], None           # an unreadable reply counts as nothing found, and is not kept
 
     started = time.time()
+    waits = []
     with ThreadPoolExecutor(max_workers=3) as pool:          # the web calls run in threads, the database stays here
         futures = [pool.submit(one, it) for it in todo]
         for f in futures:
@@ -384,6 +465,8 @@ def research(con, games, cached_only=False):
                 continue
             if err:
                 note = f"Web research stopped: {err}."
+                if waits:
+                    _pause(con, max(waits), "groq_pause_research")
                 continue
             out[g["id"]] = notes
             if notes is not None:

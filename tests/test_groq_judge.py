@@ -561,3 +561,80 @@ def test_internal_workflow_bar_is_gone(client, loaded):
     for path in ("/", "/quick", "/leagues/singles", "/import/", "/results/"):
         html = client.get(path).get_data(as_text=True)
         assert 'class="quant-pipeline"' not in html and "q = 1 / d" not in html and 'sidebar-badge' not in html
+
+
+# ---- Groq free limit: rest, do not keep knocking ----
+
+def _limit_error(wait):
+    import urllib.error
+    return urllib.error.HTTPError("u", 429, "slow down", {"retry-after": str(wait)}, None)
+
+
+def test_free_limit_pauses_groq_and_later_calls_skip(client, app, loaded, monkeypatch):
+    import urllib.request
+    from app import store
+    _save(app, groq_key="test-key", groq_on=True, groq_research=False)
+    calls = []
+    def refuse(req, timeout=0):
+        calls.append(1)
+        raise _limit_error(120)
+    monkeypatch.setattr(urllib.request, "urlopen", refuse)
+    con = connect(app.config["DB_PATH"])
+    games = [{"id": "g1", "match": "A v B", "tournament": "T", "kickoff": "x", "basis": "b",
+              "options": [{"say": "A to win", "odds": 2.0, "chance": 0.5}]}]
+    out, note = llm.judge(con, games, "safe")
+    assert out == {} and "free limit is used up until" in note
+    assert llm.paused_until(con) > 0
+    n = len(calls)
+    out, note = llm.judge(con, games, "safe")          # no second request while resting
+    assert len(calls) == n and "used up until" in note
+    st = client.get("/activity").get_json()["groq"]
+    assert st["paused_until"]
+    assert store.settings(con).get("groq_pause_until")
+
+
+def test_background_review_skips_while_resting(client, app, loaded, monkeypatch):
+    from app import store
+    import time
+    _save(app, groq_key="test-key", groq_on=True, groq_research=False, groq_pause_until=time.time() + 600)
+    monkeypatch.setattr(llm, "_call", lambda *a, **k: (_ for _ in ()).throw(AssertionError("should not call")))
+    client.post("/review/start")
+    assert client.get("/activity").get_json()["items"] == []
+
+
+def test_wait_time_formats():
+    assert llm._seconds("7m12.5s") == 432.5 and llm._seconds("1.2s") == 1.2
+    assert llm._seconds("350ms") == 0.35 and llm._seconds("30") == 30.0 and llm._seconds("") is None
+
+
+def test_batches_are_small():
+    assert llm.BATCH <= 5
+
+
+# ---- stats that were lined up but never arrived are named ----
+
+def test_skipped_stats_are_named_in_summary_and_panel(client, app, loaded):
+    from app.routes import bridge
+    from app.routes.bridge import key
+    con = connect(app.config["DB_PATH"])
+    j = bridge.make_job(con, "Fetch leagues", [{"url": "https://www.sportybet.com/x"}])
+    j["received"] = 2
+    j["sr_queued"] = ["https://lmt.fn.sportradar.com/a", "https://lmt.fn.sportradar.com/b"]
+    bridge._save(con, j)
+    r = client.post(f"/bridge/done?job={j['id']}&k={key(con)}", headers={"Origin": "https://www.sportybet.com"})
+    assert "Team stats were NOT fetched" in r.get_json()["summary"]
+    job = client.get("/activity").get_json()["job"]
+    assert job["stats_note"] and "Statistics tab" in job["stats_note"]
+
+
+def test_arrived_stats_give_no_warning(client, app, loaded):
+    from app.routes import bridge
+    from app.routes.bridge import key
+    con = connect(app.config["DB_PATH"])
+    j = bridge.make_job(con, "Fetch leagues", [{"url": "https://www.sportybet.com/x"}])
+    j["received"] = 2
+    j["sr_queued"] = ["https://lmt.fn.sportradar.com/a"]
+    j["sr_received"] = 1
+    bridge._save(con, j)
+    r = client.post(f"/bridge/done?job={j['id']}&k={key(con)}", headers={"Origin": "https://www.sportybet.com"})
+    assert "NOT fetched" not in r.get_json()["summary"]

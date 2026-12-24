@@ -32,7 +32,7 @@ def test_round_trip(client, arsenal):
                        content_type="text/plain").get_json()["ok"]
     assert client.get(f"/bridge/status?job={job_id}").get_json()["status"] == "fetching"
     s = client.post(f"/bridge/done?job={job_id}&failed=0&k={k}", headers=SB).get_json()
-    assert s["summary"] == "imported 1 item."
+    assert s["summary"].startswith("imported 1 item.")
     s = client.get(f"/bridge/status?job={job_id}").get_json()
     assert s["status"] == "done" and "saved 1347 markets" in s["msgs"][0][1]
     assert client.get("/games/sr:match:72221292").status_code == 200
@@ -43,7 +43,7 @@ def test_match_page_with_nothing_queued(client, arsenal):
     k = _key(client)
     body = json.dumps({"bizCode": 10000, "data": future(arsenal)})
     client.post(f"/bridge/import?job=&k={k}", data=body, headers=SB, content_type="text/plain")
-    assert client.post(f"/bridge/done?job=&k={k}", headers=SB).get_json()["summary"] == "imported 1 item."
+    assert client.post(f"/bridge/done?job=&k={k}", headers=SB).get_json()["summary"].startswith("imported 1 item.")
 
 
 def test_security(client):

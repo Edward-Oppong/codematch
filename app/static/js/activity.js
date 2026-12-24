@@ -13,6 +13,7 @@
     const g = document.getElementById("act-groq"); g.replaceChildren(el("h4", null, "Groq supervisor"));
     const gs = d.groq.state === "on" ? "On" + (d.groq.strict ? ", strict" : "") : d.groq.state === "paused" ? "Paused" : "No key saved";
     g.append(el("div", null, gs + (d.groq.state === "on" ? " · " + d.groq.model : "")));
+    if (d.groq.paused_until) { const t = new Date(d.groq.paused_until * 1000); g.append(el("small", "muted", "Free limit used up. Resting until " + t.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}) + "; the built-in rules choose meanwhile.")); }
     if (d.groq.state === "on") g.append(el("small", "muted", d.groq.research ? "Looks up games online when stats are missing." : "Online lookup is off."));
     if (d.cover) g.append(el("small", "muted", "Stats for " + d.cover[0] + " of " + d.cover[1] + " games on Today."));
     const jb = document.getElementById("act-job");
@@ -23,6 +24,7 @@
       jb.append(el("div", null, run ? (d.job.status === "waiting" ? "Waiting for the CodeMatch button" : d.job.received + " of " + d.job.total + " requests") : (d.job.summary || "Finished")));
       if (run) { const bar = el("div", "act-bar"); const i = el("i"); i.style.width = pct + "%"; bar.append(i); jb.append(bar); }
       if (d.job.stats_total) jb.append(el("small", "muted", "Stats: " + d.job.stats_received + " of " + d.job.stats_total));
+      if (d.job.stats_note) jb.append(el("small", "warn", d.job.stats_note));
       if (d.job.failed) jb.append(el("small", "muted", d.job.failed + " could not be read"));
     } else { jb.hidden = true; }
     const list = document.getElementById("act-list"); list.replaceChildren();
