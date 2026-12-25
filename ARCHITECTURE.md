@@ -54,7 +54,9 @@ SportyBet. Codes CodeMatch makes have already been through layers 1 to 7, so the
 6. Selection. See the rules at the top of `disguise.py` and `today.py`. Audit (`tests/test_selection_layer.py`): the odds
    search matches brute force on 120 random slips; a Safer pick needs both SportyBet's chance and the engine's adjusted
    chance at 70% or more; identical bets keep the best price in either mode.
-7. Gate. Reasons are counted and shown on Today as "Held back before showing".
+7. Gate. Reasons are counted and shown on Today as "Held back before showing". Audit (`tests/test_layers.py`): games
+   starting within 10 minutes are held (was 2); a price whose odds x chance (plus refund chance) is above 1.10 is held as
+   invalid, since real prices return 0.80 to 0.99 of a stake (the real fixture's highest is 0.993).
 8. Words. Known names first, then a description from the win set, then SportyBet's own name. The description is exact:
    it is the shortest set of plain conditions that wins on exactly the same scores.
 
