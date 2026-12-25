@@ -15,12 +15,12 @@ from conftest import future, make_code, make_league, upload
     ("Draw No Bet: Home", "Arsenal to win (stake back if it's a draw)"),
     ("Total: Over 2.5", "3 or more goals"),
     ("Total: Under 0.5", "No goals"),
-    ("1H Total: Under 1.5", "1 goals or fewer in the first half"),
+    ("1H Total: Under 1.5", "1 goal or fewer in the first half"),
     ("Home Total: Over 1.5", "Arsenal to get 2 or more goals"),
     ("Total Corners: Over 8.5", "9 or more corners"),
     ("BTTS: No", "At least one team does not score"),
     ("Asian Handicap: Home (-1.5)", "Arsenal to win by 2 or more"),
-    ("Asian Handicap: Away (+1.5)", "Leeds to win, draw, or lose by 1 goals or fewer"),
+    ("Asian Handicap: Away (+1.5)", "Leeds to win, draw, or lose by 1 goal or fewer"),
     ("HT/FT: Arsenal/Leeds", "HT/FT: Arsenal/Leeds"),
 ])
 def test_plain_wording(label, said):

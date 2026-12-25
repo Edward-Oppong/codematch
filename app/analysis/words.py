@@ -8,6 +8,11 @@ _OU = re.compile(r"^(Over|Under) (\d+(?:\.\d+)?)$")
 _HCP = re.compile(r"^(Home|Away) \(?([+-]?\d+(?:\.\d+)?)\)?$")
 
 
+def _count(n, unit):
+    """'1 goal', '2 goals', 'no goals': a count with its unit in the right number."""
+    return f"{n:g} {unit[:-1] if n == 1 else unit}"
+
+
 def plain_pick(label, home, away, basketball=False):
     """'Double Chance: Home or Draw' -> 'Arsenal to win or draw'."""
     if ": " not in (label or ""):
@@ -16,7 +21,7 @@ def plain_pick(label, home, away, basketball=False):
     named = out
     for name, word in sorted(((home, "Home"), (away, "Away")), key=lambda x: -len(x[0] or "")):
         if name:
-            out = out.replace(name, word)
+            out = re.sub(r"(?<!\w)" + re.escape(name) + r"(?!\w)", word, out)   # whole words only: a team called "Ho" is not "Home"
     base, when = prefix.replace(" (incl. OT)", ""), ""
     if base[:2] in _PERIODS and base[2:3] == " ":
         base, when = base[3:], _PERIODS[base[:2]]
@@ -42,12 +47,13 @@ def plain_pick(label, home, away, basketball=False):
             elif line == 0.5:
                 said = f"{side} to win or draw"
             elif line % 1 == 0.5:
-                said = f"{side} to win, draw, or lose by {int(whole)} {unit} or fewer"
+                said = f"{side} to win, draw, or lose by {_count(int(whole), unit)} or fewer"
     else:
         said = _totals(base, out, home, away, basketball)
     if said is None:
         return f"{prefix}: {named}"
-    return said + when
+    said, _, note = said.partition("|")
+    return said + when + note
 
 
 def _totals(base, out, home, away, basketball):
@@ -63,9 +69,12 @@ def _totals(base, out, home, away, basketball):
     over, x = m.group(1) == "Over", float(m.group(2))
     if x % 1 == 0.5:
         n = int(x + 0.5) if over else int(x - 0.5)
-        count = f"{n} or more {unit}" if over else (f"no {unit}" if n == 0 else f"{n} {unit} or fewer")
+        count = f"{n} or more {unit}" if over else (f"no {unit}" if n == 0 else f"{_count(n, unit)} or fewer")
+    elif over:
+        count = f"more than {_count(x, unit)}| (stake back if exactly {x:g})"
     else:
-        count = f"{'more' if over else 'fewer'} than {x:g} {unit}"
+        count = f"fewer than {_count(x, unit)}" if x != 1 else f"no {unit}"
+        count += f"| (stake back if exactly {x:g})"
     if who == "Total":
         return count[0].upper() + count[1:]
     return f"{home if who == 'Home' else away} to get {count}"

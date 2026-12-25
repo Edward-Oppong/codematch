@@ -57,7 +57,9 @@ SportyBet. Codes CodeMatch makes have already been through layers 1 to 7, so the
 7. Gate. Reasons are counted and shown on Today as "Held back before showing". Audit (`tests/test_layers.py`): games
    starting within 10 minutes are held (was 2); a price whose odds x chance (plus refund chance) is above 1.10 is held as
    invalid, since real prices return 0.80 to 0.99 of a stake (the real fixture's highest is 0.993).
-8. Words. Known names first, then a description from the win set, then SportyBet's own name. The description is exact:
+8. Words. Audit (`tests/test_words_layer.py`): wording for 1X2, double chance, draw no bet, BTTS and totals is checked against
+   the scoreline rules; counts read "1 goal" not "1 goals"; whole lines say "stake back if exactly N"; team names are
+   swapped only as whole words. Known names first, then a description from the win set, then SportyBet's own name. The description is exact:
    it is the shortest set of plain conditions that wins on exactly the same scores.
 
 ## Audit result on one real game (1,292 picks, 796 goal picks, no team stats)
