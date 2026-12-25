@@ -1242,3 +1242,18 @@ def test_ai_only_game_is_picked_when_notes_and_a_review_exist_and_is_labelled(cl
         {f["id"]: {"choice": 0, "reason": "notes support it", "confidence": "medium"} for f in facts}, None))
     html = client.get("/quick").get_data(as_text=True)
     assert '<article class="pick' in html and "<b>No stats.</b>" in html
+
+
+def test_a_reply_with_no_choice_is_unreadable_not_a_pass():
+    from app.analysis import llm
+    assert llm._clean({"reason": "injury news", "confidence": "high"}, 2) is None
+    assert llm._clean({"choice": None, "reason": "injury news", "confidence": "high"}, 2)["choice"] is None   # a real pass
+    assert llm._clean({"choice": "2", "reason": "x"}, 2) is None and llm._clean({"choice": 3, "reason": "x"}, 2) is None
+    assert llm._clean({"choice": True, "reason": "x"}, 2) is None
+
+
+def test_a_slip_check_and_a_pick_choice_never_share_a_cached_answer():
+    from app.analysis import llm, council
+    g = {"id": "a", "options": [{"say": "x", "label": "x", "odds": 1.5}]}
+    assert llm._key(g, "safe", "m", "pick") != llm._key(g, "safe", "m", "slip")
+    assert council._ckey(g, "safe", "m", "pick") != council._ckey(g, "safe", "m", "slip")

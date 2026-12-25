@@ -192,8 +192,8 @@ def _call(cfg, messages, timeout=TIMEOUT, json_mode=True, model=None):
 
 def _clean(item, n_options):
     """A validated verdict, or None if the reply does not fit the options we sent."""
-    if not isinstance(item, dict):
-        return None
+    if not isinstance(item, dict) or "choice" not in item:
+        return None                     # a reply with no choice at all is unreadable; only an explicit null is a pass
     choice = item.get("choice")
     if choice is not None:
         if isinstance(choice, bool) or not isinstance(choice, (int, float)) or int(choice) != choice:
@@ -251,8 +251,9 @@ def _log(con, game, mode, model, v, first, task="pick"):
                  int(bool(game.get("web_notes"))), chosen, opts[0].get("label") if opts else None, task))
 
 
-def _key(game, mode, model):
-    raw = json.dumps({"g": {k: v for k, v in game.items() if k != "id"}, "m": mode, "model": model, "agent": _agent_stamp()}, sort_keys=True)
+def _key(game, mode, model, task="pick"):
+    raw = json.dumps({"g": {k: v for k, v in game.items() if k != "id"}, "m": mode, "model": model, "agent": _agent_stamp(),
+                      "t": task}, sort_keys=True)
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
@@ -282,7 +283,7 @@ def judge(con, games, mode, task="pick"):
     now = int(time.time())
     out, todo = {}, []
     for g in games:
-        row = con.execute("SELECT body, saved_at FROM llm_cache WHERE key = ?", (_key(g, mode, cfg["model"]),)).fetchone()
+        row = con.execute("SELECT body, saved_at FROM llm_cache WHERE key = ?", (_key(g, mode, cfg["model"], task),)).fetchone()
         if row and now - (row["saved_at"] or 0) < CACHE_SECONDS:
             out[g["id"]] = json.loads(row["body"])
         else:
@@ -330,7 +331,7 @@ def judge(con, games, mode, task="pick"):
             try:
                 _log(con, g, mode, cfg["model"], v, None, task)
                 con.execute("INSERT OR REPLACE INTO llm_cache VALUES(?,?,?)",
-                            (_key(g, mode, cfg["model"]), now, json.dumps(v)))
+                            (_key(g, mode, cfg["model"], task), now, json.dumps(v)))
             except sqlite3.OperationalError:
                 note = note or "Groq's answers could not be saved just now (the database was busy), so they will be asked for again."
         try:
