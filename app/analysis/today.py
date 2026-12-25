@@ -75,7 +75,8 @@ def games_with_candidates(con, sport, start_ms, end_ms, cal_adj=None, limit=80):
             if not r or v.get("cond"):
                 continue
             readable = is_bb or reasoning._mask_obj(label, v) is not None
-            why = gate.check({"odds": v.get("odds"), "prob": v.get("prob"), "start_ms": g.get("start_ms")}, now,
+            why = gate.check({"odds": v.get("odds"), "prob": v.get("prob"), "push": v.get("push_prob"),
+                              "start_ms": g.get("start_ms")}, now,
                              v.get("mkt_at") or g.get("saved_at"), r["verdict"], readable)
             if why:
                 held[why] = held.get(why, 0) + 1

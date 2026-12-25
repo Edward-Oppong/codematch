@@ -102,3 +102,13 @@ def test_ticked_picks_on_started_games_are_left_out(client, app, arsenal):
     assert kept == [] and "already started" in notes[0]["why"]
     res = client.post("/make", data={"sel": [json.dumps(sel)]})
     assert res.status_code == 400 and "already started" in res.get_json()["error"]
+
+
+def test_gate_holds_games_starting_within_ten_minutes_and_prices_that_do_not_add_up():
+    now = 1_700_000_000_000
+    ok = {"odds": 1.5, "prob": 0.7, "start_ms": now + 3_600_000}
+    assert gate.check({**ok, "start_ms": now + 5 * 60_000}, now) == "started"
+    assert gate.check({**ok, "start_ms": now + 15 * 60_000}, now) is None
+    assert gate.check({**ok, "odds": 2.0, "prob": 0.9}, now) == "invalid"            # 1.8 back on a 1.0 stake
+    assert gate.check({**ok, "odds": 2.0, "prob": 0.48, "push": 0.10}, now) is None    # a refund counts: 0.96 + 0.10 is 1.06
+    assert gate.check({**ok, "odds": 2.0, "prob": 0.5, "push": 0.2}, now) == "invalid"

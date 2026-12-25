@@ -3,7 +3,8 @@ looks only at the finished pick and holds back anything that should not go out, 
 
 Held back:
   invalid   odds of 1.0 or less, or a chance outside 0 to 1
-  started   the game has started or starts within two minutes
+  started   the game has started or starts within ten minutes (a code needs time to be fetched and made)
+  invalid   also odds x chance above 1.10, which no real price gives
   stale     SportyBet's odds for the game were saved more than MAX_ODDS_AGE_H hours ago, so they may have moved
   verdict   the reasoning layer rates the pick AVOID or CAUTION
   unreadable  (football) the pick can't be read into the scores it wins on, so it can't be weighed against others
@@ -11,6 +12,8 @@ Held back:
 import time
 
 MAX_ODDS_AGE_H = 12
+START_MARGIN_MS = 600_000      # a pick is held when the game starts within 10 minutes: fetching and making a code takes time
+MAX_RETURN = 1.10              # odds x chance (plus refund chance) above this means the price and chance do not belong together
 REASONS = {"invalid": "odds or chance looked wrong", "started": "already started", "stale": "odds too old, refresh them",
            "verdict": "rated too risky", "unreadable": "its meaning could not be read"}
 
@@ -20,7 +23,9 @@ def check(pick, now_ms, saved_at=None, verdict=None, readable=True):
     odds, prob = pick.get("odds"), pick.get("prob")
     if odds is None or prob is None or not (odds > 1.0) or not (0.0 < prob < 1.0 + 1e-9):
         return "invalid"
-    if pick.get("start_ms") is not None and pick["start_ms"] <= now_ms + 120_000:
+    if odds * prob + (pick.get("push") or 0) > MAX_RETURN:
+        return "invalid"            # real prices return 0.80 to 0.99 of a stake; above 1.10 something was read wrongly
+    if pick.get("start_ms") is not None and pick["start_ms"] <= now_ms + START_MARGIN_MS:
         return "started"
     if saved_at and now_ms / 1000 - saved_at > MAX_ODDS_AGE_H * 3600:
         return "stale"
