@@ -83,6 +83,12 @@ a prediction that beats it.
 
 ## The Groq supervisor (layer 8)
 
+Audit (`tests/test_groq_judge.py`): a reply with no `choice` field used to count as a pass and could drop a ticked pick;
+only an explicit null is a pass now, and anything else unreadable leaves the rules to choose. Cached answers are kept
+per task, so a slip check and a pick choice never share one. The rest held: a choice outside the options is refused,
+swaps to a clearly lower chance are undone, a pass needs a reason and confidence above low, most of a batch passed is
+not trusted, and reasons are escaped on every page.
+
 Groq reads a short list per game plus a stats sheet (`analysis/dossier.py`), or sourced web notes when the app holds no
 stats. Its instructions are the markdown files in `app/agent/` (role, boundaries, decision process, market meanings,
 skills). The files steer it. The code in `analysis/llm.py` is the safety net and holds whatever the files say:

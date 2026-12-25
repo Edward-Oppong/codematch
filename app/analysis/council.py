@@ -137,9 +137,9 @@ def test_connection(con):
     return all("answered" in x for x in msgs), " ".join(msgs)
 
 
-def _ckey(game, mode, model):
+def _ckey(game, mode, model, task="pick"):
     raw = json.dumps({"g": {k: v for k, v in game.items() if k != "id"}, "m": mode, "model": model,
-                      "agent": llm._agent_stamp()}, sort_keys=True)
+                      "agent": llm._agent_stamp(), "t": task}, sort_keys=True)
     return "or:" + hashlib.sha256(raw.encode()).hexdigest()
 
 
@@ -154,7 +154,7 @@ def _ask(con, cfg, model, games, mode, task):
     """{game id: verdict} from one reviewer for the games not yet answered. Stops quietly on any trouble."""
     got, todo = {}, []
     for g in games:
-        c = _cached(con, _ckey(g, mode, model))
+        c = _cached(con, _ckey(g, mode, model, task))
         if c is not None:
             got[g["id"]] = c["v"]
         else:
@@ -185,7 +185,7 @@ def _ask(con, cfg, model, games, mode, task):
             got[g["id"]] = v
             try:
                 con.execute("INSERT OR REPLACE INTO llm_cache VALUES(?,?,?)",
-                            (_ckey(g, mode, model), int(time.time()), json.dumps({"v": v})))
+                            (_ckey(g, mode, model, task), int(time.time()), json.dumps({"v": v})))
             except sqlite3.OperationalError:
                 pass
         try:
