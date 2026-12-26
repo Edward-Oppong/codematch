@@ -1,9 +1,9 @@
 {% extends "base.html" %}
 {% import "_macros.html" as m with context %}
 {% import "simple/_parts.html" as s with context %}
-{% block title %}Picks · CodeMatch{% endblock %}
+{% block title %}Value Singles · CodeMatch{% endblock %}
 {% block body %}
-<h1>Picks</h1>
+<h1>Value Singles</h1>
 {% set keep = {'sport': sport, 'mode': mode} %}
 <div class="switches">
   {{ s.switch('sport', [('fb', 'Football'), ('bb', 'Basketball')], sport, keep) }}

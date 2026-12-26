@@ -143,7 +143,7 @@
 {% set qs = {} %}
 {% if start and end %}{% set _ = qs.update({'start': start.isoformat(), 'end': end.isoformat()}) %}{% endif %}
 <nav class="tabs" aria-label="Hunt Views">
-  {% if active != 'singles' %}<a href="{{ url_for('leagues.singles', **qs) }}">🎯 Picks</a>{% endif %}
+  {% if active != 'singles' %}<a href="{{ url_for('leagues.singles', **qs) }}">🎯 Value Singles</a>{% endif %}
   <a href="{{ url_for('leagues.index', mode='screen', **qs) }}" class="{{ 'on' if active == 'screen' else '' }}">Choose the bet, find the teams</a>
   <a href="{{ url_for('leagues.index', **qs) }}#get-leagues" class="{{ 'on' if active == 'leagues' else '' }}" style="margin-left:auto; font-weight:700;">📋 Get Leagues</a>
 </nav>
@@ -216,7 +216,7 @@
 {% set qs = {} %}
 {% if start and end %}{% set _ = qs.update({'start': start.isoformat(), 'end': end.isoformat()}) %}{% endif %}
 <nav class="tabs" aria-label="Basketball Hunt Views">
-  {% if active != 'singles' %}<a href="{{ url_for('basketball.singles', **qs) }}">🏀 Picks</a>{% endif %}
+  {% if active != 'singles' %}<a href="{{ url_for('basketball.singles', **qs) }}">🏀 Value Singles</a>{% endif %}
   <a href="{{ url_for('basketball.index', mode='screen', **qs) }}" class="{{ 'on' if active == 'screen' else '' }}">Choose the bet, find the teams</a>
   <a href="{{ url_for('basketball.games', **qs) }}" class="{{ 'on' if active == 'games' else '' }}">📋 BB Games</a>
   <a href="{{ url_for('basketball.steam', **qs) }}" class="{{ 'on' if active == 'steam' else '' }}">🔥 BB Steam</a>

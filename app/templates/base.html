@@ -33,7 +33,7 @@
       {% set pth = request.path or '' %}
 
       {% set main = [
-        ('Picks', '🎯', url_for('simple.today_page'), ep == 'simple.today_page'),
+        ('Value Singles', '🎯', url_for('simple.today_page'), ep == 'simple.today_page'),
         ('Check a code', '🔎', url_for('simple.check'), ep in ('simple.check', 'simple.check_code')),
         ('Build a slip', '🧾', url_for('simple.build'), ep == 'simple.build'),
         ('My results', '📈', url_for('simple.my_results'), ep == 'simple.my_results' or ep.startswith('results.'))] %}
@@ -348,7 +348,7 @@
         const list = (s.msgs || []).slice(-6).map(m => "<li class='" + (m[0] ? "" : "bad") + "'>" + esc(m[1]) + "</li>").join("");
         if (s.check_html) { out.innerHTML = s.check_html; return; }       // a code was made: show what moved
         if (s.empty) {
-          out.innerHTML = "<span class='msg' role='alert' style='display:block'><b>Sportradar has no stats for the games you ticked.</b> Tick other games, or open \"A game has no stats?\" on Picks and let the AI look them up. <a href='" + location.pathname + "?step=2'>Show the list again</a></span>";
+          out.innerHTML = "<span class='msg' role='alert' style='display:block'><b>Sportradar has no stats for the games you ticked.</b> Tick other games, or open \"A game has no stats?\" on Value Singles and let the AI look them up. <a href='" + location.pathname + "?step=2'>Show the list again</a></span>";
           return;
         }
         if (s.redirect_to) {

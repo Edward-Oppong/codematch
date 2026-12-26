@@ -460,7 +460,7 @@ def test_menu_marks_the_right_item_on_merged_pages(client):
     def active(path):
         html = client.get(path).get_data(as_text=True)
         return re.findall(r'nav-item active"><span class="nav-icon">[^<]*</span> ([^<\n]+)', html)
-    assert active("/quick?sport=bb") == ["Picks"]
+    assert active("/quick?sport=bb") == ["Value Singles"]
     assert active("/basketball/games") == ["Games"]
     assert active("/results/") == ["My results"]
     assert active("/codes/combo") == ["Codes"]
