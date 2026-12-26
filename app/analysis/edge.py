@@ -22,12 +22,12 @@ def numbers(c, bankroll=None, fraction=0.25, cap=0.05):
         return None
     push = c.get("push") or 0.0
     ev = est * odds + push - 1.0                 # profit per 1 staked, on our estimate
-    margin = 1.0 - book * odds                   # what the bookmaker keeps per 1 staked, on its own chance
+    margin = 1.0 - (book * odds + push)          # what the bookmaker keeps per 1 staked, on its own chance; stakes given back are not kept
     share = devig.kelly_fraction(est, odds, push_prob=push, fraction=fraction, max_kelly=cap) if c.get("basis") != "prices only" else 0.0
     if c.get("kelly") is not None:                # the full check: no stake unless the edge is bigger than our possible error
         share = min(share, c["kelly"] * fraction / 0.25)
     small = ev > 0 and share <= 0 and c.get("basis") != "prices only"
-    out = {"ev": ev, "margin": margin, "share": share, "cash": None,
+    out = {"ev": ev, "margin": margin, "break_even": (1.0 - push) / odds, "push": push, "share": share, "cash": None,
            "note": None if share > 0 else ("Judged on prices alone, so no edge can be claimed." if c.get("basis") == "prices only"
                                            else "The edge is smaller than our own possible error, so no stake." if small
                                            else "No edge on our estimate, so no stake.")}

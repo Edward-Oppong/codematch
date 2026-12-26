@@ -224,6 +224,13 @@ def _side_rates(sr_side: dict, is_home: bool) -> tuple[float | None, float | Non
     return round(gf_est, 4), round(ga_est, 4), round(strength, 3)
 
 
+def both_teams_known(sr_ctx: dict | None, is_bb: bool = False) -> bool:
+    """True when the saved stats say something about both teams, which is what a stats based pick needs."""
+    if is_bb:
+        return _stats_basketball_fit(sr_ctx, None)[0] is not None
+    return _stats_football_fit(sr_ctx)[0] is not None
+
+
 def _stats_football_fit(
     sr_ctx: dict | None,
     start_ms: int | None = None,
@@ -239,6 +246,11 @@ def _stats_football_fit(
     h_gf, h_ga, h_str = _side_rates(h_sr, is_home=True)
     a_gf, a_ga, a_str = _side_rates(a_sr, is_home=False)
 
+    if h_gf is None or a_gf is None:
+        # Stats for one team say nothing about how the two compare: the other side would be a league average, and the
+        # "edge" would come from that guess. So one sided stats count as none (the historic model below still may).
+        h_gf = a_gf = None
+
     evidence = 0.0
     if h_sr.get("found") and (h_sr.get("n_recent") or 0) >= 4:
         evidence += 0.25
@@ -250,10 +262,10 @@ def _stats_football_fit(
         evidence += 0.20
     if (h2h.get("total") or 0) >= 3:
         evidence += 0.10
-    evidence = round(min(1.0, evidence), 3)
+    evidence = round(min(1.0, evidence), 3) if h_gf is not None else 0.0
 
     stat_fit = None
-    if h_gf is not None or a_gf is not None:
+    if h_gf is not None:
         eff_h_gf = h_gf if h_gf is not None else _LEAGUE_AVG_H
         eff_h_ga = h_ga if h_ga is not None else _LEAGUE_AVG_A
         eff_a_gf = a_gf if a_gf is not None else _LEAGUE_AVG_A
@@ -397,6 +409,8 @@ def _stats_count_market_fit(sr_ctx: dict | None, picks_list: list[dict], family:
                 "max_n": 16,
             }
 
+    if evidence < 0.9:                          # one team only (0.45 each): the other side would be a guess
+        stat_fit, evidence = None, 0.0
     evidence = round(min(1.0, evidence), 3)
     reasoned_fit = mkt_fit
     if mkt_fit and stat_fit and evidence > 0:
@@ -433,8 +447,8 @@ def _stats_basketball_fit(sr_ctx: dict | None, mkt_fit: dict | None) -> tuple[di
     a_gf = a_sr.get("away_avg_gf") if (a_sr.get("away_n") or 0) >= 3 and a_sr.get("away_avg_gf") is not None else a_sr.get("avg_gf")
     a_ga = a_sr.get("away_avg_ga") if (a_sr.get("away_n") or 0) >= 3 and a_sr.get("away_avg_ga") is not None else a_sr.get("avg_ga")
 
-    if h_gf is None and a_gf is None and h_sr.get("form_5") is None and a_sr.get("form_5") is None:
-        return None, evidence
+    if any(gf is None and sr.get("form_5") is None for gf, sr in ((h_gf, h_sr), (a_gf, a_sr))):
+        return None, 0.0                        # both teams or nothing, as in football
 
     sig_diff = mkt_fit["sigma_diff"] if mkt_fit else basketball_model.DEFAULT_SIGMA_DIFF
     sig_total = mkt_fit["sigma_total"] if mkt_fit else basketball_model.DEFAULT_SIGMA_TOTAL

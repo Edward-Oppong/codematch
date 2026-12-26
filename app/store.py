@@ -254,7 +254,7 @@ def find_picks(con, sels):
     chance) and when its game was priced, or None when the game isn't saved or the pick isn't on offer in it."""
     out = []
     for s_ in sels:
-        r = con.execute("""SELECT p.label, p.odds, p.prob, p.ret, p.push, p.family, a.saved_at FROM picks p
+        r = con.execute("""SELECT p.label, p.odds, p.prob, p.ret, p.push, p.push_prob, p.family, a.saved_at FROM picks p
                            JOIN priced_at a ON a.event_id = p.event_id
                            WHERE p.event_id=? AND p.mid=? AND p.spec=? AND p.oid=?""",
                         (s_["eventId"], s_["marketId"], s_.get("specifier") or "", s_["outcomeId"])).fetchone()

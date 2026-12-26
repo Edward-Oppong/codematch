@@ -14,13 +14,15 @@ def active(con):
     return llm.active(con)
 
 
-def option(label, home, away, bb, odds, prob):
+def option(label, home, away, bb, odds, prob, push=0.0):
     """One option for Groq, in plain words and plain numbers."""
     out = {"say": words.plain_pick(label, home, away, bb), "label": label, "odds": round(float(odds), 2)}
     if prob:
         out["bookmaker_chance"] = round(float(prob), 3)
     if odds:
-        out["break_even"] = round(1.0 / float(odds), 3)
+        out["break_even"] = round((1.0 - float(push or 0)) / float(odds), 3)
+    if push:
+        out["stake_back_chance"] = round(float(push), 3)
     return out
 
 
@@ -70,7 +72,7 @@ def vet_selections(con, sels, mode):
         if not ev or not p:
             continue
         bb = str(ev.get("sport_id") or "") == "sr:sport:2"
-        units.append(unit(con, f"{s['eventId']}#{i}", ev, [option(p["label"], ev.get("home"), ev.get("away"), bb, p["odds"], p["prob"])], cache))
+        units.append(unit(con, f"{s['eventId']}#{i}", ev, [option(p["label"], ev.get("home"), ev.get("away"), bb, p["odds"], p["prob"], p.get("push_prob"))], cache))
     verdicts, note, state = run(con, units, mode, task="slip", max_units=80, cached_only=True)
     strict = llm.config(con)["strict"]
     if state == "error":
@@ -110,7 +112,7 @@ def annotate_rows(con, rows, mode, home_away=None):
         if not ev or not r.get("label") or not r.get("odds"):
             continue
         bb = str(ev.get("sport_id") or "") == "sr:sport:2"
-        units.append(unit(con, eid, ev, [option(r["label"], ev.get("home"), ev.get("away"), bb, r["odds"], r.get("prob"))], cache))
+        units.append(unit(con, eid, ev, [option(r["label"], ev.get("home"), ev.get("away"), bb, r["odds"], r.get("prob"), r.get("push_prob"))], cache))
         rowof[eid] = r["label"]
     verdicts, note, state = run(con, units, mode, task="slip")
     for r in rows:

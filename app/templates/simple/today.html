@@ -58,7 +58,7 @@
 {% if ai_on or cards %}
 <section class="board" aria-label="Decision summary">
   <div class="board-top"><span class="n">{{ summary.picks }}</span><span>pick{{ 's' if summary.picks != 1 }} from {{ n_games }} game{{ 's' if n_games != 1 }}</span>
-    {% if cover and cover[1] %}<span class="muted small">Stats for {{ cover[0] }} of {{ cover[1] }} games{% if cover[0] < cover[1] %}, the rest are judged on prices{{ ' and a web lookup' if ai_on else ' alone' }}{% endif %}</span>{% endif %}</div>
+    {% if cover and cover[1] %}<span class="muted small">{{ cover_n }} of them had stats for both teams{% if cover[0] < cover[1] %}, some are judged on prices{{ ' and a web lookup' if ai_on else ' alone' }}{% endif %}</span>{% endif %}</div>
   {% if ai_on %}<div class="board-chips">
     <span class="chip agree"><b>{{ summary.agreed }}</b> Groq agreed</span>
     <span class="chip swap"><b>{{ summary.swapped }}</b> Groq swapped</span>
@@ -91,7 +91,7 @@
     </div>
   {% endfor %}</div>
   {% if held %}<p class="muted small">Held back before showing: {{ held }}.</p>{% endif %}
-  {% if skipped %}<p class="muted small">{{ skipped }} other game{{ 's' if skipped != 1 }} had nothing we'd suggest.</p>{% endif %}
+  {% if skipped %}<p class="muted small">{% if mode == 'value' %}{{ skipped }} other game{{ 's' if skipped != 1 }} with stats {{ 'were' if skipped != 1 else 'was' }} checked and had no better price.{% else %}{{ skipped }} other game{{ 's' if skipped != 1 }} had nothing we'd suggest.{% endif %}</p>{% endif %}
   {{ m.make_bar() }}
 </form>
 {% elif n_games and mode == 'value' %}

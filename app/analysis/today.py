@@ -45,9 +45,9 @@ def price_needed(c):
     return (1.0 - (c.get("push") or 0)) / safe_p
 
 
-def best_available(games, k=3):
+def best_available(games, k=8):
     """{event id: pick} for when nothing beats the price: the picks that cost least on our estimate, likelier than not
-    and with stats behind them, one per game. They are the best bets on offer, not good ones, and the page says so."""
+    and with stats behind them, one per game, cheapest first. More than are shown, because the supervisors may drop some. They are the best bets on offer, not good ones, and the page says so."""
     out = []
     for g, cands in games:
         ok = [c for c in cands if c.get("basis") == "prices and stats" and c["prob"] >= 0.5 and 1.25 <= c["odds"] <= 5.0]
