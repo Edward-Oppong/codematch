@@ -566,10 +566,14 @@ def queue():
     return jsonify(id=job["id"], n=len(job["requests"]))
 
 
+MAX_SOON_CHECKS = 60      # leagues with out of date games that one press asks about
+
+
 @bp.post("/queue-soon")
 def queue_soon():
-    """Fetch only the leagues that have games in the next few days (football and basketball), instead of every league.
-    It goes by the games already saved, so a league has to have been fetched once."""
+    """Fetch only the leagues that play in the next few days, football and basketball. Leagues with a saved game in
+    those days are certain. A league whose saved games are out of date is asked again, because its next round may not
+    be saved yet. With no games saved at all it starts from the top leagues, fetching the league list first if needed."""
     import time
     from .bridge import make_job, _save
     con = get_db()
@@ -577,44 +581,56 @@ def queue_soon():
         days = min(max(int(request.form.get("days") or 2), 1), 7)
     except ValueError:
         days = 2
+    span = f"{days} day{'s' if days != 1 else ''}"
     now_ms = int(time.time() * 1000)
-    fb = store.leagues_playing(con, "sr:sport:1", now_ms, days)
-    bb = store.leagues_playing(con, "sr:sport:2", now_ms, days)
-    starter = False
-    if not fb and not bb and not con.execute("SELECT 1 FROM events LIMIT 1").fetchone():
-        d, _ = store.directory(con)                 # nothing saved yet: start from the top leagues of the league list
-        top = parse.parse_directory(d)[0] if d else []
-        fb = [(t["id"], t.get("name") or t["id"]) for t in top if t.get("id")][:30]
-        starter = bool(fb)
-    if not fb and not bb:
-        total = con.execute("SELECT COUNT(*) FROM events").fetchone()[0]
+    fb, bb = (store.leagues_playing(con, sid, now_ms, days, back_days=0) for sid in ("sr:sport:1", "sr:sport:2"))
+    n_soon = len(fb) + len(bb)
+    check = [("fb", l) for l in store.leagues_to_check(con, "sr:sport:1", now_ms, days)] + [
+        ("bb", l) for l in store.leagues_to_check(con, "sr:sport:2", now_ms, days)]
+    left = max(0, len(check) - MAX_SOON_CHECKS)
+    check = check[:MAX_SOON_CHECKS]
+    fb += [l for sp, l in check if sp == "fb"]
+    bb += [l for sp, l in check if sp == "bb"]
+    notes, follow = [], None
+    if fb or bb:
+        reqs = (list(snippets.leagues_snippet(fb).requests) if fb else []) + (
+            list(snippets.basketball_leagues_snippet(bb).requests) if bb else [])
+        label = f"{len(fb) + len(bb)} leagues for the next {span}"
+        if n_soon:
+            notes.append(f"{n_soon} league{'s' if n_soon != 1 else ''} with games in the next {span}.")
+        if check:
+            notes.append(f"{len(check)} more to check, because their saved games are out of date.")
+        if left:
+            notes.append(f"{left} are left for the next press.")
+    elif con.execute("SELECT 1 FROM events WHERE tournament_id IS NOT NULL LIMIT 1").fetchone():
         nxt = con.execute("SELECT MIN(start_ms) FROM events WHERE start_ms >= ?", (now_ms,)).fetchone()[0]
-        soon = con.execute("SELECT COUNT(*) FROM events WHERE start_ms >= ? AND start_ms < ?",
-                           (now_ms - 86400000, now_ms + days * 86400000)).fetchone()[0]
-        if soon:
-            why = (f"{soon} saved games kick off in the next {days} day{'s' if days != 1 else ''}, but they carry no league "
-                   "id, so the league cannot be fetched again from them. Tick the leagues below and fetch them once.")
-        elif not total:
-            why = "No games are saved yet. Tick your leagues below and fetch them once; after that this button fetches only the leagues that play soon."
-        elif nxt is None:
-            why = f"{total} games are saved, but all of them have already started. Fetch your leagues again to get new games."
+        from datetime import datetime, timezone
+        when = datetime.fromtimestamp(nxt / 1000, timezone.utc).strftime("%d %b %H:%M UTC") if nxt else None
+        return jsonify(error=f"None of your saved leagues play in the next {span}, and their games are up to date"
+                             + (f" (the next is {when})." if when else ".") + " Tick other leagues on the Leagues page."), 400
+    else:
+        d, _ = store.directory(con)
+        top = top_leagues(d) if d else []
+        if top:
+            reqs = list(snippets.leagues_snippet(top).requests)
+            label = f"the {len(top)} top football leagues"
+            notes.append(f"No games are saved yet, so this starts with the {len(top)} top football leagues.")
         else:
-            from datetime import datetime, timezone
-            when = datetime.fromtimestamp(nxt / 1000, timezone.utc).strftime("%d %b %H:%M UTC")
-            why = (f"{total} games are saved, but none kick off in the next {days} day{'s' if days != 1 else ''} "
-                   f"(the next is {when}). Fetch your leagues again to get newer games.")
-        return jsonify(error=why), 400
-    reqs = (list(snippets.leagues_snippet(fb).requests) if fb else []) + (
-        list(snippets.basketball_leagues_snippet(bb).requests) if bb else [])
-    label = f"{len(fb)} football and {len(bb)} basketball leagues playing in {days} day{'s' if days != 1 else ''}"
-    if starter:
-        label = f"the {len(fb)} top football leagues (nothing was saved yet, so this is the starting set)"
-    job = make_job(con, label, reqs)
-    if not job:
-        return jsonify(error="The league requests could not be built from the saved games."), 400
+            reqs, follow = list(snippets.directory_snippet().requests), "top_leagues"
+            label = "the league list, then the top football leagues"
+            notes.append("No games are saved yet, so this gets the league list, then the top football leagues.")
+    job = make_job(con, label, reqs, follow=follow)
     job["league_import"] = True
     _save(con, job)
-    return jsonify(id=job["id"], n=len(job["requests"]))
+    for _, (tid, _name) in check:
+        store.put_blob(con, f"lg_asked:{tid}", "meta", {"ts": int(time.time())})
+    con.commit()
+    return jsonify(id=job["id"], n=len(job["requests"]), notes=notes)
+
+
+def top_leagues(directory, n=30):
+    """[(tournament id, name)] of SportyBet's own top football leagues, from its league list."""
+    return [(t["id"], t.get("name") or t["id"]) for t in parse.parse_directory(directory)[0] if t.get("id")][:n]
 
 
 @bp.post("/directory/queue")

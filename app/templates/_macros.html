@@ -106,7 +106,7 @@
 <form class="fetch leagues-soon" onsubmit="return false">
   <input type="hidden" name="days" value="{{ days }}">
   <button type="button" class="secondary" data-cm-queue="{{ url_for('leagues.queue_soon') }}" data-label="Leagues playing soon">Fetch only leagues with games in the next {{ days }} days</button>
-  <span class="cm-status muted small" aria-live="polite">Brings fixtures only, no stats. Uses the games already saved, so each league needs one full fetch first. Then tick the games you want on Games and get their stats.</span>
+  <span class="cm-status muted small" aria-live="polite">Brings fixtures only, no stats. Leagues whose saved games are out of date are checked too. Then tick the games you want on Games and get their stats.</span>
 </form>
 {% endmacro %}
 
