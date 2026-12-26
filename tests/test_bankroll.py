@@ -43,10 +43,10 @@ def test_bankroll_shown_on_singles_page(client, arsenal, arsenal_text):
     """After setting bankroll, Value Singles page loads fine."""
     client.post("/results/bankroll", data={"bankroll": "1000", "fraction": "0.25"})
     upload(client, arsenal_text)
-    rv = client.get("/leagues/singles")
+    rv = client.get("/quick")
     assert rv.status_code == 200
     page = rv.data.decode()
-    assert "Value Singles" in page
+    assert "<h1>Picks</h1>" in page
 
 
 def test_kelly_cash_shown_when_bankroll_set(client, arsenal, arsenal_text):
@@ -54,12 +54,7 @@ def test_kelly_cash_shown_when_bankroll_set(client, arsenal, arsenal_text):
     client.post("/results/bankroll", data={"bankroll": "1000", "fraction": "0.25"})
     upload(client, arsenal_text)
     # Widen filter so rows appear: low minp, low mino, low minret
-    rv = client.get("/leagues/singles?minp=1&mino=1.01&maxo=50&minret=0")
+    rv = client.get("/quick?minp=1&lo=1.01&hi=50")
     assert rv.status_code == 200
     page = rv.data.decode()
-    # Either the table with Kelly Stake header is shown, or the empty message
-    assert "Value Singles" in page  # page loaded correctly
-    # If rows exist, Kelly Stake column and cash amounts should be present
-    if "Kelly Stake" in page:
-        # Cash amount: bankroll=1000, so any .2f formatted number should appear
-        assert "Kelly Stake" in page
+    assert "<h1>Picks</h1>" in page

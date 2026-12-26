@@ -230,6 +230,10 @@ def _trust_rules(v, game, mode="safe"):
         if all(isinstance(c, (int, float)) for c in chances) and chances[v["choice"]] < max(chances) - SWAP_DOWN.get(mode, 0.05):
             v = {**v, "choice": 0, "confidence": "low",
                  "reason": "Kept the program's first pick, because the other option had a clearly lower chance."}
+    if mode == "value" and v["choice"]:                 # a swap may not give away the price: more than 3 points worse is refused
+        gap = [(_chance(o) or 0) - (o.get("break_even") or 1) for o in opts]
+        if gap[v["choice"]] < gap[0] - 0.03:
+            v = {**v, "choice": 0, "confidence": "low", "reason": "Kept the program's first pick, because the other option had a worse price."}
     if v["choice"] is None and (not v["reason"] or v["confidence"] == "low"):
         return None                     # a pass must name a warning and be sure of it; otherwise the rules choose
     has_evidence = bool((game.get("stats") or {}).get("found")) or bool(game.get("web_notes"))

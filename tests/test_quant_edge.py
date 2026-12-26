@@ -106,11 +106,11 @@ def test_singles_does_not_recommend_1pct_on_pass_and_caps_event_exposure(app, cl
     upload(client, json.dumps(make_league([ev])))
     client.post("/results/bankroll", data={"bankroll": "1000", "fraction": "0.5"})
 
-    res = client.get("/leagues/singles?minp=1&mino=1.01&maxo=50&minret=0")
+    res = client.get("/quick?minp=1&lo=1.01&hi=50")
     assert res.status_code == 200
     html = res.get_data(as_text=True)
-    # Without independent Sportradar stats, Kelly must show Pass (never blindly recommend 1.0%)
-    assert "Pass" in html
+    # Without independent Sportradar stats, no stake is ever suggested
+    assert "Judged on prices alone" in html and "% of bankroll" not in html and "Worth a stake (" not in html
 
 
 def test_clv_ignores_post_kickoff_history_and_tracks_shown_picks(app):
@@ -195,12 +195,11 @@ def test_restructured_quant_ui_surfaces(client, app, arsenal):
     upload(client, json.dumps(make_league([ev])))
     upload(client, json.dumps({"bizCode": 10000, "data": ev}))
 
-    # 1. Singles scanner has a 2-tier filter drawer and pricing ladder (the internal workflow bar is no longer shown)
-    s_html = client.get("/leagues/singles?minp=1&mino=1.01&maxo=50&minret=0").get_data(as_text=True)
+    # 1. The picks page has its filters and each card its break-even (the internal workflow bar is no longer shown)
+    s_html = client.get("/quick?minp=1&lo=1.01&hi=50").get_data(as_text=True)
     assert 'class="quant-pipeline"' not in s_html
-    assert 'class="q-adv-drawer"' in s_html
-    assert 'class="q-ladder"' in s_html
-    assert "Pass" in s_html
+    assert 'id="pick-filters"' in s_html and "More filters" in s_html
+    assert "Break-even" in s_html
 
     # 2. Match lab shows Section 02 Shin vs Proportional vs Power normalization table
     g_html = client.get(f"/games/{ev['eventId']}").get_data(as_text=True)

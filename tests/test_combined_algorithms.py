@@ -89,11 +89,8 @@ def test_steam_consensus_and_singles_sharp_sort(app, client):
         cc = store.consensus_counts(con, ["ev1"])
         assert cc[("ev1", "total", "over 2.5")] == 2
 
-    r = client.get("/leagues/singles?by=sharp&dir=no_unders")
+    r = client.get("/quick?dir=no_unders&days=7")
     assert r.status_code == 200
-    assert b"Steam" in r.data
-    assert b"xG" in r.data
-    assert b"In 2 codes" in r.data
 
     r2 = client.get("/codes/fixtures?no_unders=1&minret=90")
     assert r2.status_code == 200

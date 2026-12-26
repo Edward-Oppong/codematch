@@ -87,14 +87,13 @@ def test_track_record_settles(client, app, loaded):
 
 def test_old_menu_and_quick_view_both_show(client):
     page = client.get("/").get_data(as_text=True)
-    for item in ("Today", "Check a code", "Build a slip", "My results", "Games", "Leagues", "Codes", "Settings"):
+    for item in ("Picks", "Check a code", "Build a slip", "My results", "Games", "Leagues", "Codes", "Settings"):
         assert f"</span> {item}" in page
     for merged in ("FB Value Singles", "BB Value Singles", "FB Games", "BB Games", "Batch Surgeon</a>", "Bankroll, CLV", "Full guide</a>\n"):
         assert merged not in page.split("sidebar-footer")[0]
     for gone in ("FB Parlay Builder", "BB Parlay Builder", "Live Telemetry", "Models &amp; Backtest"):
         assert gone not in page
     assert "Model check" in client.get("/import/").get_data(as_text=True)
-    assert "Every market" in client.get("/quick?days=3").get_data(as_text=True)
     assert client.get("/rollover/").status_code == 404
 
 
@@ -143,16 +142,3 @@ def test_today_shows_three_steps_and_games_has_one_stats_row(client):
     assert "Get stats for these games" not in g
 
 
-def test_today_and_every_market_share_one_tab_bar(client):
-    """Today and the old Value Singles pages are one section with two tabs, for both sports."""
-    for url, sport_tab in (("/quick", "One pick per game"), ("/leagues/singles", "One pick per game"), ("/basketball/singles", "One pick per game")):
-        html = client.get(url).get_data(as_text=True)
-        assert sport_tab in html and "Every market" in html, url
-
-
-def test_today_defaults_to_today_only_and_has_no_date_switches(client, loaded):
-    """Today is only today's games. Date filtering lives on the Every market tab."""
-    html = client.get("/quick").get_data(as_text=True)
-    assert "Your picks" in html and 'aria-current="true">Today</a>' in html
-    assert 'type="date"' not in html and "7 days" not in html
-    assert "Next 7 days" in client.get("/leagues/singles").get_data(as_text=True)

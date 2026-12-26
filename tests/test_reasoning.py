@@ -125,12 +125,11 @@ def test_reasoning_integrated_in_routes(client, app, arsenal):
     assert "Reasoned EV" in g_html
     assert "Stats Model xG" in g_html
 
-    # Value Singles with reasoned ranking
-    r_singles = client.get("/leagues/singles?by=reasoned")
+    # Picks, best value first
+    r_singles = client.get("/quick")
     assert r_singles.status_code == 200
     s_html = r_singles.get_data(as_text=True)
-    assert "Reasoned Edge" in s_html
-    assert "EV" in s_html
+    assert "Best value" in s_html and "<span>Edge</span>" in s_html
 
     # Parlay Builder
     r_parlay = client.get("/leagues/parlay?strat=target")
@@ -154,10 +153,10 @@ def test_no_duplicate_games_and_unified_preselection(client, app, arsenal):
         _seed_sportradar_stats(get_db())
 
     # Default Singles (by=reasoned) runs full analysis on all candidates first, then emits 1 row per match
-    r_singles = client.get("/leagues/singles")
+    r_singles = client.get("/quick")
     assert r_singles.status_code == 200
     s_html = r_singles.get_data(as_text=True)
-    assert s_html.count("Arsenal v Leeds United") == 1
+    assert s_html.count('<article class="pick') == 1
 
     # Models page emits at most 1 row for the match across its tables
     r_models = client.get("/models/")

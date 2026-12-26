@@ -77,7 +77,7 @@ def test_after_the_stats_you_land_where_your_games_are(client, app, arsenal):
     j = bridge._job(con)
     j.update(status="done", sr_received=1)
     bridge._save(con, j)
-    assert client.get(f"/bridge/status?job={r['id']}").get_json()["redirect_to"] == "/quick?mode=value&days=3"
+    assert client.get(f"/bridge/status?job={r['id']}").get_json()["redirect_to"] == "/quick?mode=value"
 
 
 def test_a_click_without_the_statistics_tab_can_be_put_right(client, app, arsenal):

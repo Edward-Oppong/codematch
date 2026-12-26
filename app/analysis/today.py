@@ -4,7 +4,7 @@ import time
 from . import calibrate, features, gate, reasoning, settle
 from .. import store
 
-MODES = {"value": "Worth a stake", "safe": "Safer", "pays": "Pays more"}
+MODES = {"value": "Best value", "safe": "Most likely", "pays": "Pays more"}
 BIG_EDGE = 0.08  # an edge above this is more often our own mistake than SportyBet's, so more than this earns no extra rank
 
 
@@ -36,37 +36,6 @@ def choose(candidates, mode):
     return max((c for c in band if c["score"] >= top - TIE), key=_PREFER[mode])
 
 
-def price_needed(c):
-    """The lowest odds at which this pick would be worth a stake: our estimate, less our possible error, must still
-    beat the price. None when there is no estimate to go by."""
-    safe_p = (c.get("adjusted") or 0) - (c.get("est_error") or 0)
-    if safe_p <= 0 or c.get("basis") != "prices and stats":
-        return None
-    return (1.0 - (c.get("push") or 0)) / safe_p
-
-
-def best_available(games, k=8):
-    """{event id: pick} for when nothing beats the price: the picks that cost least on our estimate, likelier than not
-    and with stats behind them, one per game, cheapest first. More than are shown, because the supervisors may drop some. They are the best bets on offer, not good ones, and the page says so."""
-    out = []
-    for g, cands in games:
-        ok = [c for c in cands if c.get("basis") == "prices and stats" and c["prob"] >= 0.5 and 1.25 <= c["odds"] <= 5.0]
-        if ok:
-            out.append(max(ok, key=lambda c: (_ev(c), c["prob"])))
-    return {c["event_id"]: c for c in sorted(out, key=_ev, reverse=True)[:k]}
-
-
-def closest(games, k=3):
-    """The picks nearest to being worth a stake, one per game: [{match, label, odds, needs, ...}], nearest first."""
-    out = []
-    for g, cands in games:
-        near = [{**c, "needs": price_needed(c)} for c in cands if not _BAND["value"](c) and 1.15 <= c["odds"] <= 5.0]
-        near = [c for c in near if c["needs"] and c["needs"] > c["odds"]]
-        if near:
-            out.append(min(near, key=lambda c: c["needs"] / c["odds"]))
-    return sorted(out, key=lambda c: c["needs"] / c["odds"])[:k]
-
-
 def shortlist(candidates, mode, k=4, slack=0.10):
     """The picks still in the running for one game: those in the mode's band whose score is within {slack} of the best,
     best first. This is what the judge chooses between, so it can never pick something the rules had already ruled out."""
@@ -93,18 +62,19 @@ def one_of_each_bet(cands):
     return list(best.values())
 
 
-def games_with_candidates(con, sport, start_ms, end_ms, cal_adj=None, limit=80):
+def games_with_candidates(con, sport, start_ms, end_ms, cal_adj=None, limit=80, families=None, tids=None):
     """[(game row, [candidate, ...])] for games that haven't started. Picks the engine marks AVOID or CAUTION are
     left out. 'prob' is SportyBet's own chance; the engine's adjusted figure is kept as 'adjusted'."""
     is_bb = sport == "bb"
     sport_id = "sr:sport:2" if is_bb else "sr:sport:1"
     imported = {l["tournament_id"] for l in store.imported_leagues(con, sport_id=sport_id)}
-    games = store.list_events(con, start_ms, end_ms, sorted(imported) or None, sport_id=sport_id)
+    wanted = (imported & set(tids)) if tids else imported
+    games = store.list_events(con, start_ms, end_ms, sorted(wanted or imported) or None, sport_id=sport_id)
     blocked = store.banned_ids(con) | store.ensure_picks(con, [g["event_id"] for g in games])
     games = reasoning.dedupe_by_game([g for g in games if g["event_id"] not in blocked])[:limit]
     ids = [g["event_id"] for g in games]
     # only picks a final score can settle, so the track record covers everything suggested
-    families = ["lines", "totals"] if is_bb else ["goals"]
+    families = families or (["lines", "totals"] if is_bb else ["goals"])
     priced = store.load_picks(con, ids, families) if ids else {}
     steam = store.steam_map(con, ids)
     consensus = store.consensus_counts(con, ids)
@@ -119,7 +89,7 @@ def games_with_candidates(con, sport, start_ms, end_ms, cal_adj=None, limit=80):
             steam_map={lbl: v for (e, lbl), v in steam.items() if e == eid},
             consensus_map={p: n for (e, _m, p), n in consensus.items() if e == eid},
             cal_adj=cal_adj, event_id=eid, tournament=g.get("tournament"))
-        cands, held = [], {}
+        cands, held, refused = [], {}, []
         now = int(time.time() * 1000)
         ai_only = False
         if need_stats and not any(r.get("basis") == "prices and stats" for r in mr["by_label"].values()):
@@ -131,17 +101,21 @@ def games_with_candidates(con, sport, start_ms, end_ms, cal_adj=None, limit=80):
             r = mr["by_label"].get(label)
             if not r or v.get("cond"):
                 continue
-            info = None if is_bb else reasoning._mask_obj(label, v)
-            readable = is_bb or info is not None
+            counted = v.get("family") in ("corners", "bookings")         # counted, not read off the score
+            info = None if is_bb or counted else reasoning._mask_obj(label, v)
+            readable = is_bb or counted or info is not None
             why = gate.check({"odds": v.get("odds"), "prob": v.get("prob"), "push": v.get("push_prob"),
                               "start_ms": g.get("start_ms")}, now,
                              v.get("mkt_at") or g.get("saved_at"), r["verdict"], readable)
             if why:
                 held[why] = held.get(why, 0) + 1
+                if why == "verdict":
+                    refused.append({"label": label, "family": v.get("family"), "odds": v["odds"], "prob": v["prob"],
+                                    "push": v.get("push_prob") or 0, "ev": r["reasoned_ev"]})
                 continue
             cands.append({
                 "event_id": eid, "match": f'{g["home"]} v {g["away"]}', "home": g["home"], "away": g["away"],
-                "start_ms": g.get("start_ms"), "label": label, "odds": v["odds"], "prob": v["prob"],
+                "start_ms": g.get("start_ms"), "label": label, "family": v.get("family"), "odds": v["odds"], "prob": v["prob"],
                 "push": v.get("push_prob") or 0, "mid": v.get("mid"), "spec": v.get("spec") or "",
                 "odesc": v.get("odesc") or "", "adjusted": r["reasoned_prob"], "score": r["reasoned_score"],
                 "kelly": r.get("kelly_frac") or 0.0, "est_error": r.get("est_error") or 0.0,
@@ -149,7 +123,7 @@ def games_with_candidates(con, sport, start_ms, end_ms, cal_adj=None, limit=80):
                 "move": steam.get((eid, label)), "_bet": (info["win"], info["push"]) if info else None,
                 "sel": {"eventId": eid, "marketId": v.get("mid"), "specifier": v.get("spec") or "",
                         "outcomeId": v.get("oid")}})
-        out.append(({**g, "held": held, "ai_only": ai_only}, one_of_each_bet(cands)))
+        out.append(({**g, "held": held, "refused": refused, "ai_only": ai_only}, one_of_each_bet(cands)))
     return out
 
 
@@ -190,20 +164,6 @@ def ai_allowed(con, event_id):
 
 def needs_stats(con):
     return store.settings(con).get("need_stats", True) is not False
-
-
-def split_by_stats(con, rows):
-    """(rows whose game has stats, names of games still waiting for stats). With the 'only pick games that have
-    stats' rule off, every row is ready. Rows carry the engine's reading in r['reason']."""
-    if not needs_stats(con):
-        return rows, []
-    ready, waiting = [], {}
-    for r in rows:
-        if (r.get("reason") or {}).get("basis") == "prices and stats":
-            ready.append(r)
-        else:
-            waiting.setdefault(r["event_id"], r.get("match") or f'{r.get("home", "")} v {r.get("away", "")}')
-    return ready, list(waiting.values())
 
 
 def settled_calibration(con):

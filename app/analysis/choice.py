@@ -1,0 +1,124 @@
+"""The filters on the Picks page, and the options each game offers inside them.
+
+The filters are the law: the program's first pick, and anything the supervisors may swap it for, always fit them.
+"""
+import re
+
+from . import today
+
+FAMILIES = {"fb": ["goals", "corners", "bookings"], "bb": ["lines", "totals", "halves", "quarters"]}
+SETTLED = ("goals", "lines", "totals")      # what a final score can settle, so what the track record keeps
+MARKETS = {"fb": [("", "All markets"), ("winner", "Winner and double chance"), ("goals", "Goals over and under"), ("btts", "Both teams to score"),
+                  ("handicap", "Handicap"), ("halves", "Halves"), ("corners", "Corners"), ("bookings", "Bookings")],
+           "bb": [("", "All markets"), ("winner", "Winner"), ("handicap", "Handicap"), ("totals", "Total points"),
+                  ("team_totals", "Team points"), ("halves", "Halves"), ("quarters", "Quarters")]}
+ZONES = {"low": (1.10, 1.50), "medium": (1.50, 2.00), "high": (2.00, 10.0)}
+DIRS = [("all", "Overs and unders"), ("no_unders", "No unders"), ("over", "Overs only"), ("under", "Unders only")]
+DEFAULTS = {"fam": "", "zone": "", "lo": 1.20, "hi": 10.0, "minp": 30.0, "dir": "all", "tid": [], "goal": None, "days": "3"}
+MAX_GAMES = 40              # games given to the supervisors in one go
+CLOSE = 0.03                # options this near the best price are worth the supervisors' look
+_HALF = re.compile(r"\b(1H|2H|1st half|2nd half|halves|half|HT)\b", re.I)
+_WINNER = ("1X2", "Double Chance", "Draw No Bet", "Home No Bet", "Away No Bet", "Winner")
+
+
+def _number(v, lo, hi, default):
+    try:
+        return min(max(float(str(v).replace(",", ".")), lo), hi)
+    except (TypeError, ValueError):
+        return default
+
+
+def parse(args, saved=None, sport="fb"):
+    """The filters from the address, or the ones used last time when the address names none."""
+    if not any(k in args for k in (*DEFAULTS, "f") if k != "days"):
+        got = {**DEFAULTS, **{k: v for k, v in (saved or {}).items() if k in DEFAULTS}}
+    else:
+        lo, hi = _number(args.get("lo"), 1.01, 1000, DEFAULTS["lo"]), _number(args.get("hi"), 1.01, 1000, DEFAULTS["hi"])
+        got = {**DEFAULTS, "fam": args.get("fam") or "", "zone": args.get("zone") or "", "lo": min(lo, hi), "hi": max(lo, hi),
+               "minp": _number(args.get("minp"), 1, 99, DEFAULTS["minp"]), "dir": args.get("dir") or "all",
+               "tid": [t for t in args.getlist("tid") if t][:200], "goal": _number(args.get("goal"), 1.01, 1000, None)}
+        got["days"] = (saved or {}).get("days") or DEFAULTS["days"]
+    if args.get("days"):
+        got["days"] = args["days"]
+    if got["fam"] not in [k for k, _ in MARKETS[sport]]:
+        got["fam"] = ""
+    if got["dir"] not in [k for k, _ in DIRS]:
+        got["dir"] = "all"
+    if got["zone"] not in ZONES:
+        got["zone"] = ""
+    return got
+
+
+def _odds(f):
+    return ZONES[f["zone"]] if f["zone"] else (f["lo"], f["hi"])
+
+
+def _market(c, fam):
+    name = c["label"].split(":", 1)[0]
+    if fam in ("corners", "bookings", "quarters"):
+        return c.get("family") == fam
+    if c.get("family") in ("corners", "bookings", "quarters"):
+        return False
+    half = c.get("family") == "halves" or bool(_HALF.search(name))
+    if fam == "halves":
+        return half
+    if half:
+        return False
+    if fam == "winner":
+        return " & " not in name and name.startswith(_WINNER)
+    if fam == "handicap":
+        return "Handicap" in name and "&" not in name
+    if fam == "btts":
+        return "BTTS" in name and "&" not in name and " or " not in name
+    if fam == "team_totals":
+        return name.startswith(("Home Total", "Away Total"))
+    if fam == "totals":
+        return c.get("family") == "totals" and not name.startswith(("Home Total", "Away Total")) and "Odd/Even" not in name
+    return bool(re.search(r"\b(Total|Goals|Goal Bounds|Multigoals)\b", name)) and "&" not in name and "Odd" not in name      # goals
+
+
+def fits(c, f):
+    """True when one option is inside the filters."""
+    lo, hi = _odds(f)
+    if not (lo - 1e-9 <= c["odds"] < hi if f["zone"] in ("low", "medium") else lo - 1e-9 <= c["odds"] <= hi + 1e-9):
+        return False
+    if f["goal"] and c.get("push"):
+        return False                            # a stake that comes back breaks a total: such a pick can't count towards one
+    if c["prob"] * 100 < f["minp"] - 1e-9 or (f["fam"] and not _market(c, f["fam"])):
+        return False
+    over, under = "Over" in c["label"], "Under" in c["label"]
+    return {"all": True, "no_unders": not under, "over": over, "under": under}[f["dir"]]
+
+
+def options(cands, mode, f, k=4):
+    """What one game offers inside the filters, best first. The first is the program's pick; the supervisors keep it, swap
+    it for another one here, or leave the game out."""
+    inside = [c for c in cands if fits(c, f)]
+    if not inside:
+        return []
+    worth = today.shortlist(inside, "value", k)
+    if mode == "value":
+        if worth:
+            return worth
+        pool = [c for c in inside if c.get("basis") != "prices only"] or inside
+        pool.sort(key=lambda c: (today._ev(c), c["prob"]), reverse=True)
+        return [c for c in pool if today._ev(c) >= today._ev(pool[0]) - CLOSE][:k]
+    return today.shortlist(inside, mode, k) or sorted(inside, key=today._PREFER[mode], reverse=True)[:k]
+
+
+def refused(games, f):
+    """(how many prices inside the filters the safety check refused, what the cheapest of them costs per 100 staked)."""
+    costs = [-100 * r["ev"] for g, _ in games for r in g.get("refused") or [] if fits(r, f)]
+    return len(costs), (min(costs) if costs else None)
+
+
+def plan(games, mode, f):
+    """([(game, options)], games left over): the best priced games first, at most MAX_GAMES. Games still waiting for
+    stats have no options and are not in it."""
+    out = [(g, o) for g, cands in games if (o := options(cands, mode, f))]
+    out.sort(key=lambda x: ((x[1][0].get("kelly") or 0) > 0, today._ev(x[1][0])), reverse=True)
+    return out[:MAX_GAMES], max(0, len(out) - MAX_GAMES)
+
+
+def saved(settings, sport):
+    return (settings.get("picks_filters") or {}).get(sport)

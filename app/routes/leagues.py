@@ -3,9 +3,7 @@ from flask import Blueprint, jsonify, redirect, render_template, request, url_fo
 
 from . import day_range, now_ms, num
 from .. import store
-from ..analysis import calibrate, devig, features, markets, picks, poisson, reasoning
-from ..analysis import flow, supervisor
-from ..analysis import today as today_rules
+from ..analysis import calibrate, features, markets, picks, reasoning
 from ..analysis import target as reach
 from ..db import get_db
 from ..sources.sportybet import parse, snippets
@@ -30,23 +28,6 @@ def _settled_calibration(con):
             s = settle.settle_code(legs, res, manual, c)
             settled_legs.extend(l for l in s["legs"] if l.get("status") in ("won", "lost"))
     return calibrate.calibration_adjustments(settled_legs) if settled_legs else {}
-
-
-def _match_consensus(consensus, r):
-    """Look up how many saved/hub codes include this pick."""
-    eid = r["event_id"]
-    lbl = r.get("label") or ""
-    if ": " in lbl:
-        mkt, pck = lbl.split(": ", 1)
-        n = consensus.get((eid, mkt.lower(), pck.lower()))
-        if n:
-            return n
-    odesc = (r.get("odesc") or "").lower()
-    if odesc:
-        for (ceid, _mkt, cpck), n in consensus.items():
-            if ceid == eid and cpck == odesc:
-                return n
-    return 0
 
 
 @bp.get("/")
@@ -329,193 +310,9 @@ def _sr_singles_signal(sr_ctx: dict, label: str) -> float:
 
 @bp.get("/singles")
 def singles():
-    """Value Singles Scanner: Finds single-match picks where SportyBet takes the smallest cut (highest expected return),
-    with Kelly stake sizing and safe alternatives, turning the focus from negative-EV accumulators to sharp singles."""
-    con = get_db()
-    imported = store.imported_leagues(con, sport_id="sr:sport:1")
-    start, end, start_ms, end_ms = day_range(request.args, default_days=7)
-    chosen = request.args.getlist("tid") or [l["tournament_id"] for l in imported]
-    upcoming = request.args.get("upcoming", "1" if "start" not in request.args else "") == "1"
-    now = now_ms()
-    games = [g for g in store.list_events(con, start_ms, end_ms, chosen, sport_id="sr:sport:1")
-             if not (upcoming and (g["start_ms"] or 0) < now)]
-    blocked = store.banned_ids(con) | store.ensure_picks(con, [g["event_id"] for g in games])
-    ids = [g["event_id"] for g in games if g["event_id"] not in blocked]
-
-    mino = num(request.args, "mino", 1.15)
-    maxo = num(request.args, "maxo", 10.0)
-    minp = num(request.args, "minp", 30.0) / 100.0
-    min_ret = num(request.args, "minret", 90.0) / 100.0
-    fam = request.args.get("fam", "").strip()
-    zone = request.args.get("zone", "").strip()
-    if zone not in ("low", "medium", "high"):
-        zone = ""
-    by = request.args.get("by", "reasoned").strip()
-    if by not in ("reasoned", "sharp", "prob", "return", "odds", "kickoff"):
-        by = "reasoned"
-    dir_filter = request.args.get("dir", "no_unders").strip()
-    one = request.args.get("one", "1") == "1"
-
-    if zone == "low":
-        mino, maxo = max(mino, 1.10), min(maxo, 1.50)
-    elif zone == "medium":
-        mino, maxo = max(mino, 1.50), min(maxo, 2.00)
-    elif zone == "high":
-        mino, maxo = max(mino, 2.00), maxo
-
-    cfg = store.settings(con)
-    bankroll = cfg.get("bankroll")
-    user_kf = float(cfg.get("kelly_fraction") or 0.25)
-    # Load all eligible candidates across games first so all analyses collaborate BEFORE choosing 1 pick per game
-    cand_limit = 5000 if (one or by in ("reasoned", "sharp")) else 200
-    rows = store.value_singles(con, ids, mino=mino, maxo=maxo, minp=minp, min_ret=min_ret,
-                               family=fam or None, order_by="ret" if by in ("sharp", "reasoned") else by,
-                               direction=dir_filter, one_per_game=False, limit=cand_limit)
-
-    row_eids = list({r["event_id"] for r in rows})
-    steam = store.steam_map(con, row_eids)
-    consensus = store.consensus_counts(con, row_eids)
-    cal_adj = _settled_calibration(con)
-    all_picks_by_game = store.load_picks(con, row_eids, markets.MAIN_FAMILIES) if row_eids else {}
-    sr_cache = {}
-    mr_cache = {}
-
-    # Fit implied Poisson goal model once per unique game in results
-    poisson_fits = {}
-    if row_eids:
-        store._id_table(con, row_eids)
-        anchor_rows = con.execute("""
-            SELECT p.event_id, p.label, p.prob, p.odds FROM picks p
-            JOIN sel_ids s ON s.event_id = p.event_id
-            WHERE p.prob_ok = 1 AND p.cond = 0
-              AND (p.label LIKE '1X2:%' OR p.label LIKE '%2.5%' OR p.label LIKE '%3.5%' OR p.label LIKE '%4.5%')
-        """).fetchall()
-        by_eid = {}
-        for ar in anchor_rows:
-            by_eid.setdefault(ar["event_id"], []).append(dict(ar))
-        for eid, plist in by_eid.items():
-            poisson_fits[eid] = poisson.fit_event(plist)
-
-    for r in rows:
-        r["sel"] = {"eventId": r["event_id"], "marketId": r["mid"], "specifier": r["spec"] or "", "outcomeId": r["oid"]}
-        r["zone"] = picks.zone(r["odds"])
-        r["margin"] = (1.0 - r["ret"]) * 100 if r.get("ret") is not None else None
-        p = r["prob"]
-
-        # Combined signals: Steam + Poisson + Calibration + Consensus + SportyBet Reasoning
-        r["steam_pct"] = steam.get((r["event_id"], r["label"]))
-        r["sharp_steam"] = r["steam_pct"] is not None and r["steam_pct"] <= -2.0 and (r.get("ret") or 0) >= 0.90
-        fit = poisson_fits.get(r["event_id"])
-        r["poisson_xg"] = fit["total_xg"] if fit else None
-        r["poisson_edge"] = poisson.edge_vs_model(fit, r["label"], p)
-        mkt_part = r["label"].split(":", 1)[0] if ":" in r["label"] else r["label"]
-        r["cal_edge"] = cal_adj.get(calibrate._market_family(mkt_part))
-        r["consensus_n"] = _match_consensus(consensus, r)
-        eid = r["event_id"]
-        if eid not in sr_cache:
-            sr_cache[eid] = features.sportradar_match_context(con, r["home"], r["away"], sport_id="sr:sport:1", event_id=eid)
-        sr_ctx = sr_cache[eid]
-        r["sr"] = sr_ctx
-        r["sr_signal"] = _sr_singles_signal(sr_ctx, r["label"])
-
-        if eid not in mr_cache:
-            ev_steam = {lbl: pct for (seid, lbl), pct in steam.items() if seid == eid}
-            ev_cons = {pck: n for (ceid, _mkt, pck), n in consensus.items() if ceid == eid}
-            ev_age = (((now / 1000.0) - r["saved_at"]) / 3600.0) if r.get("saved_at") else None
-            mr_cache[eid] = reasoning.reason_match(
-                all_picks_by_game.get(eid) or {},
-                sr_ctx=sr_ctx,
-                start_ms=r.get("start_ms"),
-                sport_id="sr:sport:1",
-                steam_map=ev_steam,
-                cal_adj=cal_adj,
-                consensus_map=ev_cons,
-                odds_age_hours=ev_age,
-                event_id=eid,
-                tournament=r.get("tournament"),
-            )
-        mr = mr_cache[eid]
-        r_obj = mr["by_label"].get(r["label"])
-        if r_obj is None:
-            r_obj = reasoning.reason_pick(
-                r["label"], r, mr["ctx"],
-                steam_pct=r["steam_pct"], cal_edge=r["cal_edge"],
-                consensus_n=r["consensus_n"],
-                odds_age_hours=(((now / 1000.0) - r["saved_at"]) / 3600.0) if r.get("saved_at") else None,
-            )
-        if r_obj is not None and r["poisson_edge"] is None:
-            low_l = (r["label"] or "").lower()
-            c_fit = (mr["ctx"].get("corners_fit") or {}).get("reasoned") if "corner" in low_l else ((mr["ctx"].get("bookings_fit") or {}).get("reasoned") if "booking" in low_l else None)
-            if c_fit is not None:
-                c_mp = poisson.count_market_prob(c_fit, r["label"])
-                if c_mp is not None:
-                    r["poisson_edge"] = round(c_mp - p, 4)
-        r["reason"] = r_obj
-        b = r["odds"]
-        p = r["prob"]
-        r_ev = r_obj["reasoned_ev"] if r_obj else ((p * b) + (r.get("push_prob") or 0.0) - 1.0)
-        r["edge"] = r_ev * 100.0
-        if r_obj and r_obj.get("kelly_frac", 0.0) > 0:
-            kf_frac = devig.kelly_fraction(
-                r_obj["reasoned_prob"], b, push_prob=r.get("push_prob") or 0.0,
-                fraction=user_kf, max_kelly=0.05,
-            )
-            # Keep half-size dampening if reasoning flagged a large divergence vs market
-            if r_obj["kelly_frac"] < devig.kelly_fraction(r_obj["reasoned_prob"], b, push_prob=r.get("push_prob") or 0.0, fraction=0.25, max_kelly=0.05) - 1e-6:
-                kf_frac *= 0.5
-        else:
-            kf_frac = 0.0
-        r["kelly_q"] = round(kf_frac * 100.0, 2)
-        r["kelly_cash"] = (bankroll * kf_frac) if (bankroll and kf_frac > 0) else None
-
-        score = (r.get("ret") or 0.9) * 0.85 + (r_obj["reasoned_ev"] * 1.2 if r_obj else 0.0)
-        if r["sharp_steam"]:
-            score += 0.04
-        if r["poisson_edge"] is not None:
-            score += max(-0.06, min(0.06, r["poisson_edge"] * 0.5))
-        if r["cal_edge"] is not None:
-            score += r["cal_edge"] * 0.5
-        if r["consensus_n"] >= 2:
-            score += 0.02
-        score += r["sr_signal"]
-        r["sharp_score"] = round(score, 4)
-
-    if by in ("reasoned", "sharp"):
-        rows = [r for r in rows if not (r.get("reason") and r["reason"]["verdict"] == "AVOID")]
-
-    if by == "reasoned":
-        rows.sort(key=lambda r: -(r["reason"]["reasoned_score"] if r.get("reason") else r["sharp_score"]))
-    elif by == "sharp":
-        rows.sort(key=lambda r: -r["sharp_score"])
-
-    if one:
-        rows = reasoning.dedupe_by_game(rows, limit=100)
-        if by == "reasoned" and not zone:
-            rows = reasoning.interleave_by_zone(rows, limit=100)
-    else:
-        rows = rows[:100]
-
-    # Cap total Kelly exposure per event (Section 11)
-    ev_kelly: dict[str, float] = {}
-    for r in rows:
-        ev_kelly[r["event_id"]] = ev_kelly.get(r["event_id"], 0.0) + r["kelly_q"]
-    for r in rows:
-        tot_ev_k = ev_kelly[r["event_id"]]
-        if tot_ev_k > 5.0 and r["kelly_q"] > 0:
-            scale = 5.0 / tot_ev_k
-            r["kelly_q"] = round(r["kelly_q"] * scale, 2)
-            if r["kelly_cash"] is not None:
-                r["kelly_cash"] = r["kelly_cash"] * scale
-
-    rows, waiting = today_rules.split_by_stats(con, rows)           # no decision on a game until its stats are in
-    ai_note = supervisor.annotate_rows(con, rows, store.settings(con).get("mode", "safe"))
-    return render_template("leagues/singles.html", ai_note=ai_note, waiting=waiting, rows=rows, n_games=len(ids),
-                           start=start, end=end, upcoming=upcoming, imported=imported, chosen=set(chosen),
-                           all_chosen=set(chosen) == {l["tournament_id"] for l in imported},
-                           mino=mino, maxo=maxo, minp=minp * 100.0, min_ret=min_ret * 100.0,
-                           zones=picks.ZONES, zone=zone, bankroll=bankroll, fam=fam, by=by, dir=dir_filter, one=one,
-                           cal_warnings=[fam for fam, edge in cal_adj.items() if isinstance(edge, (int, float)) and edge < -0.01],
-                           show_all_url=url_for("leagues.singles", **{k: request.args.getlist(k) for k in request.args if k != "tid"}))
+    """Value Singles is now the Picks page; its filters carry over."""
+    from .simple import old_singles
+    return old_singles("fb")
 
 
 @bp.get("/parlay")

@@ -134,7 +134,7 @@ def test_basketball_empty_pages_load(client):
     for url in (
         "/basketball/",
         "/basketball/?mode=screen",
-        "/basketball/singles",
+        "/quick?sport=bb",
         "/basketball/games",
         "/basketball/steam",
         "/basketball/sr:tournament:132",
@@ -278,14 +278,13 @@ def test_basketball_routes_end_to_end_and_football_isolation(client, arsenal):
     assert "League Premier League: saved 1 games" in upload(client, json.dumps(fb_league))
 
     # Football scanner shows Arsenal, NOT Celtics
-    fb_singles = client.get("/leagues/singles?minp=10&minret=80&dir=all").get_data(as_text=True)
+    fb_singles = client.get("/quick?sport=fb&minp=10").get_data(as_text=True)
     assert "Arsenal" in fb_singles and "Boston Celtics" not in fb_singles
 
-    # Basketball scanner shows Celtics & Nuggets + Gaussian total badge, NOT Arsenal
-    bb_singles = client.get("/basketball/singles?minp=10&minret=80&dir=all").get_data(as_text=True)
+    # Basketball picks show Celtics & Nuggets, NOT Arsenal
+    bb_singles = client.get("/quick?sport=bb&minp=10").get_data(as_text=True)
     assert "Boston Celtics v Los Angeles Lakers" in bb_singles
     assert "Denver Nuggets v Phoenix Suns" in bb_singles
-    assert "224.5 pts" in bb_singles
     assert "Arsenal" not in bb_singles
 
     # Basketball index, screener, parlay, league, games, and game inspector
