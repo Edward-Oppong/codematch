@@ -132,6 +132,15 @@ def today_page():
     start_ms, end_ms = _window(days, date_val)
     now = now_ms()
     games = today.games_with_candidates(con, sport, max(start_ms, now), end_ms, today.settled_calibration(con))
+    # Worth a stake: today first, then the next 3 days, then the best bets on offer, named as such
+    ahead, fallback = False, {}
+    if mode == "value" and not any(today.choose(cands, "value") for _, cands in games):
+        if days == "today":
+            wider = today.games_with_candidates(con, sport, now, _window("3")[1], today.settled_calibration(con))
+            ahead = any(today.choose(cands, "value") for _, cands in wider)
+            if ahead or not today.best_available(games):
+                games = wider
+        fallback = {} if ahead else today.best_available(games)
     other = "pays" if mode == "safe" else "safe"
     worth = sum(1 for _, cands in games if today.choose(cands, "value"))
     near = [{**c, "say": words.say(c["label"], c["home"], c["away"], c, sport == "bb")} for c in today.closest(games)] if mode == "value" else []
@@ -145,15 +154,15 @@ def today_page():
             st, state_words = today.stats_state(con, g)
             waiting_games.append({"eid": g["event_id"], "name": f'{g["home"]} v {g["away"]}', "state": st, "words": state_words})
             continue
-        best = today.choose(cands, mode)
+        best = fallback.get(g["event_id"]) or today.choose(cands, mode)
         if not best:
             skipped += 1
             continue
-        plan.append((g, cands, best, today.shortlist(cands, mode)))
+        plan.append((g, cands, best, [best] if fallback else today.shortlist(cands, mode)))
     facts = [_facts(con, g, short, sport == "bb") for g, _, _, short in plan]
     everything = request.args.get("review") == "all"
     web_note = _with_research(con, facts, rounds=6 if everything else 1) if plan and llm.active(con) else None
-    verdicts, ai_note = llm.judge(con, facts, mode) if plan else ({}, None)
+    verdicts, ai_note = (llm.judge(con, facts, "safe", task="slip") if fallback else llm.judge(con, facts, mode)) if plan else ({}, None)
     ai_note = ai_note or web_note
     cover = [sum(1 for f in facts if (f.get("stats") or {}).get("found")), len(facts)]
     try:
@@ -191,7 +200,7 @@ def today_page():
     return render_template(
         "simple/today.html", cards=cards, sport=sport, mode=mode, days=days, date_val=date_val,
         day_names=DAYS, modes=today.MODES,
-        other=other, cover_n=sum(1 for g, _ in games if not g.get("waiting_stats")), worth=worth, near=near, proof=edge.proven(con) if mode == "value" else None, proof_needed=edge.PROOF_NEEDED, skipped=skipped, passed=passed, everything=everything, cover=cover, summary=summary, ai_note=ai_note, ai_on=llm.active(con), n_games=len(games), waiting=waiting, waiting_games=waiting_games, oldest=min(saved) if saved else None, held=gate.held_text(held),
+        other=other, cover_n=sum(1 for g, _ in games if not g.get("waiting_stats")), worth=worth, near=near, ahead=ahead, fallback=bool(fallback), proof=edge.proven(con) if mode == "value" else None, proof_needed=edge.PROOF_NEEDED, skipped=skipped, passed=passed, everything=everything, cover=cover, summary=summary, ai_note=ai_note, ai_on=llm.active(con), n_games=len(games), waiting=waiting, waiting_games=waiting_games, oldest=min(saved) if saved else None, held=gate.held_text(held),
         refresh=snippets.events_snippet(shown) if shown else None)
 
 

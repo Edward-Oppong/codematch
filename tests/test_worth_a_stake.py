@@ -144,3 +144,45 @@ def test_an_empty_or_refused_reply_from_openrouter_is_named(monkeypatch):
         monkeypatch.setattr(council.urllib.request, "urlopen", lambda *a, _b=body, **k: io.BytesIO(json.dumps(_b).encode()))
         with pytest.raises(council.CouncilError, match=says):
             council._call({"key": "x"}, "m", [])
+
+
+# ---- there is always something on offer, honestly named ----
+
+def _more(con, arsenal, hours, eid):
+    ev = future(arsenal, hours)
+    ev["eventId"] = eid
+    store.save_event(con, ev)
+
+
+def test_the_best_on_offer_is_shown_and_named_when_nothing_beats_the_price(client, con, monkeypatch):
+    _seed_sportradar_stats(con)
+    monkeypatch.setitem(today._BAND, "value", lambda c: False)
+    html = client.get("/quick?mode=value&days=3").get_data(as_text=True)
+    assert "Best bets on offer" in html and "None of these beat SportyBet" in html
+    assert 'name="sel"' in html and "Nothing is worth a stake right now" not in html
+
+
+def test_the_best_on_offer_is_the_cheapest_likely_pick():
+    a, b, c = _c(event_id="1", label="a", odds=1.5, prob=0.63, adjusted=0.65), _c(event_id="1", label="b", odds=1.5, prob=0.6, adjusted=0.6), \
+        _c(event_id="1", label="c", odds=3.0, prob=0.3, adjusted=0.4)
+    assert today.best_available([({}, [a, b, c])])["1"]["label"] == "a"
+    assert today.best_available([({}, [_c(basis="prices only")])]) == {}
+
+
+def test_it_looks_at_the_next_days_when_today_has_none(client, app, arsenal, monkeypatch):
+    c2 = connect(app.config["DB_PATH"])
+    _more(c2, arsenal, 40, "sr:match:900")
+    _seed_sportradar_stats(c2)
+    html = client.get("/quick?mode=value").get_data(as_text=True)
+    assert "so these are from the next 3 days" in html and 'name="sel"' in html
+
+
+def test_the_best_on_offer_still_goes_to_the_supervisor(client, con, monkeypatch):
+    from app.analysis import llm
+    _seed_sportradar_stats(con)
+    monkeypatch.setitem(today._BAND, "value", lambda c: False)
+    asked = []
+    monkeypatch.setattr(llm, "active", lambda c: True)
+    monkeypatch.setattr(llm, "judge", lambda c, facts, mode, task="pick": (asked.append(task) or {f["id"]: {"choice": None, "reason": "key player out", "confidence": "medium"} for f in facts}, None))
+    html = client.get("/quick?mode=value&days=3").get_data(as_text=True)
+    assert asked == ["slip"] and "key player out" in html and 'name="sel"' not in html

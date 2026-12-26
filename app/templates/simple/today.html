@@ -44,7 +44,7 @@
 {{ m.reset_fetch_button() }}
 {{ m.leagues_soon_button("2") }}</div>
 <div class="step"><h3><span class="n">2</span> Get the stats</h3>
-{{ m.stats_button(sport, days, date_val or "") }}</div>
+{{ m.stats_button(sport, "3" if mode == "value" and days == "today" else days, date_val or "") }}</div>
 <div class="step"><h3><span class="n">3</span> Pick and make a code</h3>
 <p class="small muted">The picks appear below. Tick the ones you want, then make the booking code.</p></div>
 </section>
@@ -67,7 +67,14 @@
 {% if mode != 'value' and worth %}
 <p class="msg good"><b>{{ worth }} game{{ 's' if worth != 1 }} {{ 'have' if worth != 1 else 'has' }} a pick worth a stake.</b> <a href="{{ url_for('simple.today_page', sport=sport, mode='value', days=days, date=date_val or None) }}">Show {{ 'them' if worth != 1 else 'it' }}</a></p>
 {% endif %}
-{% if mode == 'value' and cards %}
+{% if ahead and cards %}<p class="msg"><b>Nothing today beats the price, so these are from the next 3 days.</b></p>{% endif %}
+{% if fallback and cards %}
+<section class="card">
+  <h3>Best bets on offer</h3>
+  <p><b>None of these beat SportyBet's price by enough to trust.</b> They are the likely picks that cost you the least, if you want a bet anyway. An Edge below zero is what the bet costs on average: -3% means about 3 lost for every 100 staked over time.</p>
+  <p class="small">So the app suggests no stake for them. If you play one, keep it to an amount you are fine losing, one game at a time.</p>
+</section>
+{% elif mode == 'value' and cards %}
 <p class="muted small">{% if proof and not proof[0] %}Our estimate is not proven yet: {{ proof[1] }} of the {{ proof_needed }} finished strong picks we need. Until then a stake is never more than 1% of your bankroll. {% endif %}Bet these as singles. Putting them in one code multiplies SportyBet's margin.</p>
 {% endif %}
 {% if cards %}
