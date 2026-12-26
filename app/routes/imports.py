@@ -5,7 +5,7 @@ import sqlite3
 import tempfile
 import time
 
-from flask import Blueprint, render_template, request, send_file
+from flask import Blueprint, current_app, render_template, request, send_file
 
 from .. import store
 from ..db import get_db
@@ -28,7 +28,7 @@ def _page(msgs=(), models=None, or_list=None):
             "left": council.left_today(con), "cap": council.DAILY_CAP}
     return render_template("imports/index.html", msgs=msgs, groq=groq, council=cncl, or_list=or_list, health=health, directory_snippet=snippets.directory_snippet(),
                            bb_directory_snippet=snippets.basketball_directory_snippet(),
-                           counts=store.counts(con), models=models, bookmarklet=snippets.bookmarklet(request.host_url, key(con)),
+                           counts=store.counts(con), undo=_undo_time(), models=models, bookmarklet=snippets.bookmarklet(request.host_url, key(con)),
                            bridge_pinned=is_key_pinned(), samples=store.unread_samples(con), need_stats=store.settings(con).get("need_stats", True) is not False,
                            stats_days=features.stats_max_age_h(con) / 24.0)
 
@@ -205,11 +205,85 @@ def clear():
         n = store.delete_events(con)
         msgs = [(True, f"Deleted all {n} games and imported leagues. Codes are kept.")]
     elif what == "everything":
-        n_codes, n_games = store.delete_everything(con)
-        msgs = [(True, f"Deleted {n_codes} codes and {n_games} games. The league directory is kept.")]
+        bets_too = bool(request.form.get("bets_too"))
+        try:
+            saved = _backup_before_start_over(con)
+        except (OSError, sqlite3.Error) as e:
+            return _page([(False, f"Nothing was deleted, because the backup could not be made first ({e}).")])
+        n_codes, n_games = store.start_over(con, bets_too)
+        msgs = [(True, f"Started over. Deleted {n_codes} codes and {n_games} games, with all their stats, AI answers and "
+                       "track record. Your keys and settings are kept, and your CodeMatch bookmark still works."
+                       + ("" if bets_too else " Your recorded bets are kept.")
+                       + (" A backup was made first: Undo is below." if saved else "")),
+                (True, "Next: open Today and press \"Fetch only leagues with games in the next 2 days\".")]
     else:
         msgs = [(False, "Nothing deleted.")]
     return _page(msgs)
+
+
+def _undo_time():
+    """When the last start over was, for the Undo button; None when there is nothing to undo."""
+    _, saved = _backups()
+    return int(os.path.getmtime(saved[0]) * 1000) if saved else None
+
+
+KEEP_BACKUPS = 3
+
+
+def _backups():
+    """The backups made before each start over, newest first."""
+    folder = os.path.join(os.path.dirname(current_app.config["DB_PATH"]) or ".", "backups")
+    try:
+        names = sorted((n for n in os.listdir(folder) if n.startswith("before-start-over-") and n.endswith(".db")), reverse=True)
+    except OSError:
+        names = []
+    return folder, [os.path.join(folder, n) for n in names]
+
+
+def _backup_before_start_over(con):
+    """Copy the database next to itself before it is emptied, keeping the last few. An app with nothing in it makes no
+    copy, so pressing Start over twice can't push out the one worth having."""
+    if not any(con.execute(f"SELECT 1 FROM {t} LIMIT 1").fetchone()
+               for t in ("events", "codes", "bets", "shown_picks", "team_form_cache", "historical_matches")):
+        return None
+    folder, old = _backups()
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, time.strftime("before-start-over-%Y%m%d-%H%M%S.db"))
+    dst = sqlite3.connect(path + ".part")
+    try:
+        con.backup(dst)
+    finally:
+        dst.close()
+    os.replace(path + ".part", path)
+    for p in [p for p in old if p != path][KEEP_BACKUPS - 1:]:
+        try:
+            os.remove(p)
+        except OSError:
+            pass
+    return path
+
+
+@bp.post("/undo-start-over")
+def undo_start_over():
+    """Put back the database as it was before the last start over. Today's keys and settings stay, and no old fetch
+    comes back with it."""
+    from .bridge import clear_leftovers
+    _, saved = _backups()
+    if not saved:
+        return _page([(False, "There is no start over to undo.")])
+    con = get_db()
+    now_settings = store.settings(con)
+    src = sqlite3.connect(saved[0])
+    try:
+        src.backup(con)
+    except sqlite3.Error as e:
+        return _page([(False, f"Could not undo: {e}. Nothing was changed.")])
+    finally:
+        src.close()
+    store.save_settings(con, **now_settings)
+    clear_leftovers(con)
+    c = store.counts(con)
+    return _page([(True, f"Undone. {c['codes']} codes and {c['games']} games are back.")])
 
 
 @bp.get("/backup")

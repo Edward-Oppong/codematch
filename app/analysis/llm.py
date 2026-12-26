@@ -215,7 +215,7 @@ def _agent_stamp():
         return ""
 
 
-SWAP_DOWN = {"safe": 0.05, "pays": 0.10}   # how far below the best option's chance Groq's choice may sit
+SWAP_DOWN = {"safe": 0.05, "pays": 0.10, "value": 1.0}   # how far below the best option's chance Groq's choice may sit
 
 
 def _chance(opt):

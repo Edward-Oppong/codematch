@@ -559,17 +559,43 @@ def delete_bet_record(con):
     return n
 
 
-def delete_everything(con):
-    """Codes, games, leagues, price history. The league directory is kept, since it rarely changes."""
-    n_games = delete_events(con)
-    n_codes = con.execute("SELECT COUNT(*) FROM codes").fetchone()[0]
-    con.execute("DELETE FROM selections")
-    con.execute("DELETE FROM codes")
-    con.execute("DELETE FROM leg_results")
-    con.execute("DELETE FROM results")
-    con.execute("DELETE FROM blobs WHERE kind NOT IN ('directory', 'meta')")   # the bet record and settings stay
+# settings that only describe the moment, not a choice the person made
+_PASSING = ("groq_pause_until", "groq_pause_research", "groq_retry_pending", "or_pause_until", "last_cover")
+
+
+def start_over(con, bets_too=False):
+    """Empty every table: games, odds, codes, team stats, results, AI answers, the track record, the league list and
+    the fetch queue. It goes by the tables that exist, so one added later is cleared too. Settings stay (keys, the
+    bookmark's key, bankroll), and so do recorded bets with their codes and scores unless bets_too.
+    Returns (codes, games) deleted."""
     con.commit()
-    return n_codes, n_games
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        before = [con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("codes", "events")]
+        keep = {}
+        if not bets_too:
+            of_bets = "code IN (SELECT code FROM bets)"
+            scored = f"event_id IN (SELECT event_id FROM selections WHERE {of_bets})"
+            keep = {"bets": "1", "codes": of_bets, "selections": of_bets, "leg_results": of_bets, "made_codes": of_bets,
+                    "results": scored, "result_periods": scored}
+        # today's count of OpenRouter requests stays: their daily limit does not start over with the app
+        keep["blobs"] = "key = 'settings' OR key LIKE 'or_day:%'"
+        tables = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
+        order = [t for t in ("results", "result_periods") if t in tables]        # they look at the codes, so they go first
+        order += [t for t in tables if t not in order and t not in ("selections", "bets")] + ["selections", "bets"]
+        for t in order:
+            con.execute(f'DELETE FROM "{t}"' + (f" WHERE NOT ({keep[t]})" if t in keep else ""))
+        s = settings(con)
+        con.execute("UPDATE blobs SET body=? WHERE key='settings'", (json.dumps({k: v for k, v in s.items() if k not in _PASSING}),))
+        con.commit()
+    except Exception:
+        con.rollback()
+        raise
+    try:
+        con.execute("VACUUM")                    # gives the disk space back; skipped if someone is reading
+    except Exception:
+        pass
+    return before[0] - (con.execute("SELECT COUNT(*) FROM codes").fetchone()[0]), before[1]
 
 
 def counts(con):

@@ -259,7 +259,8 @@ frame.remove();
 # A bookmarklet the user drags to the bookmarks bar once. Clicked on sportybet.com, it asks the CodeMatch app on
 # this computer what to fetch, fetches it with the user's own SportyBet session, and posts each response back.
 # On a match page with nothing queued, it fetches that game. Everything it sends goes to the user's own app.
-BUTTON_VERSION = "6"     # raise when the bookmark's code changes, so the app can ask for a fresh one
+BUTTON_VERSION = "7"     # raise when the bookmark's code changes, so the app can ask for a fresh one
+# v7: counts stats in a stats-only fetch correctly, and stops at once when the fetch was reset in CodeMatch
 # v6: share & cache Sportradar session token via bridge + drain dynamically queued sr_gismo stats across workers
 BOOKMARKLET = r"""(async()=>{const A=%(base)s,K=%(key)s,V=%(version)s,d=document,P=40,C=4;
 let b=d.getElementById("cm-box");if(!b){b=d.body.appendChild(d.createElement("div"));b.id="cm-box"}
@@ -281,7 +282,7 @@ let tok=srToken||j.sr_token||"";
 if(!j.requests||!j.requests.length){const m=decodeURIComponent(location.pathname).match(/sr:match:\d+/);
 if(!m&&!sr.length){say(j.message||"nothing to fetch. Choose something in CodeMatch first.");return}
 j={id:"",requests:m?[{label:"this game",url:location.origin+"/api/gh/factsCenter/event?productId=3&eventId="+encodeURIComponent(m[0])}]:[]}}
-let ok=0,bad=0,srSkipped=0,idx=0,done=0,mainDone=0,mainTotal=j.requests.length,srDone=0;const R=[...j.requests,...sr];
+let ok=0,bad=0,srSkipped=0,idx=0,done=0,mainDone=0,mainTotal=j.requests.filter(q=>!q.sr_gismo).length,srDone=0;const R=[...j.requests,...sr];
 const worker=async()=>{while(idx<R.length){const i=idx++,q=R[i];
 say(q.sr_gismo?("stats "+(++srDone)+"/"+(R.length-mainTotal)+": "+q.label):((++mainDone)+" of "+mainTotal+": "+q.label));
 try{
@@ -295,6 +296,7 @@ if(!r.ok){bad++;await post("bridge/import?job="+j.id+"&refused="+r.status+"&labe
 else{
 try{const res=await post("bridge/import?job="+j.id+(tok?"&srt="+encodeURIComponent(tok):""),t);
 const x=await res.json();
+if(x.stopped){idx=R.length;ok++;continue}
 if(x.sr_token&&!tok)tok=x.sr_token;
 if(x.add&&x.add.length){for(const a of x.add){if(!a.sr_gismo)mainTotal++;R.push(a)}}
 ok++}catch(e){bad++}

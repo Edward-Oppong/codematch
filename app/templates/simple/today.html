@@ -13,7 +13,7 @@
 </div>
 <p class="small muted">Games kicking off today. For another day, or to filter by date, use <a href="{{ url_for('basketball.singles' if sport == 'bb' else 'leagues.singles') }}">Every market</a>.</p>
 <div class="q-rule-banner">
-  <span><span class="q-rule-label">Note</span> &nbsp;{{ 'Safer picks win more often and pay less.' if mode == 'safe' else 'These pay more and lose more often.' }} Chances are SportyBet's own; every bet carries margin.</span>
+  <span><span class="q-rule-label">Note</span> &nbsp;{{ {'safe': 'Safer picks win more often and pay less.', 'pays': 'These pay more and lose more often.', 'value': 'Only picks where our estimate beats the price by more than our own possible error.'}[mode] }} Chances are SportyBet's own; every bet carries margin.</span>
   <span class="small">{{ 'Groq is reviewing these picks. ' if ai_on else '' }}<a href="{{ url_for('leagues.index', mode='screen') }}">Choose the bet, find the teams</a></span>
 </div>
 
@@ -64,6 +64,12 @@
   </form>
 </section>
 {% endif %}
+{% if mode != 'value' and worth %}
+<p class="msg good"><b>{{ worth }} game{{ 's' if worth != 1 }} {{ 'have' if worth != 1 else 'has' }} a pick worth a stake.</b> <a href="{{ url_for('simple.today_page', sport=sport, mode='value', days=days, date=date_val or None) }}">Show {{ 'them' if worth != 1 else 'it' }}</a></p>
+{% endif %}
+{% if mode == 'value' and cards %}
+<p class="muted small">{% if proof and not proof[0] %}Our estimate is not proven yet: {{ proof[1] }} of the {{ proof_needed }} finished strong picks we need. Until then a stake is never more than 1% of your bankroll. {% endif %}Bet these as singles. Putting them in one code multiplies SportyBet's margin.</p>
+{% endif %}
 {% if cards %}
 <form class="picker" onsubmit="return false">
   {{ s.tickbar() }}
@@ -75,6 +81,14 @@
   {% if skipped %}<p class="muted small">{{ skipped }} other game{{ 's' if skipped != 1 }} had nothing we'd suggest.</p>{% endif %}
   {{ m.make_bar() }}
 </form>
+{% elif n_games and mode == 'value' %}
+<section class="card">
+  <h3>Nothing is worth a stake right now</h3>
+  <p>{% if not cover_n %}Most games are still waiting for stats, and without stats we can't claim to beat SportyBet's price. Get the stats first.{% else %}We checked every goals market in these games. After SportyBet's margin, no price beats our estimate by enough. Keeping your money is the right call here.{% endif %}</p>
+  {% if near %}<p><b>Closest today.</b> Worth a stake only if SportyBet's price rises to the number shown:</p>
+  <ul>{% for c in near %}<li>{{ c.match }}: {{ c.say }}. Now {{ '%.2f'|format(c.odds) }}, needs {{ '%.2f'|format(c.needs + 0.005) }}</li>{% endfor %}</ul>{% endif %}
+  <p class="small">Want a pick to win anyway? Try <a href="{{ url_for('simple.today_page', sport=sport, mode='safe', days=days) }}">Safer</a>. Those are not claimed to beat the price.</p>
+</section>
 {% elif n_games %}
 <p>No game has a pick we'd suggest in this setting. Try {{ 'Pays more' if mode == 'safe' else 'Safer' }} or more days.</p>
 {% else %}

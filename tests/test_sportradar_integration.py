@@ -337,7 +337,7 @@ def test_sr_singles_signal_bounded():
 
 
 def test_bookmarklet_v4_and_sidebar_links(tmp_path):
-    assert snippets.BUTTON_VERSION == "6"
+    assert snippets.BUTTON_VERSION == "7"
     bm = snippets.BOOKMARKLET
     assert "lmt.fn.sportradar.com" in bm
     assert "season_livetable" in bm
@@ -456,11 +456,11 @@ def test_bridge_auto_queues_sportradar_for_league_and_caches_token(app, client):
 
     tok = f"exp={int(time.time()) + 600}~hmac=deadbeef"
     j1 = client.post("/bridge/queue", json={"label": "g1", "requests": [{"label": "g1", "url": "https://www.sportybet.com/api/gh/factsCenter/event?eventId=1"}]}).get_json()
-    r1 = client.get(f"/bridge/job?v=6&k={k}&srt={tok}", headers=sb).get_json()
+    r1 = client.get(f"/bridge/job?v=7&k={k}&srt={tok}", headers=sb).get_json()
     assert r1["sr_token"] == tok
 
     j2 = client.post("/bridge/queue", json={"label": "lg", "requests": [{"label": "lg", "url": "https://www.sportybet.com/api/gh/factsCenter/pcEvents"}]}).get_json()
-    r2 = client.get(f"/bridge/job?v=6&k={k}", headers=sb).get_json()
+    r2 = client.get(f"/bridge/job?v=7&k={k}", headers=sb).get_json()
     assert r2["sr_token"] == tok
 
     # Posting a league response via /bridge/import returns sr_gismo follow-ups + sr_token

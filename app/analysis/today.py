@@ -4,13 +4,24 @@ import time
 from . import calibrate, features, gate, reasoning, settle
 from .. import store
 
-MODES = {"safe": "Safer", "pays": "Pays more"}
+MODES = {"value": "Worth a stake", "safe": "Safer", "pays": "Pays more"}
+BIG_EDGE = 0.08  # an edge above this is more often our own mistake than SportyBet's, so more than this earns no extra rank
+
+
+def _ev(c):
+    """Expected profit per 1 staked on our estimate."""
+    return (c.get("adjusted") or 0) * c["odds"] + (c.get("push") or 0) - 1.0
+
+
 TIE = 0.03      # scores closer than this are treated as equal, and the chosen mode decides
 # "Safer" must hold on both numbers: SportyBet's own chance and the engine's adjusted one (the lower of the two).
 _BAND = {"safe": lambda c: min(c["prob"], c.get("adjusted") if c.get("adjusted") is not None else c["prob"]) >= 0.70
          and c["odds"] >= 1.15,
-         "pays": lambda c: 0.35 <= c["prob"] < 0.70 and 1.60 <= c["odds"] <= 4.0}
-_PREFER = {"safe": lambda c: (c["prob"], c["score"]), "pays": lambda c: (c["odds"], c["score"])}
+         "pays": lambda c: 0.35 <= c["prob"] < 0.70 and 1.60 <= c["odds"] <= 4.0,
+         # the price beats our estimate by more than our own possible error, with team stats behind it (see reason_pick)
+         "value": lambda c: (c.get("kelly") or 0) > 0 and c["odds"] <= 5.0}
+_PREFER = {"safe": lambda c: (c["prob"], c["score"]), "pays": lambda c: (c["odds"], c["score"]),
+           "value": lambda c: (min(_ev(c), BIG_EDGE), c["prob"])}
 
 
 def choose(candidates, mode):
@@ -19,8 +30,30 @@ def choose(candidates, mode):
     band = [c for c in candidates if _BAND[mode](c)]
     if not band:
         return None
+    if mode == "value":                 # the edge decides here, not the general score; among big ones, the likelier pick
+        return max(band, key=_PREFER[mode])
     top = max(c["score"] for c in band)
     return max((c for c in band if c["score"] >= top - TIE), key=_PREFER[mode])
+
+
+def price_needed(c):
+    """The lowest odds at which this pick would be worth a stake: our estimate, less our possible error, must still
+    beat the price. None when there is no estimate to go by."""
+    safe_p = (c.get("adjusted") or 0) - (c.get("est_error") or 0)
+    if safe_p <= 0 or c.get("basis") != "prices and stats":
+        return None
+    return (1.0 - (c.get("push") or 0)) / safe_p
+
+
+def closest(games, k=3):
+    """The picks nearest to being worth a stake, one per game: [{match, label, odds, needs, ...}], nearest first."""
+    out = []
+    for g, cands in games:
+        near = [{**c, "needs": price_needed(c)} for c in cands if not _BAND["value"](c) and 1.15 <= c["odds"] <= 5.0]
+        near = [c for c in near if c["needs"] and c["needs"] > c["odds"]]
+        if near:
+            out.append(min(near, key=lambda c: c["needs"] / c["odds"]))
+    return sorted(out, key=lambda c: c["needs"] / c["odds"])[:k]
 
 
 def shortlist(candidates, mode, k=4, slack=0.10):
@@ -30,10 +63,23 @@ def shortlist(candidates, mode, k=4, slack=0.10):
     if not band:
         return []
     top = max(c["score"] for c in band)
-    near = [c for c in band if c["score"] >= top - slack]
+    near = band if mode == "value" else [c for c in band if c["score"] >= top - slack]
     first = choose(candidates, mode)
     near.sort(key=lambda c: (c is not first,) + tuple(-x for x in _PREFER[mode](c)))
     return near[:k]
+
+
+def one_of_each_bet(cands):
+    """SportyBet sells the same bet under several names, often at different odds. Keep the best price
+    of each, so the pick is never the worse priced copy and the supervisors are never asked to choose between copies.
+    Two picks are the same bet when they win and push on exactly the same scores."""
+    best = {}
+    for c in cands:
+        bet = c.pop("_bet", None)
+        key = bet if bet is not None else ("label", c["label"])
+        if key not in best or c["odds"] > best[key]["odds"]:
+            best[key] = c
+    return list(best.values())
 
 
 def games_with_candidates(con, sport, start_ms, end_ms, cal_adj=None, limit=80):
@@ -74,7 +120,8 @@ def games_with_candidates(con, sport, start_ms, end_ms, cal_adj=None, limit=80):
             r = mr["by_label"].get(label)
             if not r or v.get("cond"):
                 continue
-            readable = is_bb or reasoning._mask_obj(label, v) is not None
+            info = None if is_bb else reasoning._mask_obj(label, v)
+            readable = is_bb or info is not None
             why = gate.check({"odds": v.get("odds"), "prob": v.get("prob"), "push": v.get("push_prob"),
                               "start_ms": g.get("start_ms")}, now,
                              v.get("mkt_at") or g.get("saved_at"), r["verdict"], readable)
@@ -86,11 +133,12 @@ def games_with_candidates(con, sport, start_ms, end_ms, cal_adj=None, limit=80):
                 "start_ms": g.get("start_ms"), "label": label, "odds": v["odds"], "prob": v["prob"],
                 "push": v.get("push_prob") or 0, "mid": v.get("mid"), "spec": v.get("spec") or "",
                 "odesc": v.get("odesc") or "", "adjusted": r["reasoned_prob"], "score": r["reasoned_score"],
+                "kelly": r.get("kelly_frac") or 0.0, "est_error": r.get("est_error") or 0.0,
                 "verdict": r["verdict"], "pros": r["pros"], "cons": r["cons"], "basis": r.get("basis"),
-                "move": steam.get((eid, label)),
+                "move": steam.get((eid, label)), "_bet": (info["win"], info["push"]) if info else None,
                 "sel": {"eventId": eid, "marketId": v.get("mid"), "specifier": v.get("spec") or "",
                         "outcomeId": v.get("oid")}})
-        out.append(({**g, "held": held, "ai_only": ai_only}, cands))
+        out.append(({**g, "held": held, "ai_only": ai_only}, one_of_each_bet(cands)))
     return out
 
 

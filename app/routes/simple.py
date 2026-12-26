@@ -8,7 +8,7 @@ from flask import Blueprint, jsonify, redirect, render_template, request, url_fo
 
 from .. import store
 from ..analysis import codes as review
-from ..analysis import disguise, dossier, gate, llm, overlap, supervisor, record, settle, target, today, words
+from ..analysis import disguise, dossier, edge, gate, llm, overlap, supervisor, record, settle, target, today, words
 from ..db import get_db
 from ..sources.sportybet import snippets
 from . import now_ms, num, weekend_bounds
@@ -72,6 +72,8 @@ def _card(c, basketball):
     watch = words.plain_reasons(c["cons"], c["home"], c["away"])
     if c.get("basis") == "prices only" and not basketball:
         watch = watch + ["Based on SportyBet's prices only, no team stats yet."]
+    if (c.get("kelly") or 0) > 0 and today._ev(c) > 0.10:
+        watch = ["This edge is bigger than real ones usually are, so our estimate may be wrong. Check the team news first."] + watch
     return {**c, "say": words.say(c["label"], c["home"], c["away"], c, basketball),
             "in_ten": words.in_ten(c["prob"]), "why": why[:2], "watch": watch[:2]}
 
@@ -131,6 +133,8 @@ def today_page():
     now = now_ms()
     games = today.games_with_candidates(con, sport, max(start_ms, now), end_ms, today.settled_calibration(con))
     other = "pays" if mode == "safe" else "safe"
+    worth = sum(1 for _, cands in games if today.choose(cands, "value"))
+    near = [{**c, "say": words.say(c["label"], c["home"], c["away"], c, sport == "bb")} for c in today.closest(games)] if mode == "value" else []
     cards, chosen, skipped, saved, held, plan, passed, waiting = [], [], 0, [], {}, [], [], []
     waiting_games = []
     for g, cands in games:
@@ -138,8 +142,8 @@ def today_page():
             held[k] = held.get(k, 0) + n
         if g.get("waiting_stats"):
             waiting.append(f'{g["home"]} v {g["away"]}')
-            st, words = today.stats_state(con, g)
-            waiting_games.append({"eid": g["event_id"], "name": f'{g["home"]} v {g["away"]}', "state": st, "words": words})
+            st, state_words = today.stats_state(con, g)
+            waiting_games.append({"eid": g["event_id"], "name": f'{g["home"]} v {g["away"]}', "state": st, "words": state_words})
             continue
         best = today.choose(cands, mode)
         if not best:
@@ -187,7 +191,7 @@ def today_page():
     return render_template(
         "simple/today.html", cards=cards, sport=sport, mode=mode, days=days, date_val=date_val,
         day_names=DAYS, modes=today.MODES,
-        other=other, skipped=skipped, passed=passed, everything=everything, cover=cover, summary=summary, ai_note=ai_note, ai_on=llm.active(con), n_games=len(games), waiting=waiting, waiting_games=waiting_games, oldest=min(saved) if saved else None, held=gate.held_text(held),
+        other=other, cover_n=sum(1 for g, _ in games if not g.get("waiting_stats")), worth=worth, near=near, proof=edge.proven(con) if mode == "value" else None, proof_needed=edge.PROOF_NEEDED, skipped=skipped, passed=passed, everything=everything, cover=cover, summary=summary, ai_note=ai_note, ai_on=llm.active(con), n_games=len(games), waiting=waiting, waiting_games=waiting_games, oldest=min(saved) if saved else None, held=gate.held_text(held),
         refresh=snippets.events_snippet(shown) if shown else None)
 
 
@@ -199,6 +203,7 @@ MAX_PICKS = 8
 def build():
     con = get_db()
     _, mode, days, date_val = _choices(con)
+    mode = "safe" if mode == "value" else mode          # a slip of several picks is built by chance or by odds
     sport = request.args.get("sport") if request.args.get("sport") in ("fb", "bb") else "both"
     by = request.args.get("by") if request.args.get("by") in ("chance", "odds") else ("odds" if request.args.get("odds") else "chance")
     goal = num(request.args, "odds", None) if by == "odds" else None
@@ -243,7 +248,7 @@ def build():
                 leg["ai"] = {"unreviewed": True, "reason": "", "confidence": "", "agrees": False, "flag": False}
     return render_template("simple/build.html", legs=legs, total=total, goal=goal, sport=sport, mode=mode, by=by,
                            want=want, minp=minp, floors=CHANCE_FLOORS, ladder=ladder, short=short,
-                           asked=asked, days=days, date_val=date_val, day_names=DAYS, modes=today.MODES, n_games=n_games,
+                           asked=asked, days=days, date_val=date_val, day_names=DAYS, modes={k: v for k, v in today.MODES.items() if k != "value"}, n_games=n_games,
                            ai_note=ai_note, ai_on=llm.active(con))
 
 

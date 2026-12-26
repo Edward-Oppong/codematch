@@ -3,11 +3,14 @@
 Work through each game in this order and stop at the first step that settles it.
 
 1. Read the mode. "safe" means the pick most likely to win. "pays" means a better price that still has a fair chance.
+   "value" means every option already beats its price on our estimate; choose the one whose edge you believe most.
 2. Look for a hard warning on the options: a missing key player, a lineup concern, odds that moved against the pick, or an
    estimate that disagrees sharply with the bookmaker. If every option carries a hard warning, pass on the game.
 3. If some options carry a warning and others do not, drop the ones that do.
 4. Among what is left, compare the chance of winning first, the price second. In safe mode, never take a lower chance for
    a higher price. In pays mode, never take a price below the break even needed for a fair chance.
+   In value mode, compare our_estimate with break_even. The best pick has the clearest gap and stats that support it. If
+   the stats point against every option, pass and say why.
 5. If the stats dossier is present, check that it supports the option: form, league position, head to head and missing
    players should not point the other way. A dossier that points the other way is a reason to drop that option.
 6. If two options are still level, take the one ranked first by the program.

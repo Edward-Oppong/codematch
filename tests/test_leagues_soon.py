@@ -76,7 +76,7 @@ def test_the_whole_trip_from_an_empty_app(client, app, arsenal):
     code, body = _press(client)
     assert code == 200
     k = bridge.key(con)
-    job = client.get(f"/bridge/job?v=6&k={k}", headers=SB).get_json()
+    job = client.get(f"/bridge/job?v=7&k={k}", headers=SB).get_json()
     assert job["id"] == body["id"] and "popularAndSportList" in job["requests"][0]["url"]
     send = lambda obj: client.post(f"/bridge/import?job={job['id']}&k={k}", headers=SB, data=json.dumps(obj)).get_json()
     add = [q for q in send(_directory(("sr:tournament:17", "Premier League")))["add"] if not q.get("sr_gismo")]
