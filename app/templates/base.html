@@ -291,7 +291,7 @@
       if (!r.ok) throw Error(job.error || r.status);
     } catch (e) {
       if (tab) tab.close();
-      out.textContent = "Couldn't start the fetch: " + e.message;
+      out.innerHTML = "<span class='msg err' role='alert' style='display:block'>Couldn't start the fetch: " + esc(e.message) + "</span>";
       btn.disabled = false;
       return;
     }
@@ -323,6 +323,11 @@
       let s;
       try { s = await (await fetch("{{ url_for('bridge.status') }}?job=" + job.id)).json(); } catch (e) { s = {}; }
       const elapsed = Math.round((Date.now() - started) / 1000);
+      if (s.status === "unknown" || s.status === "cancelled") {       // reset, replaced by another fetch, or the app was restarted
+        out.textContent = "This fetch was stopped. Press the button to start again.";
+        btn.disabled = false;
+        return;
+      }
       if (s.status === "waiting") {
         renderWaiting(elapsed);
       } else if (s.status === "fetching") {

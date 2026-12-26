@@ -244,6 +244,27 @@ def _follow_hub(con, j, text):
     return add
 
 
+def _follow_top_leagues(j, text):
+    """After the league list arrives on a first fetch, the top leagues in it, for the same trip."""
+    from ..sources.sportybet import snippets
+    from ..sources.sportybet.parse import classify
+    from .leagues import top_leagues
+    try:
+        obj = json.loads(text, strict=False)
+        if j.get("followed") or classify(obj) != "directory":
+            return []
+        top = top_leagues(obj)
+    except (ValueError, KeyError, IndexError, TypeError):
+        return []
+    if not top:
+        return []
+    add = list(snippets.leagues_snippet(top).requests)
+    j["followed"] = [t for t, _ in top]
+    j["requests"] += add
+    j["msgs"].append([True, f"Fetching the {len(top)} top leagues"])
+    return add
+
+
 MAX_TICKED_STATS = 30
 MAX_STATS_QUEUE = 400     # the most stats requests one fetch may line up, whatever the answers ask for
 
@@ -716,6 +737,8 @@ def import_one():
         add = _follow_hub(con, j, text) if j.get("follow") == "hub_games" else []
         if add:
             j["msgs"].append([True, f"Fetching the {len(add)} games in these codes too, for their full odds"])
+        if j.get("follow") == "top_leagues":
+            add = _follow_top_leagues(j, text)
         # Auto-queue missing/stale Sportradar stats for the just-imported game(s)
         sr_add = _sr_add_for_event(con, text, j)
         room = MAX_STATS_QUEUE - len(j.get("sr_queued") or [])

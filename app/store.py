@@ -829,6 +829,26 @@ def leagues_playing(con, sport_id, now_ms, days=2, back_days=1):
     return [(r["tournament_id"], names.get(r["tournament_id"], r["tournament_id"])) for r in rows]
 
 
+def leagues_to_check(con, sport_id, now_ms, days=2):
+    """[(tournament id, name)] of saved leagues whose saved games can no longer say if they play in the next few days:
+    their games were saved over 12 hours ago, and there is no later game saved in the last 3 days to show the next
+    round is further off. Longest since last asked for comes first, then the ones that played most recently."""
+    cond = "(sport_id = ? OR sport_id IS NULL)" if sport_id == "sr:sport:1" else "sport_id = ?"
+    end, now_s = now_ms + days * 86400000, now_ms // 1000
+    rows = con.execute(f"SELECT tournament_id AS tid, MAX(start_ms) AS last, MAX(saved_at) AS saved, "
+                       f"SUM(start_ms >= ? AND start_ms < ?) AS soon FROM events WHERE tournament_id IS NOT NULL AND {cond} "
+                       "GROUP BY tournament_id", (now_ms, end, sport_id)).fetchall()
+    out = []
+    for r in rows:
+        age = now_s - (r["saved"] or 0)
+        if r["soon"] or age < 12 * 3600 or ((r["last"] or 0) >= end and age < 3 * 86400):
+            continue
+        b = get_blob(con, f"lg_asked:{r['tid']}")
+        out.append((b[0].get("ts", 0) if b else 0, -(r["last"] or 0), r["tid"]))
+    names = league_names(con)
+    return [(tid, names.get(tid, tid)) for _, _, tid in sorted(out)]
+
+
 def league_names(con):
     """tournament id -> 'Country League', from imported games and the league directory, for codes that arrive with
     only a tournament id (Code Hub)."""

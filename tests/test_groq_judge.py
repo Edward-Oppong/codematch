@@ -867,9 +867,9 @@ def test_fetch_only_leagues_with_games_soon(client, app, loaded):
     assert len(j["requests"]) == body["n"]
 
 
-def test_fetch_soon_says_what_is_missing_when_nothing_is_saved(client, app):
+def test_fetch_soon_gets_the_league_list_first_when_nothing_is_saved(client, app):
     r = client.post("/leagues/queue-soon", data={"days": "2"}, headers={"Origin": "http://localhost"})
-    assert r.status_code == 400 and "No games are saved" in r.get_json()["error"]
+    assert r.status_code == 200 and "No games are saved" in r.get_json()["notes"][0]
 
 
 def test_league_window_leaves_out_leagues_with_no_game_soon(app, loaded):
@@ -982,7 +982,7 @@ def test_fetch_soon_names_the_next_game_when_none_are_close(client, app, loaded)
     r = client.post("/leagues/queue-soon", data={"days": "1"}, headers={"Origin": "http://localhost"})
     if r.status_code == 400:
         err = r.get_json()["error"]
-        assert "games are saved" in err and ("next is" in err or "already started" in err)
+        assert "up to date" in err and "next is" in err
     else:
         assert r.get_json()["n"] >= 1
 
