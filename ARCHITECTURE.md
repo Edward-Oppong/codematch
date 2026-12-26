@@ -180,8 +180,14 @@ Under gunicorn the start does not clear anything, because workers restart by the
 
 ## The way through the app
 
-Today (`simple.today_page`) is one page with three steps: get the games, choose games and get their stats, picks. The
+Picks (`simple.today_page`, address `/quick`) is one page with three steps: get the games, choose games and get their stats, picks. The
 step to do next is open (`step`, from `_flow`), the others show one line. A games fetch ends on step 2 and a stats fetch on
 step 3 (`redirect_to` in `bridge.status`). `bridge.stats_games` opens the match page of a ticked game when there is no
 stats pass, so one click on its Statistics tab gives the pass and the stats. If that click came too early, the page
 keeps watching, and the next click is followed through `after`.
+
+The third step has the filters of the old Value Singles page (`analysis/choice.py`). The filters are the law: `choice.options`
+gives each game's options inside them, best first, and that short list is all the supervisors see. They keep the first
+option, swap it for another one on the list, or leave the game out. In the "Best value" order a swap that gives away more
+than 3 points of price is refused in code (`llm._trust_rules`). `total odds` ticks the likeliest set of the final picks that
+reaches the odds asked for. Only markets a final score can settle enter the track record (`choice.SETTLED`).

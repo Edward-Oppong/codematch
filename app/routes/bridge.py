@@ -330,9 +330,7 @@ def stats_games():
     first = min(rows, key=lambda r: r["start_ms"] or 0)
     bb = first["sport_id"] == "sr:sport:2"
     page = match_url({"sport": {"name": "Basketball" if bb else "Football"}}, dict(first)) if need_pass else None
-    from .simple import _window
-    later = any((r["start_ms"] or 0) >= _window("today")[1] for r in rows)
-    back = url_for("simple.today_page", mode="value", **({"sport": "bb"} if bb else {}), **({"days": "3"} if later else {}))
+    back = url_for("simple.today_page", mode="value", **({"sport": "bb"} if bb else {}))
     job = {"id": secrets.token_hex(6), "label": f"Stats for {len(add)} ticked game{'s' if len(add) != 1 else ''}",
            "requests": add, "created": int(time.time()), "status": "waiting", "received": 0, "failed": 0, "msgs": [],
            "sr_queued": [r["url"] for r in add], "stats_job": True, "redirect_to": back}

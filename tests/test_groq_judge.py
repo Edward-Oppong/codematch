@@ -54,7 +54,7 @@ def test_groq_pass_and_pick_show_on_today(client, app, loaded, monkeypatch):
     monkeypatch.setattr(llm, "_call", veto)
     _save(app, groq_model="other-model")                  # new model, so the cache is not used
     html = client.get("/quick?days=3").get_data(as_text=True)
-    assert "Groq left out" in html and "Odds moved against it." in html
+    assert "supervisors left out" in html and "Odds moved against it." in html
 
 
 def test_failure_falls_back_with_a_note(client, app, loaded, monkeypatch):
@@ -185,20 +185,20 @@ def test_make_route_keeps_picks_groq_approves_and_notes_when_it_cannot_review(cl
     assert r.status_code == 200 and "not reviewed" in " ".join(r.get_json()["notes"])
 
 
-def test_singles_pages_show_groq_or_not_reviewed(client, app, loaded, monkeypatch):
-    plain = client.get("/leagues/singles").get_data(as_text=True)
-    assert "Groq" not in plain                                        # off by default: nothing changes
+def test_picks_show_groq_or_not_reviewed(client, app, loaded, monkeypatch):
+    plain = client.get("/quick").get_data(as_text=True)
+    assert "The supervisors are off" in plain and "Groq agrees" not in plain      # off by default, and it says so
     _save(app, groq_key="test-key", groq_on=True, groq_research=False)
     monkeypatch.setattr(llm, "_call", _verdict_all(1, "Fits the price."))
-    html = client.get("/leagues/singles").get_data(as_text=True)
+    html = client.get("/quick").get_data(as_text=True)
     assert "Groq agrees" in html or "Not reviewed by Groq" in html
 
     def boom(cfg, messages, **kw):
         raise llm.LLMError("Groq could not be reached")
     monkeypatch.setattr(llm, "_call", boom)
     _save(app, groq_model="other2")
-    assert "Not reviewed by Groq" in client.get("/leagues/singles").get_data(as_text=True)
-    assert client.get("/basketball/singles").status_code == 200
+    assert "Not reviewed by Groq" in client.get("/quick").get_data(as_text=True)
+    assert client.get("/quick?sport=bb").status_code == 200
     assert client.get("/codes/fixtures").status_code == 200
 
 
@@ -335,7 +335,7 @@ def test_today_shows_decision_board_and_card_state(client, app, loaded, monkeypa
     _save(app, groq_key="test-key", groq_on=True, groq_research=False)
     monkeypatch.setattr(llm, "_call", _verdict_all(1, "Fits the price."))
     html = client.get("/quick?days=3").get_data(as_text=True)
-    assert 'class="board"' in html and "Groq agreed" in html and "Review every game in the background" in html
+    assert 'class="board"' in html and "<b>1</b> agreed" in html and "swapped for better" in html
     assert "st-agree" in html
 
 
@@ -446,8 +446,7 @@ def test_shipped_env_template_is_blank():
 # ---- merged menu ----
 
 def test_merged_pages_have_sport_switch_and_tabs(client):
-    assert 'href="/leagues/singles"' in client.get("/basketball/singles").get_data(as_text=True)
-    assert 'href="/basketball/singles"' in client.get("/leagues/singles").get_data(as_text=True)
+    assert "sport=bb" in client.get("/quick").get_data(as_text=True)
     g = client.get("/games/").get_data(as_text=True)
     assert "Basketball</a>" in g and "/basketball/games" in g
     assert "/games" in client.get("/basketball/games").get_data(as_text=True)
@@ -461,7 +460,7 @@ def test_menu_marks_the_right_item_on_merged_pages(client):
     def active(path):
         html = client.get(path).get_data(as_text=True)
         return re.findall(r'nav-item active"><span class="nav-icon">[^<]*</span> ([^<\n]+)', html)
-    assert active("/basketball/singles") == ["Today"]
+    assert active("/quick?sport=bb") == ["Picks"]
     assert active("/basketball/games") == ["Games"]
     assert active("/results/") == ["My results"]
     assert active("/codes/combo") == ["Codes"]
@@ -524,10 +523,10 @@ def test_busy_database_does_not_break_pages(client, app, loaded, monkeypatch):
     def locked(con):
         raise sqlite3.OperationalError("database is locked")
     monkeypatch.setattr(llm, "_ensure", locked)
-    for path in ("/leagues/singles", "/basketball/singles", "/quick", "/build?picks=2"):
+    for path in ("/quick", "/quick?sport=bb", "/build?picks=2"):
         r = client.get(path)
         assert r.status_code == 200, path
-    assert "Not reviewed" in client.get("/leagues/singles").get_data(as_text=True) or "built-in rules" in client.get("/quick?days=3").get_data(as_text=True)
+    assert "built-in rules" in client.get("/quick?days=3").get_data(as_text=True)
 
 
 def test_log_failures_do_not_hide_the_verdicts(client, app, loaded, monkeypatch):
@@ -558,7 +557,7 @@ def test_research_never_holds_a_write_open_while_waiting(client, app, loaded, mo
 
 
 def test_internal_workflow_bar_is_gone(client, loaded):
-    for path in ("/", "/quick", "/leagues/singles", "/import/", "/results/"):
+    for path in ("/", "/quick", "/import/", "/results/"):
         html = client.get(path).get_data(as_text=True)
         assert 'class="quant-pipeline"' not in html and "q = 1 / d" not in html and 'sidebar-badge' not in html
 
@@ -738,11 +737,6 @@ def test_games_with_stats_are_reviewed_as_before(client, app, loaded, monkeypatc
 
 # ---- one button to get the stats of every upcoming game ----
 
-def test_stats_button_on_the_pages_that_need_stats(client, loaded):
-    for url in ("/leagues/singles", "/basketball/singles"):
-        assert "Get stats for these games" in client.get(url).get_data(as_text=True), url
-
-
 def test_stats_queue_builds_one_job_for_all_games(client, app, loaded):
     from app.routes.bridge import GISMO_BASE, key
     con = connect(app.config["DB_PATH"])
@@ -758,14 +752,6 @@ def test_stats_queue_builds_one_job_for_all_games(client, app, loaded):
 
 
 # ---- stats before decisions, on every page that shows picks ----
-
-@pytest.mark.stats_required
-def test_value_singles_hold_games_until_their_stats_are_in(client, app, loaded):
-    for url in ("/leagues/singles",):
-        html = client.get(url).get_data(as_text=True)
-        assert "Waiting for stats" in html
-        assert "sig-chip" not in html                      # no pick rows were shown for games without stats
-
 
 def test_review_waits_for_stats(client, app, loaded, monkeypatch):
     from app.routes import bridge
@@ -805,7 +791,7 @@ def test_groq_swap_is_applied_not_offered(client, app, loaded, monkeypatch):
                                       for g in data["games"]]})
     monkeypatch.setattr(llm, "_call", two_options)
     html = client.get("/quick?days=3").get_data(as_text=True)
-    assert "Groq took this one" in html or "Groq agrees" in html
+    assert "Swapped for a better option" in html and "(was " in html
     assert "Safer on this game" not in html and "Pays more on this game" not in html
 
 

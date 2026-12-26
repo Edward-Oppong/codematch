@@ -3,7 +3,8 @@
 Work through each game in this order and stop at the first step that settles it.
 
 1. Read the mode. "safe" means the pick most likely to win. "pays" means a better price that still has a fair chance.
-   "value" means every option already beats its price on our estimate; choose the one whose edge you believe most.
+   "value" means the best price for the chance: the biggest gap between our_estimate and break_even that you believe.
+   Every option already fits the filters the person chose. If another option is better than the first, choose it.
 2. Look for a hard warning on the options: a missing key player, a lineup concern, odds that moved against the pick, or an
    estimate that disagrees sharply with the bookmaker. If every option carries a hard warning, pass on the game.
 3. If some options carry a warning and others do not, drop the ones that do.

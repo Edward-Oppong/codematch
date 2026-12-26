@@ -139,18 +139,11 @@
 </nav>
 {% endmacro %}
 
-{% macro today_tabs(active='today', sport='fb') %}
-<nav class="tabs view-tabs" aria-label="Today views">
-  <a href="{{ url_for('simple.today_page', sport=sport) }}" class="{{ 'on' if active == 'today' else '' }}">One pick per game</a>
-  <a href="{{ url_for('basketball.singles' if sport == 'bb' else 'leagues.singles') }}" class="{{ 'on' if active == 'every' else '' }}">Every market</a>
-</nav>
-{% endmacro %}
-
 {% macro hunt_tabs(active='singles', start=None, end=None) %}
 {% set qs = {} %}
 {% if start and end %}{% set _ = qs.update({'start': start.isoformat(), 'end': end.isoformat()}) %}{% endif %}
 <nav class="tabs" aria-label="Hunt Views">
-  {% if active != 'singles' %}<a href="{{ url_for('leagues.singles', **qs) }}">🎯 Every market</a>{% endif %}
+  {% if active != 'singles' %}<a href="{{ url_for('leagues.singles', **qs) }}">🎯 Picks</a>{% endif %}
   <a href="{{ url_for('leagues.index', mode='screen', **qs) }}" class="{{ 'on' if active == 'screen' else '' }}">Choose the bet, find the teams</a>
   <a href="{{ url_for('leagues.index', **qs) }}#get-leagues" class="{{ 'on' if active == 'leagues' else '' }}" style="margin-left:auto; font-weight:700;">📋 Get Leagues</a>
 </nav>
@@ -223,7 +216,7 @@
 {% set qs = {} %}
 {% if start and end %}{% set _ = qs.update({'start': start.isoformat(), 'end': end.isoformat()}) %}{% endif %}
 <nav class="tabs" aria-label="Basketball Hunt Views">
-  {% if active != 'singles' %}<a href="{{ url_for('basketball.singles', **qs) }}">🏀 Every market</a>{% endif %}
+  {% if active != 'singles' %}<a href="{{ url_for('basketball.singles', **qs) }}">🏀 Picks</a>{% endif %}
   <a href="{{ url_for('basketball.index', mode='screen', **qs) }}" class="{{ 'on' if active == 'screen' else '' }}">Choose the bet, find the teams</a>
   <a href="{{ url_for('basketball.games', **qs) }}" class="{{ 'on' if active == 'games' else '' }}">📋 BB Games</a>
   <a href="{{ url_for('basketball.steam', **qs) }}" class="{{ 'on' if active == 'steam' else '' }}">🔥 BB Steam</a>

@@ -43,7 +43,7 @@ def test_with_stats_the_choice_beats_the_price_and_the_error(con):
 def test_without_stats_nothing_is_claimed(con):
     store.save_settings(con, need_stats=False)
     [(_, cands)] = _games(con)
-    assert cands and today.choose(cands, "value") is None and today.closest(_games(con)) == []
+    assert cands and today.choose(cands, "value") is None
 
 
 def test_no_stake_when_the_edge_is_inside_our_error():
@@ -57,14 +57,6 @@ def test_a_huge_edge_does_not_beat_a_sensible_likelier_one():
     assert today.choose([wild, sane], "value")["label"] == "sane"
 
 
-def test_closest_says_the_price_that_would_be_enough():
-    c = _c(match="A v B", odds=1.8, adjusted=0.55, kelly=0.0)
-    [n] = today.closest([({}, [c])])
-    assert abs(n["needs"] - 1 / 0.52) < 1e-9
-    at = {**c, "odds": n["needs"] + 0.01}
-    assert at["adjusted"] - 1 / at["odds"] > at["est_error"]
-
-
 def test_the_page_shows_them_with_a_small_stake_until_proven(client, app, con):
     _seed_sportradar_stats(con)
     store.save_settings(con, bankroll=1000)
@@ -73,14 +65,6 @@ def test_the_page_shows_them_with_a_small_stake_until_proven(client, app, con):
     with app.test_request_context():
         e = app.jinja_env.globals["edge_of"](_c(kelly=0.05, adjusted=0.7))
     assert e["share"] == edge.UNPROVEN_CAP and e["cash"] == 10.0
-    assert "worth a stake.</b>" in client.get("/quick?mode=safe&days=3").get_data(as_text=True)
-
-
-def test_the_page_says_so_when_there_is_nothing(client, con, monkeypatch):
-    monkeypatch.setattr(today, "closest", lambda games, k=3: [_c(match="A v B", home="A", away="B", label="Total: Over 1.5", needs=2.1)])
-    store.save_settings(con, need_stats=False)
-    html = client.get("/quick?mode=value&days=3").get_data(as_text=True)
-    assert "Nothing is worth a stake right now" in html and "needs 2.1" in html
 
 
 def test_a_stats_fetch_ends_on_the_picks_worth_a_stake(client, app, con):
@@ -148,41 +132,3 @@ def test_an_empty_or_refused_reply_from_openrouter_is_named(monkeypatch):
 
 # ---- there is always something on offer, honestly named ----
 
-def _more(con, arsenal, hours, eid):
-    ev = future(arsenal, hours)
-    ev["eventId"] = eid
-    store.save_event(con, ev)
-
-
-def test_the_best_on_offer_is_shown_and_named_when_nothing_beats_the_price(client, con, monkeypatch):
-    _seed_sportradar_stats(con)
-    monkeypatch.setitem(today._BAND, "value", lambda c: False)
-    html = client.get("/quick?mode=value&days=3").get_data(as_text=True)
-    assert "Best bets on offer" in html and "None of these beat SportyBet" in html
-    assert 'name="sel"' in html and "Nothing is worth a stake right now" not in html
-
-
-def test_the_best_on_offer_is_the_cheapest_likely_pick():
-    a, b, c = _c(event_id="1", label="a", odds=1.5, prob=0.63, adjusted=0.65), _c(event_id="1", label="b", odds=1.5, prob=0.6, adjusted=0.6), \
-        _c(event_id="1", label="c", odds=3.0, prob=0.3, adjusted=0.4)
-    assert today.best_available([({}, [a, b, c])])["1"]["label"] == "a"
-    assert today.best_available([({}, [_c(basis="prices only")])]) == {}
-
-
-def test_it_looks_at_the_next_days_when_today_has_none(client, app, arsenal, monkeypatch):
-    c2 = connect(app.config["DB_PATH"])
-    _more(c2, arsenal, 40, "sr:match:900")
-    _seed_sportradar_stats(c2)
-    html = client.get("/quick?mode=value").get_data(as_text=True)
-    assert "so these are from the next 3 days" in html and 'name="sel"' in html
-
-
-def test_the_best_on_offer_still_goes_to_the_supervisor(client, con, monkeypatch):
-    from app.analysis import llm
-    _seed_sportradar_stats(con)
-    monkeypatch.setitem(today._BAND, "value", lambda c: False)
-    asked = []
-    monkeypatch.setattr(llm, "active", lambda c: True)
-    monkeypatch.setattr(llm, "judge", lambda c, facts, mode, task="pick": (asked.append(task) or {f["id"]: {"choice": None, "reason": "key player out", "confidence": "medium"} for f in facts}, None))
-    html = client.get("/quick?mode=value&days=3").get_data(as_text=True)
-    assert asked == ["slip"] and "key player out" in html and 'name="sel"' not in html

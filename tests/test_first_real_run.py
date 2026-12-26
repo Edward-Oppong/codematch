@@ -49,7 +49,7 @@ def test_a_game_with_one_team_known_waits_and_both_counts_agree(client, app, ars
     assert "Waiting for stats: 1 game" in html and '<article class="pick' not in html
     _seed_sportradar_stats(con)
     html = client.get("/quick?mode=value&days=3").get_data(as_text=True)
-    assert "Stats in for 1 of 1" in html and '<article class="pick' in html and "1 of them had stats for both teams" in html
+    assert "Stats in for 1 of 1" in html and '<article class="pick' in html and "from 1 game with stats" in html
 
 
 def test_the_league_table_of_both_teams_is_enough_but_form_can_be_added(client, app, arsenal):
@@ -62,21 +62,3 @@ def test_the_league_table_of_both_teams_is_enough_but_form_can_be_added(client, 
     assert "Stats in for 1 of 1" in html and "judged on the league table only" in html
 
 
-def test_spares_step_in_when_the_supervisors_drop_picks(client, app, arsenal, monkeypatch):
-    """Groq left out 2 of 3, and one pick was left. Now the next cheapest take their place."""
-    from app.analysis import llm
-    con = connect(app.config["DB_PATH"])
-    _seed_sportradar_stats(con)
-    games = []
-    for i in range(6):
-        c = _c(event_id=f"sr:match:{i}", match=f"H{i} v A{i}", home=f"H{i}", away=f"A{i}", start_ms=9e12, label="Total: Over 1.5", odds=1.5,
-               prob=0.6, adjusted=0.64 - i / 100, kelly=0.0, pros=[], cons=[], verdict="NEUTRAL", sel={}, mid="18", spec="", odesc="Over 1.5")
-        games.append(({"event_id": c["event_id"], "home": c["home"], "away": c["away"], "start_ms": 9e12}, [c]))
-    monkeypatch.setattr(today, "games_with_candidates", lambda *a, **k: list(reversed(games)))
-    monkeypatch.setattr(llm, "active", lambda c: True)
-    monkeypatch.setattr(llm, "research", lambda *a, **k: ({}, None))
-    monkeypatch.setattr(llm, "judge", lambda c, facts, mode, task="pick": (
-        {f["id"]: {"choice": None if f["id"][-1] in "01" else 0, "reason": "r", "confidence": "medium"} for f in facts}, None))
-    html = client.get("/quick?mode=value&days=3").get_data(as_text=True)
-    shown = [i for i in range(6) if f'aria-label="Select H{i} v A{i}' in html]
-    assert shown == [2, 3, 4] and "Best bets on offer" in html

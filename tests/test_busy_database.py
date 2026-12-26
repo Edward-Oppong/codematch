@@ -19,8 +19,8 @@ def loaded(client, arsenal):
     return ev
 
 
-PAGES = ("/quick?days=3", "/quick?days=3&sport=bb", "/leagues/", "/leagues/singles", "/leagues/?mode=screen", "/games/",
-         "/basketball/singles", "/basketball/", "/build?picks=2&days=7", "/my-results", "/results/", "/codes", "/import/")
+PAGES = ("/quick?days=3", "/quick?days=3&sport=bb", "/leagues/", "/leagues/?mode=screen", "/games/",
+         "/basketball/", "/build?picks=2&days=7", "/my-results", "/results/", "/codes", "/import/")
 
 
 def test_choosing_picks_leaves_no_open_transaction(app, loaded):

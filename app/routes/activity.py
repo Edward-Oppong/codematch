@@ -5,7 +5,7 @@ import time
 from flask import Blueprint, current_app, jsonify, redirect, request, url_for
 
 from .. import store
-from ..analysis import activity, llm, today
+from ..analysis import activity, choice, llm, today
 from ..db import connect, get_db
 
 bp = Blueprint("activity", __name__)
@@ -86,12 +86,10 @@ def warm(db_path, sport, mode, start_ms, end_ms):
         return
     aid = activity.start(con, "groq", "Reviewing every game", f"{'Basketball' if sport == 'bb' else 'Football'}, {mode}")
     try:
-        games = today.games_with_candidates(con, sport, start_ms, end_ms, today.settled_calibration(con))
-        plan = []
-        for g, cands in games:
-            best = today.choose(cands, mode)
-            if best:
-                plan.append((g, today.shortlist(cands, mode)))
+        f = simple.filters_for(con, sport)
+        games = today.games_with_candidates(con, sport, start_ms, end_ms, today.settled_calibration(con),
+                                            families=choice.FAMILIES[sport], tids=f["tid"])
+        plan, _ = choice.plan(games, mode, f)
         facts = [simple._facts(con, g, short, sport == "bb") for g, short in plan]
         simple._with_research(con, facts, rounds=6)
         verdicts, note = llm.judge(con, facts, mode)
