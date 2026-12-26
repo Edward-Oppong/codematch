@@ -483,7 +483,7 @@ def test_bridge_key_pinned_proxyfix_and_basketball_redirect(app, client, monkeyp
         j["status"] = "done"
         bridge._save(get_db(), j)
     st = client.get(f"/bridge/status?job={q['id']}").get_json()
-    assert st["redirect_to"] == "/quick?sport=bb&step=2"
+    assert st["redirect_to"] == "/quick?sport=bb"
 
 
 def test_mixed_football_basketball_combo_booking_code(client, arsenal):

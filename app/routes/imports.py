@@ -29,7 +29,7 @@ def _page(msgs=(), models=None, or_list=None):
     return render_template("imports/index.html", msgs=msgs, groq=groq, council=cncl, or_list=or_list, health=health, directory_snippet=snippets.directory_snippet(),
                            bb_directory_snippet=snippets.basketball_directory_snippet(),
                            counts=store.counts(con), undo=_undo_time(), models=models, bookmarklet=snippets.bookmarklet(request.host_url, key(con)),
-                           bridge_pinned=is_key_pinned(), samples=store.unread_samples(con), need_stats=store.settings(con).get("need_stats", True) is not False,
+                           bridge_pinned=is_key_pinned(), samples=store.unread_samples(con), need_stats=bool(store.settings(con).get("stats_first")),
                            stats_days=features.stats_max_age_h(con) / 24.0)
 
 
@@ -111,7 +111,7 @@ def need_stats():
     """Choose whether games without stats are picked at all."""
     con = get_db()
     on = request.form.get("need") == "1"
-    store.save_settings(con, need_stats=on)
+    store.save_settings(con, stats_first=on)
     return _page([(True, "Games without stats are held back until their stats arrive." if on
                    else "Games without stats are now judged on prices alone, with no edge claimed.")])
 

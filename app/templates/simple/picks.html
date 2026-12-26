@@ -22,8 +22,8 @@
 </details>
 
 <details class="card flow{{ ' now' if step == 2 }}{{ ' done' if flow.ready }}"{{ ' open' if step == 2 }}>
-  <summary><span class="n">{{ '✓' if flow.ready else '2' }}</span> <b>Choose games and get the stats</b>
-    <span class="muted small">{% if not flow.n %}After step 1{% elif flow.ready %}Stats in for {{ flow.ready }} of {{ flow.n }}{% if flow.need_stats and flow.waiting %}. Waiting for stats: {{ flow.waiting }}{% endif %}{% elif flow.need_stats %}Waiting for stats: {{ flow.waiting }} game{{ 's' if flow.waiting != 1 }}{% else %}No stats yet{% endif %}</span></summary>
+  <summary><span class="n">{{ '✓' if flow.ready else ('2' if flow.need_stats else '+') }}</span> <b>{{ 'Choose games and get the stats' if flow.need_stats else 'Add team stats (optional)' }}</b>
+    <span class="muted small">{% if not flow.n %}After step 1{% elif flow.ready %}Stats in for {{ flow.ready }} of {{ flow.n }}{% if flow.need_stats and flow.waiting %}. Waiting for stats: {{ flow.waiting }}{% endif %}{% elif flow.need_stats %}Waiting for stats: {{ flow.waiting }} game{{ 's' if flow.waiting != 1 }}{% else %}Not needed. SportyBet's odds already count form and results{% endif %}</span></summary>
   {% if flow.games %}
   <form class="fetch stats-games" method="post" id="flow-games">
     <div class="flow-tools"><input type="search" data-filter="#flow-games li" placeholder="Find a team or league" aria-label="Find a team or league">
@@ -43,7 +43,7 @@
 </details>
 
 <section class="card flow{{ ' now' if step == 3 }}">
-  <h3><span class="n">3</span> Your picks</h3>
+  <h3><span class="n">{{ 3 if flow.need_stats else 2 }}</span> Your picks</h3>
   <form method="get" class="pick-filters" id="pick-filters">
     <input type="hidden" name="f" value="1"><input type="hidden" name="sport" value="{{ sport }}">
     <label>Show first <select name="mode">{% for v, t in modes.items() %}<option value="{{ v }}"{{ ' selected' if v == mode }}>{{ t }}</option>{% endfor %}</select></label>
@@ -93,11 +93,12 @@
   {% if cards %}
   <form class="picker" onsubmit="return false">
     {% if combo %}<p class="msg good"><b>{{ combo.n }} pick{{ 's' if combo.n != 1 }} ticked for total odds of {{ '%.2f'|format(combo.odds) }}.</b> The chance that they all win is about {{ combo.prob|one_in if combo.prob < 0.5 else combo.prob|pct }}. They are the likeliest set of these picks that reaches {{ '%g'|format(f.goal) }}.</p>
+    {% elif f.goal and reviewing %}<p class="msg">Your picks for total odds of {{ '%g'|format(f.goal) }} are chosen when the reviews are done.</p>
     {% elif f.goal %}<p class="msg">These picks can't reach total odds of {{ '%g'|format(f.goal) }}. Ask for less, or widen the filters.</p>{% endif %}
     {{ s.tickbar() }}
-    {% for worth, title in [(true, 'Worth a stake'), (false, 'Best on offer, no stake')] %}{% set group = cards|selectattr('worth', 'equalto', worth)|list %}{% if group %}
+    {% for worth, title in [(true, 'Worth a stake'), (false, 'Highest chance inside your filters' if mode == 'safe' else 'Best on offer, no stake')] %}{% set group = cards|selectattr('worth', 'equalto', worth)|list %}{% if group %}
     <h4 class="group">{{ title }} ({{ group|length }})</h4>
-    <p class="muted small">{% if worth %}Our estimate beats the price by more than our own possible error. {% if not proof[0] %}It is not proven yet: {{ proof[1] }} of the {{ proof_needed }} finished strong picks we need, so a stake is never more than 1% of your bankroll. {% endif %}Bet these as singles.{% else %}These fit your filters but don't beat the price by enough to trust. An Edge below zero is what the bet costs on average: -3% means about 3 lost for every 100 staked over time.{% endif %}</p>
+    <p class="muted small">{% if worth %}Our estimate beats the price by more than our own possible error. {% if not proof[0] %}It is not proven yet: {{ proof[1] }} of the {{ proof_needed }} finished strong picks we need, so a stake is never more than 1% of your bankroll. {% endif %}Bet these as singles.{% elif mode == 'safe' %}The likeliest pick in each game, highest chance first, from SportyBet's odds with their margin taken out. A high chance is not a profit: the Edge shows what each one costs on average. -3% means about 3 lost for every 100 staked over time.{% else %}These fit your filters but don't beat the price by enough to trust. An Edge below zero is what the bet costs on average: -3% means about 3 lost for every 100 staked over time.{% endif %}</p>
     <div class="picks">{% for c in group %}
       <div>{{ s.pick_card(c, c.ticked) }}
       </div>
@@ -108,7 +109,7 @@
     {{ m.make_bar() }}
   </form>
   {% elif undecided %}
-  {% elif not flow.n and not n_games %}<p class="muted">Your picks appear here after steps 1 and 2.</p>
+  {% elif not flow.n and not n_games %}<p class="muted">Your picks appear here after step 1.</p>
   {% elif passed %}<p><b>The supervisors left out every pick inside your filters.</b> Their reasons are below. Widen the filters to give them more to choose from.</p>
   {% elif not n_games %}<p><b>No games in the time you chose.</b> Choose more days.</p>
   {% elif not cover_n %}<p><b>These games are still waiting for stats.</b> Get them in step 2, then the picks appear here.</p>

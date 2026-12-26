@@ -136,7 +136,7 @@ def test_football_fetch_also_queues_basketball_leagues(client, app, loaded):
 def test_today_shows_three_steps_and_games_has_one_stats_row(client):
     """v38 layout: Today lists the steps in order; Games puts its stats button next to the table, not above the title."""
     html = client.get("/quick?days=3").get_data(as_text=True)
-    a, b, c = html.index("Get the games"), html.index("Choose games and get the stats"), html.index("Your picks")
+    a, b, c = html.index("Get the games"), html.index("Add team stats (optional)"), html.index("</span> Your picks")
     assert a < b < c
     g = client.get("/games/").get_data(as_text=True)
     assert "Get stats for these games" not in g

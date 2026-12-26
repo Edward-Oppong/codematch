@@ -4,7 +4,7 @@ The filters are the law: the program's first pick, and anything the supervisors 
 """
 import re
 
-from . import today
+from . import target, today
 
 FAMILIES = {"fb": ["goals", "corners", "bookings"], "bb": ["lines", "totals", "halves", "quarters"]}
 SETTLED = ("goals", "lines", "totals")      # what a final score can settle, so what the track record keeps
@@ -90,12 +90,28 @@ def fits(c, f):
     return {"all": True, "no_unders": not under, "over": over, "under": under}[f["dir"]]
 
 
+def _chance(c):
+    """Our estimate: SportyBet's odds with their margin taken out, moved a little by team stats when there are any."""
+    return c["adjusted"] if c.get("adjusted") is not None else c["prob"]
+
+
+def within(cands, f):
+    """The options inside the filters. Expensive ones (4 to 8 lost per 100 staked) count only when nothing cheaper fits."""
+    inside = [c for c in cands if fits(c, f)]
+    return [c for c in inside if not c.get("costly")] or inside
+
+
 def options(cands, mode, f, k=4):
     """What one game offers inside the filters, best first. The first is the program's pick; the supervisors keep it, swap
     it for another one here, or leave the game out."""
-    inside = [c for c in cands if fits(c, f)]
+    inside = within(cands, f)
     if not inside:
         return []
+    if mode == "safe":                          # the highest chance; among near equals, the one that costs least
+        top = max(_chance(c) for c in inside)
+        near = [c for c in inside if _chance(c) >= top - 0.05]
+        near.sort(key=lambda c: (round(_chance(c) / 0.02), today._ev(c)), reverse=True)
+        return near[:k]
     worth = today.shortlist(inside, "value", k)
     if mode == "value":
         if worth:
@@ -115,8 +131,23 @@ def refused(games, f):
 def plan(games, mode, f):
     """([(game, options)], games left over): the best priced games first, at most MAX_GAMES. Games still waiting for
     stats have no options and are not in it."""
-    out = [(g, o) for g, cands in games if (o := options(cands, mode, f))]
-    out.sort(key=lambda x: ((x[1][0].get("kelly") or 0) > 0, today._ev(x[1][0])), reverse=True)
+    aim = {}
+    if f["goal"]:                               # the likeliest way to the total odds, over every option of every game
+        got = target.best_for_odds([within(cands, f) for _, cands in games], f["goal"]) or []
+        aim = {c["event_id"]: c for c in got}
+    out = []
+    for g, cands in games:
+        o = options(cands, mode, f)
+        want = aim.get(g["event_id"])
+        if want:                                # that option goes first; a swap must pay about as much, or the total is missed
+            o = [want] + [c for c in within(cands, f) if c is not want and c["odds"] >= want["odds"] * 0.98
+                          and _chance(c) >= _chance(want) - 0.03][:3]
+        if o:
+            out.append((g, o))
+    if mode == "safe":
+        out.sort(key=lambda x: (x[0]["event_id"] in aim, _chance(x[1][0])), reverse=True)
+    else:
+        out.sort(key=lambda x: (x[0]["event_id"] in aim, (x[1][0].get("kelly") or 0) > 0, today._ev(x[1][0])), reverse=True)
     return out[:MAX_GAMES], max(0, len(out) - MAX_GAMES)
 
 

@@ -457,7 +457,7 @@ def queue():
     job = make_job(con, label, reqs)
     if job:
         job["league_import"] = True
-        job["redirect_to"] = url_for("simple.today_page", sport="bb", step=2)
+        job["redirect_to"] = url_for("simple.today_page", sport="bb")
         _save(con, job)
     return jsonify(id=job["id"], n=len(job["requests"]))
 

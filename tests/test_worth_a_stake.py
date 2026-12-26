@@ -41,7 +41,7 @@ def test_with_stats_the_choice_beats_the_price_and_the_error(con):
 
 
 def test_without_stats_nothing_is_claimed(con):
-    store.save_settings(con, need_stats=False)
+    store.save_settings(con, stats_first=False)
     [(_, cands)] = _games(con)
     assert cands and today.choose(cands, "value") is None
 
@@ -72,8 +72,7 @@ def test_a_stats_fetch_ends_on_the_picks_worth_a_stake(client, app, con):
     bridge._save(con, {"id": "s1", "label": "s", "requests": [], "created": int(time.time()), "status": "fetching", "received": 0,
                        "failed": 0, "msgs": [], "stats_job": True, "sr_received": 2, "sr_queued": ["u"]})
     client.post(f"/bridge/done?job=s1&k={k}&failed=0", headers={"Origin": "https://www.sportybet.com"})
-    assert client.get("/bridge/status?job=s1").get_json()["redirect_to"] == "/quick?mode=value"
-    assert store.settings(connect(app.config["DB_PATH"]))["mode"] == "value"
+    assert client.get("/bridge/status?job=s1").get_json()["redirect_to"] == "/quick"
     assert client.get("/build?picks=2").status_code == 200
 
 

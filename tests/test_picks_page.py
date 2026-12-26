@@ -91,7 +91,7 @@ def test_the_likeliest_set_reaches_the_total_odds(client, con, arsenal):
         ev = future(arsenal, 8 + i)
         ev.update(eventId=f"sr:match:77{i}", homeTeamName=h)
         upload(client, json.dumps({"bizCode": 10000, "data": ev}))
-    store.save_settings(con, need_stats=False)
+    store.save_settings(con, stats_first=False)
     html = client.get("/quick?f=1&goal=2&lo=1.3&hi=2").get_data(as_text=True)
     got = re.search(r"(\d) picks? ticked for total odds of (\d+\.\d+)", html)
     assert got and float(got.group(2)) >= 2
@@ -137,7 +137,7 @@ def test_corner_picks_never_enter_the_track_record(client, con):
 
 def test_the_background_review_answers_what_the_page_asks(app, client, con, monkeypatch):
     from app.routes import activity
-    store.save_settings(con, groq_key="k", groq_on=True, groq_research=False, mode="value")
+    store.save_settings(con, groq_key="k", groq_on=True, groq_research=False, order="value")
     call, seen = _answer(lambda g: 1)
     monkeypatch.setattr(llm, "_call", call)
     client.get("/quick?f=1&zone=medium")
@@ -154,11 +154,11 @@ def test_the_background_review_answers_what_the_page_asks(app, client, con, monk
 def test_the_page_groups_what_is_worth_a_stake(client, con):
     html = client.get("/quick").get_data(as_text=True)
     assert "Worth a stake (1)" in html and "Best on offer" not in html
-    store.save_settings(con, need_stats=False)
+    store.save_settings(con, stats_first=False)
     con.execute("DELETE FROM team_form_cache")
     con.execute("DELETE FROM league_standings")
     con.commit()
-    html = client.get("/quick").get_data(as_text=True)
+    html = client.get("/quick?mode=value").get_data(as_text=True)
     assert "Best on offer, no stake (1)" in html and "Worth a stake (" not in html
 
 
@@ -170,11 +170,11 @@ def test_total_odds_never_count_a_pick_that_can_give_the_stake_back(con):
 
 
 def test_refused_prices_are_explained_not_hidden(client, con):
-    store.save_settings(con, need_stats=False)
+    store.save_settings(con, stats_first=False)
     con.execute("DELETE FROM team_form_cache")
     con.execute("DELETE FROM league_standings")
     con.commit()
-    html = client.get("/quick?f=1&fam=corners&lo=1.4&hi=2.2").get_data(as_text=True)
+    html = client.get("/quick?f=1&fam=corners&lo=2.1&hi=2.2&minp=40").get_data(as_text=True)
     assert "the safety check refused them all: even the cheapest costs about" in html and '<article class="pick' not in html
 
 

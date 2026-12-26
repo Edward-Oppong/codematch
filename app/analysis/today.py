@@ -4,7 +4,7 @@ import time
 from . import calibrate, features, gate, reasoning, settle
 from .. import store
 
-MODES = {"value": "Best value", "safe": "Most likely", "pays": "Pays more"}
+MODES = {"safe": "Highest chance", "value": "Best value", "pays": "Pays more"}
 BIG_EDGE = 0.08  # an edge above this is more often our own mistake than SportyBet's, so more than this earns no extra rank
 
 
@@ -79,7 +79,7 @@ def games_with_candidates(con, sport, start_ms, end_ms, cal_adj=None, limit=80, 
     steam = store.steam_map(con, ids)
     consensus = store.consensus_counts(con, ids)
     out = []
-    need_stats = store.settings(con).get("need_stats", True) is not False
+    need_stats = needs_stats(con)
     for g in games:
         eid = g["event_id"]
         sr = features.sportradar_match_context(con, g["home"], g["away"], sport_id=sport_id, event_id=eid)
@@ -108,11 +108,14 @@ def games_with_candidates(con, sport, start_ms, end_ms, cal_adj=None, limit=80, 
                               "start_ms": g.get("start_ms")}, now,
                              v.get("mkt_at") or g.get("saved_at"), r["verdict"], readable)
             if why:
-                held[why] = held.get(why, 0) + 1
-                if why == "verdict":
+                costly = why == "verdict" and r["verdict"] == "CAUTION" and not r["cons"] and -0.08 <= r["reasoned_ev"] < 0
+                if not costly:
+                    held[why] = held.get(why, 0) + 1
+                if why == "verdict" and not costly:
                     refused.append({"label": label, "family": v.get("family"), "odds": v["odds"], "prob": v["prob"],
                                     "push": v.get("push_prob") or 0, "ev": r["reasoned_ev"]})
-                continue
+                if not costly:
+                    continue
             cands.append({
                 "event_id": eid, "match": f'{g["home"]} v {g["away"]}', "home": g["home"], "away": g["away"],
                 "start_ms": g.get("start_ms"), "label": label, "family": v.get("family"), "odds": v["odds"], "prob": v["prob"],
@@ -120,7 +123,7 @@ def games_with_candidates(con, sport, start_ms, end_ms, cal_adj=None, limit=80, 
                 "odesc": v.get("odesc") or "", "adjusted": r["reasoned_prob"], "score": r["reasoned_score"],
                 "kelly": r.get("kelly_frac") or 0.0, "est_error": r.get("est_error") or 0.0,
                 "verdict": r["verdict"], "pros": r["pros"], "cons": r["cons"], "basis": r.get("basis"),
-                "move": steam.get((eid, label)), "_bet": (info["win"], info["push"]) if info else None,
+                "move": steam.get((eid, label)), "costly": bool(why), "_bet": (info["win"], info["push"]) if info else None,
                 "sel": {"eventId": eid, "marketId": v.get("mid"), "specifier": v.get("spec") or "",
                         "outcomeId": v.get("oid")}})
         out.append(({**g, "held": held, "refused": refused, "ai_only": ai_only}, one_of_each_bet(cands)))
@@ -163,7 +166,9 @@ def ai_allowed(con, event_id):
 
 
 def needs_stats(con):
-    return store.settings(con).get("need_stats", True) is not False
+    """True when the person asked for stats before any pick. Off to begin with: SportyBet's odds already carry form,
+    injuries and results, so the odds are the guide and stats are an extra check."""
+    return store.settings(con).get("stats_first") is True
 
 
 def settled_calibration(con):
