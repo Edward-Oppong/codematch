@@ -14,7 +14,7 @@
   <header><b>{{ c.match }}</b><span class="muted small">{{ c.start_ms|kickoff }}</span></header>
   <p class="say">{{ c.say }}{% if c.verdict == 'STRONG' %} <span class="tag">Strong pick</span>{% endif %}</p>
   <div class="pick-strip">
-    <div><span>Quote d</span><b>{{ '%.2f'|format(c.odds) }}</b></div>
+    <div><span>Odds</span><b>{{ '%.2f'|format(c.odds) }}</b></div>
     <div><span>Break-even</span><b>{{ (1.0 / c.odds)|pct(1) if c.odds and c.odds > 1 else '-' }}</b></div>
     <div><span>Est. / Book</span><b>{{ c.adjusted|pct(1) }} / {{ c.prob|pct(1) }}</b></div>
   </div>

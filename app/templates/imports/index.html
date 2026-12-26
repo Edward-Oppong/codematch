@@ -152,10 +152,22 @@ several at once. Only responses are read: request headers and cookies are skippe
   </details>
 </form>
 
-<h2>Backup &amp; Clear data</h2>
+<section class="card" id="start-over">
+  <h2>Start over</h2>
+  <p>Empties the app so it is like new: every game, odds, code, team stat, result, AI answer, your picks track record,
+  the league list and any fetch still waiting.</p>
+  <p class="muted small">Kept: your Groq and OpenRouter keys, your settings and your CodeMatch bookmark. A backup is made first, so you can undo it.</p>
+  <form method="post" action="{{ url_for('imports.clear') }}" onsubmit="return confirm(this.bets_too.checked ? 'Start over and delete everything, including your recorded bets?' : 'Start over? All games, stats, codes and results are deleted. Your recorded bets are kept.')">
+    <p><label><input type="checkbox" name="bets_too" value="1"> Also delete the bets I recorded</label></p>
+    <button class="danger" name="what" value="everything">Start over</button>
+  </form>
+  {% if undo %}<form method="post" action="{{ url_for('imports.undo_start_over') }}" style="margin-top:12px" onsubmit="return confirm('Put back everything from before the last start over? Anything you fetched since then is replaced.')">
+    <button class="secondary">Undo the last start over</button> <span class="muted small">from {{ undo|kickoff }}</span></form>{% endif %}
+</section>
+
+<h2>Backup and old games</h2>
 <p class="muted">Saved now: {{ counts.codes }} codes, {{ counts.games }} games ({{ counts.old_games }} kicked off more than a
-day ago). Importing something again replaces the old copy, so clearing is only needed to tidy up or start fresh. Your
-bet record on the Results page is always kept. On Render free-tier (ephemeral storage), download a backup snapshot before restarts. To delete particular codes, tick them on
+day ago). Importing something again replaces the old copy. On Render free-tier (ephemeral storage), download a backup snapshot before restarts. To delete particular codes, tick them on
 <a href="{{ url_for('codes.index') }}">Codes</a>.</p>
 <div class="row" style="align-items:center; gap:12px; margin-bottom:10px;">
   <a class="button secondary" href="{{ url_for('imports.backup') }}" style="display:inline-block;padding:7px 14px;border:1px solid var(--rule);border-radius:var(--r-sm);text-decoration:none;font-weight:600;">💾 Download SQLite DB Backup</a>
@@ -167,6 +179,5 @@ bet record on the Results page is always kept. On Render free-tier (ephemeral st
 <form method="post" action="{{ url_for('imports.clear') }}" class="actions">
   <button class="secondary" name="what" value="old_games" onclick="return confirm('Delete games that kicked off more than a day ago?')">Delete old games ({{ counts.old_games }})</button>
   <button class="secondary" name="what" value="games" onclick="return confirm('Delete all {{ counts.games }} games? Codes are kept.')">Delete all games</button>
-  <button class="danger" name="what" value="everything" onclick="return confirm('Delete all codes and games? Your bet record is kept. This cannot be undone.')">Delete everything</button>
 </form>
 {% endblock %}

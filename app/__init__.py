@@ -143,6 +143,7 @@ def create_app(config=None):
                 g._stake_cfg = (float(st.get("bankroll")) if st.get("bankroll") else None, float(st.get("kelly_fraction") or 0.25))
             except (TypeError, ValueError):
                 g._stake_cfg = (None, 0.25)
+            g._stake_cfg += (0.05 if edge.proven(get_db())[0] else edge.UNPROVEN_CAP,)
         return edge.numbers(c, *g._stake_cfg)
     app.jinja_env.globals["edge_of"] = edge_of
 

@@ -45,3 +45,27 @@ def test_odds_search_matches_brute_force():
         assert got, "a reachable target was reported as unreachable"
         tot = target.totals(got)
         assert tot["odds"] >= goal * 0.995 and tot["prob"] >= best * 0.97
+
+
+def test_the_same_bet_under_two_names_is_offered_once_at_the_best_price(app, arsenal):
+    """Groq answered 'Both options identical; choose first': copies of one bet must never reach the choice."""
+    import time
+    from app import store
+    from app.analysis import reasoning, today
+    from app.db import connect
+    from conftest import future
+    con = connect(app.config["DB_PATH"])
+    store.save_event(con, future(arsenal, 20))
+    store.save_settings(con, need_stats=False)
+    now = int(time.time() * 1000)
+    [(_, cands)] = today.games_with_candidates(con, "fb", now, now + 3 * 86400000)
+    bets = []
+    for c in cands:
+        info = reasoning._mask_obj(c["label"], c)
+        bets.append((info["win"], info["push"]))
+    assert len(cands) > 40 and len(set(bets)) == len(bets)
+    a = {"label": "x", "odds": 1.30, "_bet": (3, 0)}
+    b = {"label": "y", "odds": 1.36, "_bet": (3, 0)}
+    c = {"label": "z", "odds": 1.30, "_bet": None}
+    d = {"label": "w", "odds": 1.30, "_bet": None}
+    assert [p["label"] for p in today.one_of_each_bet([a, b, c, d])] == ["y", "z", "w"]

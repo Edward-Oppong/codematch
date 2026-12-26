@@ -31,7 +31,8 @@ MODELS_URL = "https://openrouter.ai/api/v1/models"
 DAILY_CAP = 45                 # the free account allows 50 a day; failed requests count too, so keep some room
 MAX_REVIEWERS = 2
 BATCH = 5
-TIMEOUT = 70
+TIMEOUT = 90
+MAX_TOKENS = 8000              # many free models think before they answer, and the thinking counts; 1800 left no room to answer
 CACHE_SECONDS = 6 * 3600
 
 
@@ -80,14 +81,21 @@ def _paused(con):
 
 
 def _call(cfg, model, messages):
-    payload = {"model": model, "messages": messages, "temperature": 0, "max_tokens": 1800}
+    payload = {"model": model, "messages": messages, "temperature": 0, "max_tokens": MAX_TOKENS}
     req = urllib.request.Request(URL, data=json.dumps(payload).encode(), method="POST", headers={
         "Authorization": f"Bearer {cfg['key']}", "Content-Type": "application/json", "User-Agent": "CodeMatch/1.0",
         "HTTP-Referer": "http://localhost", "X-Title": "CodeMatch"})
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
             data = json.loads(r.read().decode("utf-8"))
-        return data["choices"][0]["message"]["content"] or ""
+        if isinstance(data, dict) and data.get("error") and not data.get("choices"):   # a refusal sent as a normal answer
+            code = (data["error"] or {}).get("code") if isinstance(data["error"], dict) else None
+            raise CouncilError("it is busy or its free limit is used up" if code == 429 else f"OpenRouter answered with error {code}",
+                               wait=300 if code == 429 else None)
+        text = data["choices"][0]["message"].get("content") or ""
+        if not text.strip():
+            raise CouncilError("it sent back an empty answer")
+        return text
     except urllib.error.HTTPError as e:
         if e.code == 429:
             raise CouncilError("OpenRouter's free limit is used up for now", wait=300)
@@ -150,8 +158,10 @@ def _cached(con, key):
     return None
 
 
-def _ask(con, cfg, model, games, mode, task):
-    """{game id: verdict} from one reviewer for the games not yet answered. Stops quietly on any trouble."""
+def _ask(con, cfg, model, games, mode, task, why=None):
+    """{game id: verdict} from one reviewer for the games not yet answered. Stops on any trouble; the reason goes in
+    the list why, so the page can name it."""
+    why = why if why is not None else []
     got, todo = {}, []
     for g in games:
         c = _cached(con, _ckey(g, mode, model, task))
@@ -170,10 +180,14 @@ def _ask(con, cfg, model, games, mode, task):
         try:
             reply = llm._json_from(_call(cfg, model, msg))
         except CouncilError as e:
+            why.append(str(e))
             if e.wait:
                 store.save_settings(con, or_pause_until=time.time() + e.wait)
             break
         except ValueError:
+            why.append("its answer was not in the format asked for")
+            if not got:
+                break                            # it can't follow the format: don't spend more of today's requests on it
             continue
         listed = reply.get("games") if isinstance(reply, dict) else reply
         by_id = {str(x.get("id")): x for x in (listed if isinstance(listed, list) else []) if isinstance(x, dict)}
@@ -192,6 +206,8 @@ def _ask(con, cfg, model, games, mode, task):
             con.commit()
         except sqlite3.OperationalError:
             pass
+    if todo and not got and not why:
+        why.append("its answers did not fit the options it was given")
     return got
 
 
@@ -303,11 +319,21 @@ def apply(con, games, mode, verdicts, task="pick"):
     aid = activity.start(con, "council", f"Two supervisors, Groq and {name}, on {len(by_game)} games", mode)
     log = logging.getLogger("codematch")
     a = {gid: verdicts[gid] for gid in by_game}
-    try:
-        b = _ask(con, cfg, main, list(by_game.values()), mode, task)
-    except Exception:
-        log.exception("Second supervisor %s failed", main)
-        b = {}
+    b, trouble = {}, []
+    for model in [main] + ([referee] if referee else []):       # if the second supervisor can't answer, the referee stands in
+        why = []
+        try:
+            b = _ask(con, cfg, model, list(by_game.values()), mode, task, why)
+        except Exception:
+            log.exception("Second supervisor %s failed", model)
+            why.append("something went wrong in the app")
+        if b:
+            if model != main:
+                main, referee, name = model, None, _short(model)
+            break
+        trouble.append(f"{_short(model)}: {why[0] if why else 'no answer'}")
+        if _paused(con) or left_today(con) <= 0:
+            break
     # step 2: where they differ, each reads the other and answers again
     differ = [gid for gid in by_game if gid in b and b[gid]["choice"] != a[gid]["choice"]]
     a2, b2 = {}, {}
@@ -369,7 +395,12 @@ def apply(con, games, mode, verdicts, task="pick"):
     note = None
     if by_game and not b:
         note = ("The second supervisor's free limit is used up for now, so Groq alone decided." if _paused(con) or left <= 0
-                else "The second supervisor did not answer, so Groq alone decided.")
+                else f"The second supervisor did not answer ({'; '.join(trouble)}), so Groq alone decided. "
+                     "If this keeps happening, choose another model in Settings.")
+        activity.finish(con, aid, "error", note)
+        return out, note
+    if trouble:
+        note = f"{trouble[0]}, so {name} stood in."
     elif _paused(con) or left <= 0:
         note = "The second supervisor's free limit is used up for now, so Groq alone decided the rest."
     activity.finish(con, aid, "done", f"{agreed_first} agreed at once, {agreed_after} after reading each other, "

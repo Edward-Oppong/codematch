@@ -266,7 +266,9 @@ def _follow_top_leagues(j, text):
 
 
 MAX_TICKED_STATS = 30
-MAX_STATS_QUEUE = 400     # the most stats requests one fetch may line up, whatever the answers ask for
+MAX_STATS_QUEUE = 600     # the most stats requests one fetch may line up, whatever the answers ask for
+BIG_FETCH = 30            # above this many games, only the stats below are asked for
+CORE_STATS = {"stats_match_stats", "stats_team_lastx", "stats_versus_recent", "season_livetable", "stats_season_uniqueteamstats"}
 
 
 @bp.post("/stats-queue")
@@ -741,6 +743,9 @@ def import_one():
             add = _follow_top_leagues(j, text)
         # Auto-queue missing/stale Sportradar stats for the just-imported game(s)
         sr_add = _sr_add_for_event(con, text, j)
+        n_games = sum("/stats_match_stats/" in u for u in (j.get("sr_queued") or []))
+        if n_games > BIG_FETCH:                     # many games: the stats that decide a pick for all, not every extra for a few
+            sr_add = [q for q in sr_add if q["url"].split("/gismo/")[-1].split("/")[0] in CORE_STATS]
         room = MAX_STATS_QUEUE - len(j.get("sr_queued") or [])
         if sr_add and len(sr_add) > max(room, 0):
             sr_add = sr_add[:max(room, 0)]
@@ -798,6 +803,8 @@ def done():
     store.save_settings(con, bridge_used=True)
     if j and stats_skipped(j):                  # keep them, so one click on a match's Statistics tab gets them all
         store.put_blob(con, "sr_pending", "meta", {"urls": list(j.get("sr_queued") or [])[:300], "ts": int(time.time())})
+    if j.get("stats_job") and j.get("sr_received"):
+        store.save_settings(con, mode="value")          # the trip ends on the picks worth a stake, so those are reviewed first
     from ..analysis import today as today_rules
     stats_in = j.get("sr_received", 0) > 0 or not today_rules.needs_stats(con)
     if not made_codes(j) and (j.get("received") or j.get("sr_received")) and stats_in:   # games with their stats, then the review
@@ -876,7 +883,7 @@ def status():
     if j["status"] == "done" and j.get("league_import") and not j.get("check"):
         out["redirect_to"] = j.get("redirect_to") or url_for("games.index")        # the fixtures, to tick the ones you want
     if j["status"] == "done" and j.get("stats_job") and j.get("sr_received", 0):
-        out["redirect_to"] = url_for("simple.today_page")                              # stats are in: the decisions and stakes
+        out["redirect_to"] = url_for("simple.today_page", mode="value")                              # stats are in: the decisions and stakes
     return jsonify(**out)
 
 
