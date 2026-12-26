@@ -306,6 +306,22 @@ def _short(model):
     return model.split("/")[-1].replace(":free", "")
 
 
+def alone(con, games, mode, task="pick"):
+    """{game id: verdict} from the OpenRouter supervisors when Groq can't answer. Each says who decided it."""
+    cfg, out = config(con), {}
+    for model in cfg["models"]:
+        left = [g for g in games if g["id"] not in out]
+        if not left:
+            break
+        try:
+            got = _ask(con, cfg, model, left, mode, task)
+        except Exception:
+            logging.getLogger("codematch").exception("%s could not review alone", model)
+            continue
+        out.update({i: {**v, "by": _short(model)} for i, v in got.items()})
+    return out
+
+
 def apply(con, games, mode, verdicts, task="pick"):
     """Groq's verdicts after the OpenRouter supervisor has reviewed, and both have read each other where they
     differed. Games the second supervisor cannot judge keep Groq's verdict. Returns (verdicts, note)."""
@@ -391,6 +407,9 @@ def apply(con, games, mode, verdicts, task="pick"):
                 out[gid] = {"choice": None, "confidence": "medium", "reason": why}
         if out[gid]["choice"] != va["choice"]:
             changed += 1
+    for gid in by_game:
+        if gid in b:
+            out[gid] = {**out[gid], "by": f"Groq and {name}"}
     left = left_today(con)
     note = None
     if by_game and not b:

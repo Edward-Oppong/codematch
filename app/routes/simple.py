@@ -4,10 +4,11 @@ import json
 import re
 import time
 
-from flask import Blueprint, jsonify, redirect, render_template, request, url_for
+from flask import Blueprint, current_app, jsonify, redirect, render_template, request, url_for
 
 from .. import store
 from ..analysis import codes as review
+from ..analysis import review as supervise
 from ..analysis import choice, disguise, dossier, edge, features, gate, llm, overlap, reasoning, supervisor, record, settle, target, today, words
 from ..db import get_db
 from ..sources.sportybet import snippets
@@ -94,14 +95,14 @@ def _facts(con, g, short, basketball):
             "kickoff": g.get("start_ms"), "basis": first.get("basis") or "prices only", "stats": stats, "options": options}
 
 
-def _with_research(con, facts, rounds=1):
+def _with_research(con, facts, rounds=1, cached_only=False):
     """Add web notes to the games the app has no stats for. Returns the page note, if any.
     One round looks up at most a few games; 'review every game' asks for several rounds, and answers are saved,
     so each round moves on to the games not yet covered."""
     need = [f for f in facts if not (f.get("stats") or {}).get("found")]
     page_note = None
     for _ in range(max(1, rounds) if need else 0):
-        notes, page_note = llm.research(con, need)
+        notes, page_note = llm.research(con, need, cached_only=cached_only)
         for f in facts:
             if notes.get(f["id"]):
                 f["web_notes"] = notes[f["id"]]
@@ -204,17 +205,31 @@ def today_page():
     plan, more = choice.plan(games, mode, f)
     ready = sum(1 for g, _ in games if not g.get("waiting_stats"))
     facts = [_facts(con, g, opts, sport == "bb") for g, opts in plan]
-    web_note = _with_research(con, facts, rounds=6 if request.args.get("review") == "all" else 1) if plan and llm.active(con) else None
-    verdicts, ai_note = llm.judge(con, facts, mode) if plan else ({}, None)
-    ai_note = ai_note or web_note
+    ai_on, verdicts, ai_note, reviewing = llm.active(con), {}, None, False
+    if plan and ai_on:
+        here = bool(current_app.config.get("TESTING"))          # tests review inside the page; the app does it in the background
+        web_note = _with_research(con, facts, rounds=6 if request.args.get("review") == "all" else 1, cached_only=not here)
+        if here:
+            verdicts, ai_note = supervise.complete(con, facts, mode)
+        else:
+            from . import activity as reviews
+            verdicts = supervise.saved(con, facts, mode)
+            if any(x["id"] not in verdicts for x in facts):
+                job = {"sport": sport, "mode": mode, "start": max(start_ms, now), "end": end_ms, "f": f}
+                reviewing = reviews.request_review(current_app._get_current_object(), [job])
+                ai_note = None if reviewing else reviews.why_undecided(job)
+        ai_note = ai_note or web_note
     try:
         store.save_settings(con, last_cover=[sum(1 for x in facts if (x.get("stats") or {}).get("found")), len(facts)])
     except Exception:
         pass                                     # only feeds the Activity panel
     web_by_id = {x["id"]: x.get("web_notes") for x in facts}
-    cards, chosen, saved, passed = [], [], [], []
+    cards, chosen, saved, passed, undecided = [], [], [], [], []
     for g, opts in plan:
         ai, first = verdicts.get(g["event_id"]), opts[0]
+        if ai_on and not ai:                      # no supervisor has decided this game, so it is not a pick
+            undecided.append(f'{g["home"]} v {g["away"]}')
+            continue
         if g.get("ai_only") and (not ai or not web_by_id.get(g["event_id"])):
             # no stats, so the AI's online lookup is the only evidence: without notes and a review there is no pick
             waiting_games.append(g["event_id"])
@@ -223,9 +238,9 @@ def today_page():
             passed.append({"match": f'{g["home"]} v {g["away"]}', "reason": ai["reason"]})
             continue
         best = opts[ai["choice"]] if ai else first
-        note = {"unreviewed": True, "reason": "", "confidence": "", "agrees": False} if llm.active(con) and not ai else None
+        note = None
         if ai:
-            note = {"reason": ai["reason"], "confidence": ai["confidence"], "agrees": best is first}
+            note = {"reason": ai["reason"], "confidence": ai["confidence"], "agrees": best is first, "by": ai.get("by") or "Groq"}
             if best is not first:
                 note["was"] = f'{words.say(first["label"], first["home"], first["away"], first, sport == "bb")} at {first["odds"]:.2f}'
         chosen.append(best)
@@ -236,7 +251,7 @@ def today_page():
         if x["eid"] in waiting_games:
             x.update(state="ai", words="the AI found nothing usable online yet, or has not reviewed it")
     step = request.args.get("step")
-    step = int(step) if step in ("1", "2", "3") else (1 if not flow["n"] else 3 if (flow["ready"] or cards or passed) else 2)
+    step = int(step) if step in ("1", "2", "3") else (1 if not flow["n"] else 3 if (flow["ready"] or cards or passed or undecided) else 2)
     if step == 2 and not flow["n"]:
         step = 1
     combo = None
@@ -249,15 +264,15 @@ def today_page():
     summary = {"picks": len(cards), "worth": sum(c["worth"] for c in cards), "left_out": len(passed),
                "agreed": sum(1 for c in cards if c["ai"] and c["ai"].get("agrees")),
                "swapped": sum(1 for c in cards if c["ai"] and c["ai"].get("was")),
-               "unreviewed": sum(1 for c in cards if c["ai"] and c["ai"].get("unreviewed"))}
+               "both": sum(1 for v in verdicts.values() if " and " in (v.get("by") or "")), "reviewed": len(verdicts)}
     record.remember(con, [c for c in chosen if c.get("family") in choice.SETTLED], sport, now)
     shown = [(c["event_id"], c["match"]) for c in cards][:40]
     leagues = [l for l in store.imported_leagues(con, sport_id="sr:sport:2" if sport == "bb" else "sr:sport:1") if (l["last"] or 0) >= now]
     return render_template(
         "simple/picks.html", cards=cards, sport=sport, mode=mode, days=days, date_val=date_val, day_names=DAYS, modes=today.MODES,
         flow=flow, step=step, f=f, markets=choice.MARKETS[sport], dirs=choice.DIRS, leagues=leagues, combo=combo, more=more,
-        cover_n=ready, passed=passed, summary=summary, ai_note=ai_note, ai_on=llm.active(con), n_games=len(games),
-        refused=choice.refused(games, f) if not cards and not passed else (0, None), n_empty=ready - len(plan) - more, proof=edge.proven(con), proof_needed=edge.PROOF_NEEDED,
+        cover_n=ready, passed=passed, undecided=undecided, reviewing=reviewing, summary=summary, ai_note=ai_note, ai_on=ai_on, n_games=len(games),
+        refused=choice.refused(games, f) if not cards and not passed and not undecided else (0, None), n_empty=ready - len(plan) - more, proof=edge.proven(con), proof_needed=edge.PROOF_NEEDED,
         oldest=min(saved) if saved else None, held=gate.held_text(held), refresh=snippets.events_snippet(shown) if shown else None)
 
 
