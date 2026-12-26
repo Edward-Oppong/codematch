@@ -125,6 +125,8 @@ def ai_lookup():
 def today_page():
     con = get_db()
     sport, mode, days, date_val = _choices(con)
+    if "days" not in request.args and not date_val:
+        days = "today"  # Today is only today's games; other days are on the Every market tab
     start_ms, end_ms = _window(days, date_val)
     now = now_ms()
     games = today.games_with_candidates(con, sport, max(start_ms, now), end_ms, today.settled_calibration(con))

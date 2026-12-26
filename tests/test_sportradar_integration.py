@@ -368,7 +368,7 @@ def test_bookmarklet_v4_and_sidebar_links(tmp_path):
     resp = client.get("/leagues/")
     assert resp.status_code == 200
     html = resp.data.decode("utf-8")
-    assert "Value Singles" in html
+    assert "Every market" in html
     assert "Football</a>" in html and "Basketball</a>" in html
     assert "No Unders (Overs, DC &amp; 1X2)" in html
 
