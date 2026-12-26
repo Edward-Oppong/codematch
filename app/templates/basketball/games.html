@@ -29,7 +29,6 @@
    note=("Only the first 40 are included; narrow the dates for the rest. " if n_partial > 40 else "") ~ "One game every 1.5 seconds.") }}{% endif %}
 
 {% if games %}
-<div class="toolbar">{{ m.stats_button("bb") }}</div>
 <div class="scroll"><table>
 <tr><th>Tip-off<th>Game<th>League<th>Markets<th>Result<th>Odds imported</tr>
 {% for g in games %}<tr class="{{ 'past' if (g.start_ms or 0) < now_ms() }}">

@@ -102,11 +102,11 @@
 </nav>
 {% endmacro %}
 
-{% macro leagues_soon_button(days='2') %}
+{% macro leagues_soon_button(days='2', main=false) %}
 <form class="fetch leagues-soon" onsubmit="return false">
   <input type="hidden" name="days" value="{{ days }}">
-  <button type="button" class="secondary" data-cm-queue="{{ url_for('leagues.queue_soon') }}" data-label="Leagues playing soon">Fetch only leagues with games in the next {{ days }} days</button>
-  <span class="cm-status muted small" aria-live="polite">Brings fixtures only, no stats. Leagues whose saved games are out of date are checked too. Then tick the games you want on Games and get their stats.</span>
+  <button type="button"{% if not main %} class="secondary"{% endif %} data-cm-queue="{{ url_for('leagues.queue_soon') }}" data-label="Leagues playing soon">Fetch only leagues with games in the next {{ days }} days</button>
+  <span class="cm-status muted small" aria-live="polite">Brings the fixtures only. You choose the games next.</span>
 </form>
 {% endmacro %}
 
@@ -118,8 +118,8 @@
 {% endmacro %}
 
 {% macro tick_stats_button(label="Get stats for the ticked games") %}
-<button type="button" class="secondary" data-cm-queue="{{ url_for('bridge.stats_games') }}" data-label="Stats for ticked games">{{ label }}</button>
-<span class="cm-status muted small" aria-live="polite">Open a match's Statistics tab on SportyBet first, then click CodeMatch there. Up to 30 games at a time.</span>
+<button type="button" data-cm-queue="{{ url_for('bridge.stats_games') }}" data-label="Stats for ticked games">{{ label }}</button>
+<span class="cm-status muted small" aria-live="polite">Up to 30 games at a time. A match page opens on SportyBet: tap its Statistics tab, then click CodeMatch.</span>
 {% endmacro %}
 
 {% macro stats_button(sport='all', days='3', date='') %}

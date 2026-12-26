@@ -178,3 +178,10 @@ restarted with `run.py` (`bridge.start_clean`). A SportyBet tab that is still se
 ignored: nothing is saved and it is given no further requests. Saved games, stats and results are never touched.
 Under gunicorn the start does not clear anything, because workers restart by themselves; use Reset fetch there.
 
+## The way through the app
+
+Today (`simple.today_page`) is one page with three steps: get the games, choose games and get their stats, picks. The
+step to do next is open (`step`, from `_flow`), the others show one line. A games fetch ends on step 2 and a stats fetch on
+step 3 (`redirect_to` in `bridge.status`). `bridge.stats_games` opens the match page of a ticked game when there is no
+stats pass, so one click on its Statistics tab gives the pass and the stats. If that click came too early, the page
+keeps watching, and the next click is followed through `after`.
