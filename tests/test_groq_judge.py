@@ -197,7 +197,8 @@ def test_picks_show_groq_or_not_reviewed(client, app, loaded, monkeypatch):
         raise llm.LLMError("Groq could not be reached")
     monkeypatch.setattr(llm, "_call", boom)
     _save(app, groq_model="other2")
-    assert "Not reviewed by Groq" in client.get("/quick").get_data(as_text=True)
+    html = client.get("/quick").get_data(as_text=True)
+    assert "could not be reviewed" in html and "Groq could not be reached" in html and '<article class="pick' not in html
     assert client.get("/quick?sport=bb").status_code == 200
     assert client.get("/codes/fixtures").status_code == 200
 

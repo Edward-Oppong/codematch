@@ -1,11 +1,12 @@
 """The right hand panel: what the app is doing now (fetching, stats, Groq, web lookups), as JSON, and the background review."""
+import logging
 import threading
 import time
 
 from flask import Blueprint, current_app, jsonify, redirect, request, url_for
 
 from .. import store
-from ..analysis import activity, choice, llm, today
+from ..analysis import activity, choice, council, llm, review, today
 from ..db import connect, get_db
 
 bp = Blueprint("activity", __name__)
@@ -54,7 +55,7 @@ def _resume_after_rest(con):
     """When Groq's rest is over, review the games it had to leave, once. The panel asks for the feed every few
     seconds while it is open, so the retry happens without anyone pressing anything."""
     st = store.settings(con)
-    if not st.get("groq_retry_pending") or llm.paused_until(con) or not llm.active(con) or activity.running(con, "groq"):
+    if not st.get("groq_retry_pending") or llm.paused_until(con) or not llm.active(con) or _STATE["now"] or activity.running(con, "groq"):
         return
     store.save_settings(con, groq_retry_pending=False)
     review_after_fetch(current_app._get_current_object(), con)
@@ -77,63 +78,117 @@ def feed():
         cover=st.get("last_cover"), now=int(time.time()), stats_pass=_stats_pass(con))
 
 
-def warm(db_path, sport, mode, start_ms, end_ms):
-    """Review every upcoming game of one sport and save the answers, so the pages open already reviewed."""
+def warm(db_path, sport, mode, start_ms, end_ms, f=None, wait=False, progress=None):
+    """Have every game of one sport decided and the answers saved. Returns why some are undecided, or None."""
     from . import simple
     con = connect(db_path)
-    if llm.paused_until(con):
+    if llm.paused_until(con) and not wait and not council.active(con):
         con.close()
-        return
-    aid = activity.start(con, "groq", "Reviewing every game", f"{'Basketball' if sport == 'bb' else 'Football'}, {mode}")
+        return "Groq's free limit is used up for now."
+    aid = activity.start(con, "groq", "Reviewing every game", f"{'Basketball' if sport == 'bb' else 'Football'}")
     try:
-        f = simple.filters_for(con, sport)
+        f = f or simple.filters_for(con, sport)
         games = today.games_with_candidates(con, sport, start_ms, end_ms, today.settled_calibration(con),
                                             families=choice.FAMILIES[sport], tids=f["tid"])
         plan, _ = choice.plan(games, mode, f)
         facts = [simple._facts(con, g, short, sport == "bb") for g, short in plan]
         simple._with_research(con, facts, rounds=6)
-        verdicts, note = llm.judge(con, facts, mode)
+        verdicts, note = review.complete(con, facts, mode, wait=wait, progress=progress)
         left = sum(1 for v in verdicts.values() if v["choice"] is None)
-        activity.finish(con, aid, "error" if (note and not verdicts) else "done",
-                        f"{len(facts)} games looked at, {len(verdicts)} decided, {left} left out" + (f". {note}" if note else ""))
-    except Exception as e:                       # the panel shows the failure; the page still works on the plain rules
+        undecided = len(facts) - len(verdicts)
+        activity.finish(con, aid, "error" if undecided else "done",
+                        f"{len(verdicts)} of {len(facts)} games decided, {left} left out" + (f". {note}" if note else ""))
+        return note if undecided else None
+    except Exception as e:                       # the panel shows the failure; undecided games stay undecided
+        logging.getLogger("codematch").exception("Review failed")
         activity.finish(con, aid, "error", f"Stopped: {type(e).__name__}")
+        return "The review stopped because of a fault in the app."
     finally:
         con.close()
 
 
+# One review at a time in this process. A newer request (other filters, say) goes next; what is done is saved either way.
+_LOCK = threading.Lock()
+_STATE = {"want": [], "now": None, "done": 0, "total": 0, "last": {}}
+AGAIN_S = 180           # after a review that could not finish, a page load does not start the same one again this soon
+
+
+def _name(job):
+    return repr((job["sport"], job["mode"], sorted((job["f"] or {}).items(), key=str)))
+
+
+def _work(db_path):
+    def progress(done, total):
+        _STATE.update(done=done, total=total)
+    while True:
+        with _LOCK:
+            if not _STATE["want"]:
+                _STATE["now"] = None
+                return
+            job = _STATE["want"].pop(0)
+            _STATE.update(now=_name(job), done=0, total=0)
+        note = warm(db_path, job["sport"], job["mode"], job["start"], job["end"], job["f"], wait=True, progress=progress)
+        _STATE["last"][_name(job)] = (time.time(), note)
+
+
+def request_review(app, jobs, again=False):
+    """Queue reviews [{sport, mode, start, end, f}] and start working if nothing is running. True when one is under way."""
+    with _LOCK:
+        fresh = []
+        for job in jobs:
+            t, note = _STATE["last"].get(_name(job), (0, None))
+            if _name(job) == _STATE["now"] or (note and not again and time.time() - t < AGAIN_S):
+                continue
+            fresh.append(job)
+        names = {_name(j) for j in fresh}
+        _STATE["want"] = (fresh + [j for j in _STATE["want"] if _name(j) not in names])[:4]
+        if _STATE["now"] is None and _STATE["want"]:
+            _STATE["now"] = "starting"
+            threading.Thread(target=_work, args=(app.config["DB_PATH"],), daemon=True).start()
+        return _STATE["now"] is not None
+
+
+def why_undecided(job):
+    return _STATE["last"].get(_name(job), (0, None))[1]
+
+
+@bp.get("/review/status")
+def review_status():
+    con = get_db()
+    return jsonify(running=_STATE["now"] is not None, done=_STATE["done"], total=_STATE["total"],
+                   paused_until=int(llm.paused_until(con)) or None)
+
+
 def review_after_fetch(app, con):
-    """When a fetch finishes, review the next three days of both sports in the background, so Today opens already
-    reviewed. Does nothing without a working Groq setup, or while a review is already running."""
+    """When a fetch finishes, have the next three days of both sports decided in the background, so the page opens
+    already reviewed. Does nothing without a working Groq setup."""
     from . import now_ms, simple
-    if not llm.active(con) or activity.running(con, "groq") or llm.paused_until(con):
+    if not llm.active(con):
         return False
     mode = store.settings(con).get("mode", "safe")
     start_ms, end_ms = simple._window("3", "")
-    jobs = [(app.config["DB_PATH"], sp, mode, max(start_ms, now_ms()), end_ms) for sp in ("fb", "bb")]
-
-    def both():
-        for a in jobs:
-            warm(*a)
+    jobs = [{"sport": sp, "mode": mode, "start": max(start_ms, now_ms()), "end": end_ms, "f": simple.filters_for(con, sp)} for sp in ("fb", "bb")]
     if app.config.get("TESTING"):
-        both()
-    else:
-        threading.Thread(target=both, daemon=True).start()
-    return True
+        if activity.running(con, "groq") or llm.paused_until(con):
+            return False
+        for j in jobs:
+            warm(app.config["DB_PATH"], j["sport"], j["mode"], j["start"], j["end"], j["f"])
+        return True
+    return request_review(app, jobs)
 
 
 @bp.post("/review/start")
 def review_start():
+    """Try again, pressed by the person."""
     from . import now_ms, simple
     con = get_db()
-    sport, mode, days, date_val = simple._choices(con)
-    back = url_for("simple.today_page", sport=sport, mode=mode, days=days, date=date_val or None)
-    if not llm.active(con) or activity.running(con, "groq") or llm.paused_until(con):
-        return redirect(back)
-    start_ms, end_ms = simple._window(days, date_val)
-    args = (current_app.config["DB_PATH"], sport, mode, max(start_ms, now_ms()), end_ms)
-    if current_app.config.get("TESTING"):
-        warm(*args)
-    else:
-        threading.Thread(target=warm, args=args, daemon=True).start()
-    return redirect(back)
+    sport, mode, _, date_val = simple._choices(con)
+    f = simple.filters_for(con, sport)
+    start_ms, end_ms = simple._window("custom" if date_val else f["days"], date_val)
+    job = {"sport": sport, "mode": mode, "start": max(start_ms, now_ms()), "end": end_ms, "f": f}
+    if llm.active(con):
+        if current_app.config.get("TESTING"):
+            warm(current_app.config["DB_PATH"], sport, mode, job["start"], end_ms, f)
+        else:
+            request_review(current_app._get_current_object(), [job], again=True)
+    return redirect(url_for("simple.today_page", sport=sport, mode=mode, date=date_val or None))

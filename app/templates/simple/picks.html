@@ -70,11 +70,17 @@
       <span class="chip agree"><b>{{ summary.agreed }}</b> agreed</span>
       <span class="chip swap"><b>{{ summary.swapped }}</b> swapped for better</span>
       <span class="chip out"><b>{{ summary.left_out }}</b> left out</span>
-      {% if summary.unreviewed %}<span class="chip unrev"><b>{{ summary.unreviewed }}</b> not reviewed</span>{% endif %}
-    </div>{% if summary.unreviewed %}
-    <form method="post" action="{{ url_for('activity.review_start', sport=sport, mode=mode, days=days, date=date_val or None) }}">
-      <button type="submit" class="secondary small">Review the rest in the background</button> <span class="muted small">Reload when the Activity panel says it is done.</span></form>{% endif %}
+    </div>
+    <p class="small muted">Every pick below was decided by a supervisor: {{ summary.both }} by both, {{ summary.reviewed - summary.both }} by one.</p>
     {% else %}<p class="small">The supervisors are off, so these are the program's own picks. Add a Groq key in <a href="{{ url_for('imports.index') }}#groq">Settings</a> to have every pick checked.</p>{% endif %}
+  </section>
+  {% endif %}
+  {% if undecided %}
+  <section class="msg{{ ' err' if not reviewing }}" id="undecided"{% if reviewing %} data-review="{{ url_for('activity.review_status') }}"{% endif %}>
+    {% if reviewing %}<b>The supervisors are reviewing {{ undecided|length }} more game{{ 's' if undecided|length != 1 }}.</b> <span id="review-count" aria-live="polite"></span> They appear here when decided.
+    {% else %}<b>{{ undecided|length }} game{{ 's' if undecided|length != 1 }} could not be reviewed, so {{ 'they are' if undecided|length != 1 else 'it is' }} not shown as {{ 'picks' if undecided|length != 1 else 'a pick' }}.</b> {{ ai_note or '' }}
+    <form method="post" action="{{ url_for('activity.review_start', sport=sport, mode=mode, date=date_val or None) }}"><button class="secondary small">Review them again</button></form>{% endif %}
+    <details class="small"><summary>Which games?</summary><p>{{ undecided|join(', ') }}</p></details>
   </section>
   {% endif %}
   {% if refresh %}
@@ -101,6 +107,7 @@
     {% if held %}<p class="muted small">Held back before showing: {{ held }}.</p>{% endif %}
     {{ m.make_bar() }}
   </form>
+  {% elif undecided %}
   {% elif not flow.n and not n_games %}<p class="muted">Your picks appear here after steps 1 and 2.</p>
   {% elif passed %}<p><b>The supervisors left out every pick inside your filters.</b> Their reasons are below. Widen the filters to give them more to choose from.</p>
   {% elif not n_games %}<p><b>No games in the time you chose.</b> Choose more days.</p>
@@ -109,7 +116,7 @@
   {% else %}<p><b>Nothing fits your filters.</b> {{ cover_n }} game{{ 's' if cover_n != 1 }} with stats {{ 'were' if cover_n != 1 else 'was' }} checked. Widen the odds, choose all markets, or lower the chance. <a href="{{ url_for('simple.today_page', sport=sport, mode='value', f=1, days='3') }}">Clear filters</a></p>{% endif %}
   {% if passed %}<details class="muted small"><summary>The supervisors left out {{ passed|length }} game{{ 's' if passed|length != 1 }}</summary>
     {% for p in passed %}<p>{{ p.match }}: {{ p.reason or 'no reason given' }}</p>{% endfor %}</details>{% endif %}
-  {% if ai_note %}<p class="muted small">{{ ai_note }}</p>{% endif %}
+  {% if ai_note and not undecided %}<p class="muted small">{{ ai_note }}</p>{% endif %}
 </section>
 <script>
 (function () {
@@ -123,6 +130,23 @@
     count();
   }));
   count();
+})();
+</script>
+<script>
+(function () {
+  const box = document.querySelector("[data-review]"); if (!box) return;
+  const out = document.getElementById("review-count");
+  const look = async () => {
+    let s; try { s = await (await fetch(box.dataset.review)).json(); } catch (e) { setTimeout(look, 6000); return; }
+    if (!s.running) {
+      if (!document.querySelector("form.picker input[name=sel]:checked")) { location.reload(); return; }
+      out.innerHTML = "Done. <a href='" + location.href + "'>Show them</a> (your ticks are cleared)."; return;
+    }
+    const rest = s.paused_until ? " Groq's free limit is used up; it carries on at " + new Date(s.paused_until * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + "." : "";
+    out.textContent = (s.total ? s.done + " of " + s.total + " done." : "") + rest;
+    setTimeout(look, 3000);
+  };
+  look();
 })();
 </script>
 <script>

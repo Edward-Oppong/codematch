@@ -276,9 +276,10 @@ def _never_raise(empty):
 
 
 @_never_raise(dict)
-def judge(con, games, mode, task="pick"):
+def judge(con, games, mode, task="pick", final=False):
     """({game id: {choice (0-based option or None), reason, confidence}}, note).
     games: [{id, match, tournament, kickoff, basis, options: [{say, odds, chance, ...}]}].
+    final: a readable but unsure answer counts as leaving the program's pick in place, instead of as no answer.
     note is None when all is well, otherwise one line saying why the built-in rules were used."""
     cfg = config(con)
     if not (cfg["key"] and cfg["on"]) or not games:
@@ -322,7 +323,9 @@ def judge(con, games, mode, task="pick"):
         chunk_verdicts = {}
         for g in chunk:
             v = _clean(by_id.get(str(g["id"])), len(g["options"]))
-            v = _trust_rules(v, g, mode) if v else None
+            raw, v = v, _trust_rules(v, g, mode) if v else None
+            if v is None and raw is not None and final:
+                v = {"choice": 0, "confidence": "low", "reason": "The supervisor was unsure but named no warning, so the program's pick stands."}
             if v is not None:
                 chunk_verdicts[g["id"]] = (g, v)
         passes = [i for i, (g, v) in chunk_verdicts.items() if v["choice"] is None]
