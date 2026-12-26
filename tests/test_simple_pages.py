@@ -137,10 +137,10 @@ def test_football_fetch_also_queues_basketball_leagues(client, app, loaded):
 def test_today_shows_three_steps_and_games_has_one_stats_row(client):
     """v38 layout: Today lists the steps in order; Games puts its stats button next to the table, not above the title."""
     html = client.get("/quick?days=3").get_data(as_text=True)
-    a, b, c = html.index("Get the games"), html.index("Get the stats"), html.index("Pick and make a code")
+    a, b, c = html.index("Get the games"), html.index("Choose games and get the stats"), html.index("Your picks")
     assert a < b < c
     g = client.get("/games/").get_data(as_text=True)
-    assert g.index("<h1>Games</h1>") < g.index("Get stats for these games") if "Get stats for these games" in g else True
+    assert "Get stats for these games" not in g
 
 
 def test_today_and_every_market_share_one_tab_bar(client):
@@ -153,6 +153,6 @@ def test_today_and_every_market_share_one_tab_bar(client):
 def test_today_defaults_to_today_only_and_has_no_date_switches(client, loaded):
     """Today is only today's games. Date filtering lives on the Every market tab."""
     html = client.get("/quick").get_data(as_text=True)
-    assert "Games kicking off today" in html
+    assert "Your picks" in html and 'aria-current="true">Today</a>' in html
     assert 'type="date"' not in html and "7 days" not in html
     assert "Next 7 days" in client.get("/leagues/singles").get_data(as_text=True)

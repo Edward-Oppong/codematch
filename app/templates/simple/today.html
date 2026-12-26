@@ -9,13 +9,51 @@
 {% set keep = {'sport': sport, 'mode': mode, 'days': days} %}
 <div class="switches">
   {{ s.switch('sport', [('fb', 'Football'), ('bb', 'Basketball')], sport, keep) }}
-  {{ s.switch('mode', modes.items()|list, mode, keep) }}
 </div>
-<p class="small muted">Games kicking off today. For another day, or to filter by date, use <a href="{{ url_for('basketball.singles' if sport == 'bb' else 'leagues.singles') }}">Every market</a>.</p>
-<div class="q-rule-banner">
-  <span><span class="q-rule-label">Note</span> &nbsp;{{ {'safe': 'Safer picks win more often and pay less.', 'pays': 'These pay more and lose more often.', 'value': 'Only picks where our estimate beats the price by more than our own possible error.'}[mode] }} Chances are SportyBet's own; every bet carries margin.</span>
-  <span class="small">{{ 'Groq is reviewing these picks. ' if ai_on else '' }}<a href="{{ url_for('leagues.index', mode='screen') }}">Choose the bet, find the teams</a></span>
+{% set aiq = request.args.get('ai') %}
+{% if aiq == 'on' %}<p class="msg">The AI will look up those games online. Picks appear below when it finds something usable.</p>
+{% elif aiq == 'off' %}<p class="msg err">Turn Groq on with a key, and allow web lookup, in Settings first.</p>
+{% elif aiq == 'none' %}<p class="msg err">Tick at least one game first.</p>{% endif %}
+
+<details class="card flow{{ ' now' if step == 1 }}{{ ' done' if flow.n }}"{{ ' open' if step == 1 }}>
+  <summary><span class="n">{{ '✓' if flow.n else '1' }}</span> <b>Get the games</b>
+    <span class="muted small">{% if flow.n %}{{ flow.n }} game{{ 's' if flow.n != 1 }} in the next 3 days, updated {{ flow.saved_at|ago }}{% else %}No upcoming games yet{% endif %}</span></summary>
+  {{ m.leagues_soon_button("2", step == 1) }}
+  <p class="small muted">Want other leagues? <a href="{{ url_for('basketball.index' if sport == 'bb' else 'leagues.index') }}#get-leagues">Choose them yourself</a>.</p>
+  {{ m.reset_fetch_button() }}
+</details>
+
+<details class="card flow{{ ' now' if step == 2 }}{{ ' done' if flow.ready }}"{{ ' open' if step == 2 }}>
+  <summary><span class="n">{{ '✓' if flow.ready else '2' }}</span> <b>Choose games and get the stats</b>
+    <span class="muted small">{% if not flow.n %}After step 1{% elif flow.ready %}Stats in for {{ flow.ready }} of {{ flow.n }}{% if flow.need_stats and flow.waiting %}. Waiting for stats: {{ flow.waiting }}{% endif %}{% elif flow.need_stats %}Waiting for stats: {{ flow.waiting }} game{{ 's' if flow.waiting != 1 }}{% else %}No stats yet{% endif %}</span></summary>
+  {% if flow.games %}
+  <form class="fetch stats-games" method="post" id="flow-games">
+    <div class="flow-tools"><input type="search" data-filter="#flow-games li" placeholder="Find a team or league" aria-label="Find a team or league">
+      <button type="button" class="secondary small" data-flow-tick="today">Tick today</button>
+      <button type="button" class="secondary small" data-flow-tick="none">Untick all</button>
+      <span class="muted small" id="flow-count" aria-live="polite"></span> <span class="picker-count muted small"></span></div>
+    <ul class="plain flow-list">{% for w in flow.games %}<li data-text="{{ w.name }} {{ w.league }}"><label><input type="checkbox" name="eid" value="{{ w.eid }}"{{ ' data-today' if w.today }}{{ ' checked' if w.tick }}{{ ' disabled' if w.state == 'none' and not ai_on }}{{ ' data-none' if w.state == 'none' }}> <span><b>{{ w.name }}</b><small class="muted">{{ w.start_ms|kickoff }} · {{ w.league }}{% if w.state != 'not asked' %} · {{ w.words }}{% endif %}</small></span></label></li>{% endfor %}</ul>
+    {% if flow.more %}<p class="muted small">{{ flow.more }} later games are not listed here. Find them on <a href="{{ url_for('games.index') }}">Games</a>.</p>{% endif %}
+    <div class="flow-go">
+    {{ m.tick_stats_button() }}</div>
+    <details class="small"><summary>A game has no stats?</summary>
+    <p><button type="submit" formaction="{{ url_for('simple.ai_lookup') }}" class="secondary">Let the AI look up the ticked games online instead</button></p>
+    <p class="muted">The AI reads what it can find online and decides from that and the prices. Those picks are marked "No stats", and a game with nothing usable found stays out.</p></details>
+  </form>
+  {% elif flow.n %}<p class="muted">Every game in the next 3 days has its stats.</p>
+  {% else %}<p class="muted">Get the games first.</p>{% endif %}
+</details>
+
+<section class="card flow{{ ' now' if step == 3 }}">
+  <h3><span class="n">3</span> Your picks</h3>
+  <div class="switches">{{ s.switch('mode', modes.items()|list, mode, keep) }}
+    {{ s.switch('days', [('today', 'Today'), ('3', 'Next 3 days')], days, {'sport': sport, 'mode': mode}) }}</div>
+{% if refresh %}
+<div class="fetch refresh">
+  <button type="button" class="secondary" data-cm-job='{{ refresh.requests|tojson }}' data-label="Refresh odds">Refresh odds</button>
+  <span class="cm-status muted small" aria-live="polite">Updated {{ oldest|ago }}</span>
 </div>
+{% endif %}
 
 {% if ai_on or cards %}
 <section class="board" aria-label="Decision summary">
@@ -30,38 +68,6 @@
   <form method="post" action="{{ url_for('activity.review_start', sport=sport, mode=mode, days=days, date=date_val or None) }}">
     <button type="submit" class="secondary">Review every game in the background</button>
     <span class="muted small">Progress shows in the Activity panel. Reload when it finishes.</span></form>{% endif %}
-</section>
-{% endif %}
-{% if refresh %}
-<div class="fetch refresh">
-  <button type="button" class="secondary" data-cm-job='{{ refresh.requests|tojson }}' data-label="Refresh odds">Refresh odds</button>
-  <span class="cm-status muted small" aria-live="polite">Updated {{ oldest|ago }}</span>
-</div>
-{% endif %}
-
-<section class="card steps" aria-label="Steps">
-<div class="step"><h3><span class="n">1</span> Get the games</h3>
-{{ m.reset_fetch_button() }}
-{{ m.leagues_soon_button("2") }}</div>
-<div class="step"><h3><span class="n">2</span> Get the stats</h3>
-{{ m.stats_button(sport, "3" if mode == "value" and days == "today" else days, date_val or "") }}</div>
-<div class="step"><h3><span class="n">3</span> Pick and make a code</h3>
-<p class="small muted">The picks appear below. Tick the ones you want, then make the booking code.</p></div>
-</section>
-{% set aiq = request.args.get('ai') %}
-{% if aiq == 'on' %}<p class="msg">The AI will look up those games online. Picks appear below when it finds something usable.</p>
-{% elif aiq == 'off' %}<p class="msg err">Turn Groq on with a key, and allow web lookup, in Settings first.</p>
-{% elif aiq == 'none' %}<p class="msg err">Tick at least one game first.</p>{% endif %}
-{% if waiting %}
-<section class="card waiting-stats">
-  <h3>Waiting for stats: {{ waiting|length }} game{{ 's' if waiting|length != 1 }}</h3>
-  <p class="small">Groq and the rules only decide a game once its team stats are in, so these are not picked yet. Tick the games you want, open any match on SportyBet, tap its Statistics tab, click CodeMatch there, then press the button below. Stats are fetched only for the games you tick.</p>
-  <form class="fetch stats-games" method="post">
-    <ul class="plain">{% for w in waiting_games %}<li><label><input type="checkbox" name="eid" value="{{ w.eid }}"{{ ' checked' if w.state in ('not asked', 'asked', 'old') and loop.index <= 30 }}{{ ' disabled' if w.state == 'none' }}> {{ w.name }}</label> <small class="muted">{{ w.words }}</small></li>{% endfor %}</ul>
-    {{ m.tick_stats_button() }}
-    <p class="small" style="margin-top:10px"><button type="submit" formaction="{{ url_for('simple.ai_lookup') }}" class="secondary">Let the AI look up the ticked games online instead</button>
-    <span class="muted">For games Sportradar has no stats for. The AI reads what it can find online and decides from that and the prices. These picks are marked "No stats", and a game with nothing usable found stays out.</span></p>
-  </form>
 </section>
 {% endif %}
 {% if mode != 'value' and worth %}
@@ -98,14 +104,27 @@
 </section>
 {% elif n_games %}
 <p>No game has a pick we'd suggest in this setting. Try {{ 'Pays more' if mode == 'safe' else 'Safer' }} or more days.</p>
+{% elif flow.n %}
+<p>No game left today. {% if flow.ready %}<a href="{{ url_for('simple.today_page', sport=sport, mode=mode, days='3') }}">Show the next 3 days</a>.{% else %}Get stats for the coming games in step 2.{% endif %}</p>
 {% else %}
-<div class="q-box">
-  <p><b>No upcoming games yet.</b></p>
-  <p class="muted">Add the leagues you follow and fetch their games.</p>
-  <p><a class="button" href="{{ url_for('leagues.index', sport=sport) }}">Add leagues</a></p>
-</div>
+<p class="muted">Your picks appear here after steps 1 and 2.</p>
 {% endif %}
 {% if passed %}<details class="muted small"><summary>Groq left out {{ passed|length }} game{{ 's' if passed|length != 1 }}</summary>
     {% for p in passed %}<p>{{ p.match }}: {{ p.reason or 'no reason given' }}</p>{% endfor %}</details>{% endif %}
 {% if ai_note %}<p class="muted small">{{ ai_note }}</p>{% endif %}
+</section>
+<script>
+(function () {
+  const f = document.getElementById("flow-games"); if (!f) return;
+  const boxes = [...f.querySelectorAll("input[name=eid]")], out = document.getElementById("flow-count"), MAX = 30;
+  const count = () => { const n = boxes.filter(b => b.checked).length; out.textContent = n + " ticked" + (n > MAX ? ". Only the first " + MAX + " are fetched." : ""); };
+  f.addEventListener("change", count);
+  f.querySelectorAll("[data-flow-tick]").forEach(b => b.addEventListener("click", () => {
+    let n = 0;
+    boxes.forEach(i => { i.checked = b.dataset.flowTick === "today" && i.hasAttribute("data-today") && !i.hasAttribute("data-none") && !i.disabled && n < MAX; n += i.checked; });
+    count();
+  }));
+  count();
+})();
+</script>
 {% endblock %}

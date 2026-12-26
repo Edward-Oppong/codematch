@@ -476,7 +476,7 @@ def test_bridge_key_pinned_proxyfix_and_basketball_redirect(app, client, monkeyp
     assert "https%3A%2F%2Flocalhost%2F" in html or "https://localhost" in html or "https%3A//localhost" in html
     assert "Env-pinned key active" in html
 
-    # 2. Basketball queue redirects to /basketball/singles when done
+    # 2. Basketball queue goes on to choosing games when done
     q = client.post("/basketball/queue", data={"tid": "sr:tournament:132"}).get_json()
     with app.app_context():
         j = bridge._job(get_db())
@@ -484,7 +484,7 @@ def test_bridge_key_pinned_proxyfix_and_basketball_redirect(app, client, monkeyp
         j["status"] = "done"
         bridge._save(get_db(), j)
     st = client.get(f"/bridge/status?job={q['id']}").get_json()
-    assert st["redirect_to"] == "/basketball/singles"
+    assert st["redirect_to"] == "/quick?sport=bb&step=2"
 
 
 def test_mixed_football_basketball_combo_booking_code(client, arsenal):

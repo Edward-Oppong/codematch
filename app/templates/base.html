@@ -296,7 +296,7 @@
       return;
     }
     const tabBlocked = !tab || tab.closed || typeof tab.closed === "undefined";
-    const targetUrl = btn.dataset.cmUrl || "https://www.sportybet.com/gh/";
+    const targetUrl = job.url || btn.dataset.cmUrl || "https://www.sportybet.com/gh/";
     if (tab && !tabBlocked) {
       try { tab.location = targetUrl; } catch (e) {}
     }
@@ -310,10 +310,11 @@
       }
       const weighed = (job.notes || []).length ? `<div style="margin-bottom:6px;color:var(--med);font-size:12px;">${(job.notes || []).map(esc).join("<br>")}</div>` : "";
       out.innerHTML = `${weighed}<div class="cm-callout" style="margin-top:8px; padding:10px 14px; background:var(--surface); border:1px solid var(--accent); border-radius:var(--r-md); font-size:13px; line-height:1.5;">
-        <div style="font-weight:700; color:var(--accent); font-size:14px; margin-bottom:4px;">🚀 Ready — Step 2 of 2</div>
-        <div>1. Go to the SportyBet tab: ${tabBlocked ? '<a href="https://www.sportybet.com/gh/" target="_blank" style="font-weight:700; color:var(--accent);">Open SportyBet here &rarr;</a> (pop-up was blocked)' : '<b>SportyBet tab is open</b>'}</div>
-        <div>2. Click <b>CodeMatch</b> in your browser bookmarks bar there.</div>
-        <div>3. The data transfers here automatically.</div>
+        <div style="font-weight:700; color:var(--accent); font-size:14px; margin-bottom:4px;">Now on the SportyBet tab</div>
+        ${tabBlocked ? `<div>Your browser blocked the new tab. <a href="${targetUrl}" target="cm-sportybet" style="font-weight:700; color:var(--accent);">Open SportyBet here</a></div>` : ""}
+        ${job.need_pass ? "<div>1. Tap <b>Statistics</b> on the match page and wait for it to show.</div><div>2. Click <b>CodeMatch</b> in your bookmarks bar.</div>"
+                        : "<div>Click <b>CodeMatch</b> in your bookmarks bar.</div>"}
+        <div>Then come back here. This page moves on by itself.</div>
         ${hint}
       </div>`;
     };
@@ -336,12 +337,22 @@
           ⏳ Fetching: ${s.received} of ${s.total} items${srTxt} received...
         </div>`;
       }
+      if (s.status === "done" && s.skipped && !s.check_html) {        // no stats pass: the next click on a Statistics tab gets them
+        btn.disabled = false;
+        out.innerHTML = "<span class='msg err' role='alert' style='display:block'><b>The stats did not come.</b> On SportyBet, open a match, tap <b>Statistics</b>, wait for it to show, then click <b>CodeMatch</b> again. This page is still watching.</span>";
+        if (Date.now() - started < 15 * 60 * 1000) setTimeout(tick, 2000);
+        return;
+      }
       if (s.status === "done") {
         btn.disabled = false;
         const list = (s.msgs || []).slice(-6).map(m => "<li class='" + (m[0] ? "" : "bad") + "'>" + esc(m[1]) + "</li>").join("");
         if (s.check_html) { out.innerHTML = s.check_html; return; }       // a code was made: show what moved
+        if (s.empty) {
+          out.innerHTML = "<span class='msg' role='alert' style='display:block'><b>Sportradar has no stats for the games you ticked.</b> Tick other games, or open \"A game has no stats?\" on Today and let the AI look them up. <a href='" + location.pathname + "?step=2'>Show the list again</a></span>";
+          return;
+        }
         if (s.redirect_to) {
-          out.innerHTML = "<div style='margin-top:8px; padding:10px 14px; background:var(--surface); border:1px solid var(--accent); border-radius:var(--r-md); font-weight:600; color:var(--accent);'>✅ " + esc(s.summary) + " Taking you to Step 2…</div>";
+          out.innerHTML = "<div style='margin-top:8px; padding:10px 14px; background:var(--surface); border:1px solid var(--accent); border-radius:var(--r-md); font-weight:600; color:var(--accent);'>✅ " + esc(s.summary) + " Moving on…</div>";
           setTimeout(() => { location.href = s.redirect_to; }, 1200);
           return;
         }

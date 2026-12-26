@@ -29,7 +29,6 @@
 {% if snippet %}{{ m.snippet(snippet, "Fetch every market for the " ~ ([n_partial, 40]|min) ~ " games below that only have league markets",
    note=("Only the first 40 are included; narrow the dates for the rest. " if n_partial > 40 else "") ~ "One game every 1.5 seconds.") }}{% endif %}
 {% if games %}
-<div class="toolbar">{{ m.stats_button("fb") }}</div>
 <form class="fetch stats-games" onsubmit="return false">
 <div class="scroll"><table>
 <tr><th>Stats<th>Kick-off<th>Game<th>League<th>Markets<th>Result<th>Odds imported</tr>

@@ -322,13 +322,22 @@ def stats_games():
     con.commit()
     if not add:
         return jsonify(error="Those games are not saved. Fetch the league games first."), 400
-    notes = [] if stats_pass_until(con) else [
-        "No stats pass yet. On the SportyBet tab, open any match, tap its Statistics tab, then click CodeMatch there."]
+    need_pass = not stats_pass_until(con)
+    # the match page of a ticked game: its Statistics tab gives the pass, so one click there gets everything
+    rows = [r for r in (con.execute("SELECT event_id, home, away, category, tournament, start_ms, sport_id FROM events "
+                                    "WHERE event_id=?", (e,)).fetchone() for e in eids) if r]
+    from ..sources.sportybet.parse import match_url
+    first = min(rows, key=lambda r: r["start_ms"] or 0)
+    bb = first["sport_id"] == "sr:sport:2"
+    page = match_url({"sport": {"name": "Basketball" if bb else "Football"}}, dict(first)) if need_pass else None
+    from .simple import _window
+    later = any((r["start_ms"] or 0) >= _window("today")[1] for r in rows)
+    back = url_for("simple.today_page", mode="value", **({"sport": "bb"} if bb else {}), **({"days": "3"} if later else {}))
     job = {"id": secrets.token_hex(6), "label": f"Stats for {len(add)} ticked game{'s' if len(add) != 1 else ''}",
            "requests": add, "created": int(time.time()), "status": "waiting", "received": 0, "failed": 0, "msgs": [],
-           "sr_queued": [r["url"] for r in add], "stats_job": True}
+           "sr_queued": [r["url"] for r in add], "stats_job": True, "redirect_to": back}
     _start(con, job)
-    return jsonify(id=job["id"], n=len(add), notes=notes)
+    return jsonify(id=job["id"], n=len(add), url=page, need_pass=need_pass, notes=[])
 
 
 @bp.post("/queue")
@@ -403,7 +412,9 @@ def _stats_catch_up_job(con):
     job = {"id": secrets.token_hex(6), "label": ("Stats left over from the last fetch" if not matches else f"Stats for {len(matches)} games left over from the last fetch"),
            "requests": [{"label": "stats", "url": u, "sr_gismo": True} for u in urls],
            "created": int(time.time()), "status": "fetching", "received": 0, "failed": 0, "msgs": [],
-           "sr_queued": list(urls), "stats_job": True}
+           "sr_queued": list(urls), "stats_job": True, "after": row[0].get("job"), "redirect_to": row[0].get("redirect_to")}
+    if not job["redirect_to"]:
+        job.pop("redirect_to")
     _save(con, job)
     return job
 
@@ -802,7 +813,8 @@ def done():
         return jsonify(summary=STOPPED)
     store.save_settings(con, bridge_used=True)
     if j and stats_skipped(j):                  # keep them, so one click on a match's Statistics tab gets them all
-        store.put_blob(con, "sr_pending", "meta", {"urls": list(j.get("sr_queued") or [])[:300], "ts": int(time.time())})
+        store.put_blob(con, "sr_pending", "meta", {"urls": list(j.get("sr_queued") or [])[:300], "ts": int(time.time()),
+                                                "job": j["id"], "redirect_to": j.get("redirect_to")})
     if j.get("stats_job") and j.get("sr_received"):
         store.save_settings(con, mode="value")          # the trip ends on the picks worth a stake, so those are reviewed first
     from ..analysis import today as today_rules
@@ -865,7 +877,8 @@ def stats_skipped(j):
 def status():
     _from_app()
     j = _job(get_db())
-    if not j or (request.args.get("job") and j["id"] != request.args.get("job")):
+    want = request.args.get("job")
+    if not j or (want and want not in (j["id"], j.get("after"))):
         return jsonify(status="unknown")
     out = dict(
         status=j["status"],
@@ -876,14 +889,16 @@ def status():
         failed=j.get("failed", 0),
         msgs=j["msgs"][-40:],
         summary=summary(j),
+        empty=bool(j.get("stats_job") and j.get("sr_empty") and not j.get("sr_received")),
+        skipped=bool(j.get("stats_job")) and stats_skipped(j),        # the page keeps watching: the next click on a Statistics tab gets them
     )
     if j["status"] == "done" and j.get("check"):
         from flask import render_template
         out["check_html"] = render_template("_odds_check.html", c=odds_check(get_db(), j))
     if j["status"] == "done" and j.get("league_import") and not j.get("check"):
-        out["redirect_to"] = j.get("redirect_to") or url_for("games.index")        # the fixtures, to tick the ones you want
+        out["redirect_to"] = j.get("redirect_to") or url_for("simple.today_page", step=2)        # the fixtures, to tick the ones you want
     if j["status"] == "done" and j.get("stats_job") and j.get("sr_received", 0):
-        out["redirect_to"] = url_for("simple.today_page", mode="value")                              # stats are in: the decisions and stakes
+        out["redirect_to"] = j.get("redirect_to") or url_for("simple.today_page", mode="value")                              # stats are in: the decisions and stakes
     return jsonify(**out)
 
 

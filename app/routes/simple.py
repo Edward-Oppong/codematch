@@ -123,6 +123,37 @@ def ai_lookup():
     return redirect(url_for("simple.today_page", ai="on"))
 
 
+MAX_LISTED = 200
+
+
+def _flow(con, sport, now):
+    """Where the person is on the way to a pick: the games of the next 3 days, which have stats, and which to tick
+    first (today's, or the soonest ones when nothing is left today)."""
+    sid = "sr:sport:2" if sport == "bb" else "sr:sport:1"
+    blocked = store.banned_ids(con)
+    rows = [g for g in store.list_events(con, now, _window("3")[1], sport_id=sid) if g["event_id"] not in blocked]
+    end_today, games, ready = _window("today")[1], [], 0
+    for g in rows:
+        st, state_words = today.stats_state(con, g)
+        if st == "found":
+            ready += 1
+            continue
+        games.append({"eid": g["event_id"], "name": f'{g["home"]} v {g["away"]}', "start_ms": g["start_ms"], "state": st, "words": state_words,
+                      "league": f'{g["category"] or ""} {g["tournament"] or ""}'.strip(), "today": (g["start_ms"] or 0) < end_today})
+    can = [f for f in games if f["state"] in ("not asked", "asked", "old")]
+    first = [f for f in can if f["today"]][:30] or can[:10]
+    for f in first:
+        f["tick"] = True
+    return {"n": len(rows), "ready": ready, "waiting": len(games), "games": games[:MAX_LISTED], "more": max(0, len(games) - MAX_LISTED),
+            "saved_at": max((g["saved_at"] or 0 for g in rows), default=None), "need_stats": today.needs_stats(con),
+            "pass": _stats_pass(con)}
+
+
+def _stats_pass(con):
+    from .bridge import stats_pass_until
+    return bool(stats_pass_until(con))
+
+
 @bp.get("/quick")
 def today_page():
     con = get_db()
@@ -141,6 +172,7 @@ def today_page():
             if ahead or not today.best_available(games):
                 games = wider
         fallback = {} if ahead else today.best_available(games)
+    flow = _flow(con, sport, now)
     other = "pays" if mode == "safe" else "safe"
     worth = sum(1 for _, cands in games if today.choose(cands, "value"))
     near = [{**c, "say": words.say(c["label"], c["home"], c["away"], c, sport == "bb")} for c in today.closest(games)] if mode == "value" else []
@@ -190,6 +222,14 @@ def today_page():
         saved.append(g.get("saved_at") or 0)
         cards.append({**_card(best, sport == "bb"), "tournament": g.get("tournament"), "ai": note,
                       "nostats": bool(g.get("ai_only"))})
+    said = {w["eid"]: w for w in waiting_games}
+    for f in flow["games"]:                       # what this page found out about a game says more than its saved state
+        if f["eid"] in said and said[f["eid"]]["state"] == "ai":
+            f.update(state="ai", words=said[f["eid"]]["words"])
+    step = request.args.get("step")
+    step = int(step) if step in ("1", "2", "3") else (1 if not flow["n"] else 3 if (flow["ready"] or cards or passed) else 2)
+    if step == 2 and not flow["n"]:
+        step = 1
     summary = {"picks": len(cards), "left_out": len(passed),
                "agreed": sum(1 for c in cards if c["ai"] and c["ai"].get("agrees")),
                "swapped": sum(1 for c in cards if c["ai"] and not c["ai"].get("agrees") and not c["ai"].get("unreviewed")),
@@ -199,7 +239,7 @@ def today_page():
     shown = [(c["event_id"], c["match"]) for c in cards][:40]
     return render_template(
         "simple/today.html", cards=cards, sport=sport, mode=mode, days=days, date_val=date_val,
-        day_names=DAYS, modes=today.MODES,
+        day_names=DAYS, modes=today.MODES, flow=flow, step=step,
         other=other, cover_n=sum(1 for g, _ in games if not g.get("waiting_stats")), worth=worth, near=near, ahead=ahead, fallback=bool(fallback), proof=edge.proven(con) if mode == "value" else None, proof_needed=edge.PROOF_NEEDED, skipped=skipped, passed=passed, everything=everything, cover=cover, summary=summary, ai_note=ai_note, ai_on=llm.active(con), n_games=len(games), waiting=waiting, waiting_games=waiting_games, oldest=min(saved) if saved else None, held=gate.held_text(held),
         refresh=snippets.events_snippet(shown) if shown else None)
 

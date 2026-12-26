@@ -703,7 +703,7 @@ def test_games_without_stats_wait_and_are_not_reviewed(client, app, loaded, monk
     html = client.get("/quick?days=3").get_data(as_text=True)
     assert "Waiting for stats" in html and "Statistics tab" in html
     assert not asked                                    # Groq was not asked about games that have no stats yet
-    assert 'class="pick' not in html
+    assert '<article class="pick' not in html
 
 
 def test_switch_off_lets_prices_only_games_through(client, app, loaded):
@@ -733,13 +733,13 @@ def test_games_with_stats_are_reviewed_as_before(client, app, loaded, monkeypatc
     _save(app, groq_key="test-key", groq_on=True, groq_research=False)
     monkeypatch.setattr(llm, "_call", _verdict_all(1, "Fits the price and the stats."))
     html = client.get("/quick?days=3").get_data(as_text=True)
-    assert "Waiting for stats" not in html and "Fits the price and the stats" in html
+    assert 'class="pick' in html and "Fits the price and the stats" in html
 
 
 # ---- one button to get the stats of every upcoming game ----
 
 def test_stats_button_on_the_pages_that_need_stats(client, loaded):
-    for url in ("/quick", "/leagues/singles", "/basketball/singles"):
+    for url in ("/leagues/singles", "/basketball/singles"):
         assert "Get stats for these games" in client.get(url).get_data(as_text=True), url
 
 
@@ -975,7 +975,7 @@ def test_waiting_card_and_games_page_have_tick_boxes(client, loaded):
 def test_today_waiting_card_lets_you_tick_games(client, loaded):
     html = client.get("/quick?days=3").get_data(as_text=True)
     assert "Waiting for stats" in html
-    assert 'name="eid"' in html and "/bridge/stats-games" in html and "stats not asked for yet" in html
+    assert 'name="eid"' in html and "/bridge/stats-games" in html
 
 
 def test_fetch_soon_names_the_next_game_when_none_are_close(client, app, loaded):
@@ -1190,7 +1190,7 @@ def test_a_finished_league_fetch_sends_you_to_the_fixtures_and_stats_to_today(cl
     j = {"id": "j1", "label": "x", "requests": [{"url": "https://www.sportybet.com/a"}], "created": 1, "status": "done",
          "received": 1, "failed": 0, "msgs": [], "league_import": True}
     bridge._save(con, j)
-    assert client.get("/bridge/status?job=j1", headers={"Origin": "http://localhost"}).get_json()["redirect_to"] == "/games/"
+    assert client.get("/bridge/status?job=j1", headers={"Origin": "http://localhost"}).get_json()["redirect_to"] == "/quick?step=2"
     j2 = {**j, "id": "j2", "league_import": False, "stats_job": True, "sr_received": 3}
     bridge._save(con, j2)
     assert client.get("/bridge/status?job=j2", headers={"Origin": "http://localhost"}).get_json()["redirect_to"] == "/quick?mode=value"
