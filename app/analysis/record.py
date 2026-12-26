@@ -1,4 +1,6 @@
 """The track record: every suggestion is written down before kick-off and checked against the final score."""
+import logging
+import sqlite3
 import time
 
 from . import devig, settle
@@ -10,8 +12,12 @@ def remember(con, picks, sport, now_ms):
     rows = [(c["event_id"], c["label"], sport, c["home"], c["away"], c["start_ms"], c["mid"], c["spec"],
              c["odesc"], c["verdict"], c["odds"], c["prob"], c["adjusted"], int(time.time()))
             for c in picks if (c["start_ms"] or 0) > now_ms]
-    con.executemany(f"INSERT OR IGNORE INTO shown_picks VALUES({','.join('?' * 14)})", rows)
-    con.commit()
+    try:
+        con.executemany(f"INSERT OR IGNORE INTO shown_picks VALUES({','.join('?' * 14)})", rows)
+        con.commit()
+    except sqlite3.OperationalError:            # busy: the page still opens, and its next view writes them down
+        con.rollback()
+        logging.getLogger("codematch").warning("The database was busy, so these suggestions were not written down this time.")
 
 
 def summary(con):

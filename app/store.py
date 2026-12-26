@@ -263,10 +263,16 @@ def find_picks(con, sels):
 
 
 def _id_table(con, event_ids, name="sel_ids"):
-    """Put these game ids in a temporary table to join on (no limit on how many)."""
+    """Put these game ids in a temporary table to join on (no limit on how many). Filling it opens a transaction, and
+    a page that keeps one open is stuck on an old view of the database: its next save then fails at once with
+    'database is locked' if a fetch or a review saved anything meanwhile. So it is closed here, unless the caller
+    already had one of its own."""
+    mine = not con.in_transaction
     con.execute(f"CREATE TEMP TABLE IF NOT EXISTS {name}(event_id TEXT PRIMARY KEY)")
     con.execute(f"DELETE FROM {name}")
     con.executemany(f"INSERT OR IGNORE INTO {name} VALUES(?)", [(i,) for i in event_ids])
+    if mine:
+        con.commit()
 
 
 def bet_types(con, event_ids):
@@ -458,16 +464,12 @@ def margins(con, event_ids, by="market"):
     name = ("substr(p.label, 1, instr(p.label, ': ') - 1) AS market" if by == "market"
             else "MAX(e.category) AS category, MAX(e.tournament) AS tournament, e.tournament_id")
     ids = list(event_ids)
-    con.execute("CREATE TEMP TABLE IF NOT EXISTS margin_ids(event_id TEXT PRIMARY KEY)")
-    con.execute("DELETE FROM margin_ids")
-    con.executemany("INSERT OR IGNORE INTO margin_ids VALUES(?)", [(i,) for i in ids])
+    _id_table(con, ids, "margin_ids")
     q = f"""SELECT p.family, {name}, COUNT(*) AS n, COUNT(DISTINCT p.event_id) AS games, AVG(1 - p.ret) AS kept,
                    {zone_cols}
             FROM picks p JOIN margin_ids m ON m.event_id = p.event_id JOIN events e ON e.event_id = p.event_id
             WHERE p.cond = 0 GROUP BY {group} ORDER BY kept"""
-    rows = [dict(r) for r in con.execute(q)]
-    con.execute("DELETE FROM margin_ids")
-    return rows
+    return [dict(r) for r in con.execute(q)]
 
 
 def families_of(con, event_ids):

@@ -57,9 +57,9 @@ def pct(p, digits=0):
 
 
 class _HideKey:
-    """Keep the bookmark's secret key out of the request lines printed in the terminal."""
+    """Keep the bookmark's secret key and the stats pass out of the request lines printed in the terminal."""
     import re as _re
-    pattern = _re.compile(r"([?&]k=)[^&\s\"]+")
+    pattern = _re.compile(r"([?&](?:k|srt)=)[^&\s\"]+")
 
     def filter(self, record):
         if isinstance(record.msg, str):
@@ -71,6 +71,7 @@ class _HideKey:
 
 def create_app(config=None):
     import logging
+    import sqlite3
     logging.getLogger("werkzeug").addFilter(_HideKey())
     app = Flask(__name__)
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1)
@@ -109,6 +110,19 @@ def create_app(config=None):
         if source and not (source.rstrip("/") + "/").startswith(request.host_url):
             abort(403)
         return None
+
+    @app.errorhandler(sqlite3.OperationalError)
+    def busy(e):
+        """A busy database is a short wait, not a broken app: say so. Anything else is still a real error."""
+        from flask import request
+        if "locked" not in str(e) and "busy" not in str(e):
+            raise e
+        logging.getLogger("codematch").warning("Database busy on %s", request.path)
+        if request.method != "GET":
+            return "CodeMatch was busy saving, so this was not done. Go back and try again in a few seconds.", 503
+        return ("<!doctype html><meta charset=utf-8><meta http-equiv=refresh content=4><title>CodeMatch</title>"
+                "<body style='font:16px system-ui;padding:40px'><h1>One moment</h1>"
+                "<p>CodeMatch is busy saving. This page opens again by itself in a few seconds.</p>"), 503
 
     @app.context_processor
     def bridge_state():
