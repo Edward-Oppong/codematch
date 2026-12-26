@@ -54,9 +54,9 @@ def _choices(con):
     sport = "bb" if a.get("sport") == "bb" else "fb"
     mode = a.get("mode")
     if mode in today.MODES:
-        store.save_settings(con, mode=mode)
+        store.save_settings(con, order=mode)
     else:
-        mode = store.settings(con).get("mode", "safe")
+        mode = store.settings(con).get("order", "safe")
     date_val = ""
     raw_date = (a.get("date") or "").strip()
     if raw_date:
@@ -68,12 +68,14 @@ def _choices(con):
     return sport, mode, days, date_val
 
 
-def _card(c, basketball):
+def _card(c, basketball, stats_wanted=True):
     """A candidate with its everyday wording."""
     why = words.plain_reasons(c["pros"], c["home"], c["away"])
     watch = words.plain_reasons(c["cons"], c["home"], c["away"])
     if c.get("basis") == "prices only" and not basketball:
-        watch = watch + ["Based on SportyBet's prices only, no team stats yet."]
+        watch = watch + (["Based on SportyBet's odds only, no team stats yet."] if stats_wanted else [])
+    if c.get("costly"):
+        watch = [f"Expensive: about {-100 * today._ev(c):.0f} lost for every 100 staked over time. Nothing cheaper fits your filters in this game."] + watch
     if (c.get("kelly") or 0) > 0 and today._ev(c) > 0.10:
         watch = ["This edge is bigger than real ones usually are, so our estimate may be wrong. Check the team news first."] + watch
     return {**c, "say": words.say(c["label"], c["home"], c["away"], c, basketball),
@@ -245,13 +247,13 @@ def today_page():
                 note["was"] = f'{words.say(first["label"], first["home"], first["away"], first, sport == "bb")} at {first["odds"]:.2f}'
         chosen.append(best)
         saved.append(g.get("saved_at") or 0)
-        cards.append({**_card(best, sport == "bb"), "tournament": g.get("tournament"), "ai": note, "n_options": len(opts),
+        cards.append({**_card(best, sport == "bb", flow["need_stats"]), "tournament": g.get("tournament"), "ai": note, "n_options": len(opts),
                       "nostats": bool(g.get("ai_only")), "worth": (best.get("kelly") or 0) > 0})
     for x in flow["games"]:                       # what this page found out about a game says more than its saved state
         if x["eid"] in waiting_games:
             x.update(state="ai", words="the AI found nothing usable online yet, or has not reviewed it")
     step = request.args.get("step")
-    step = int(step) if step in ("1", "2", "3") else (1 if not flow["n"] else 3 if (flow["ready"] or cards or passed or undecided) else 2)
+    step = int(step) if step in ("1", "2", "3") else (1 if not flow["n"] else 2 if flow["need_stats"] and not (flow["ready"] or cards or passed or undecided) else 3)
     if step == 2 and not flow["n"]:
         step = 1
     combo = None
@@ -261,6 +263,8 @@ def today_page():
             for c in got:
                 c["ticked"] = True
             combo = target.totals(got)
+    if mode == "safe":
+        cards.sort(key=lambda c: -(c["adjusted"] or c["prob"]))
     summary = {"picks": len(cards), "worth": sum(c["worth"] for c in cards), "left_out": len(passed),
                "agreed": sum(1 for c in cards if c["ai"] and c["ai"].get("agrees")),
                "swapped": sum(1 for c in cards if c["ai"] and c["ai"].get("was")),
@@ -404,7 +408,7 @@ def weigh():
         if isinstance(s, dict) and all(isinstance(s.get(k), str) and s.get(k) for k in ("eventId", "marketId", "outcomeId")):
             sels.append({k: s.get(k) for k in ("eventId", "marketId", "specifier", "outcomeId")})
     con = get_db()
-    kept, notes = disguise.weigh(con, sels, store.settings(con).get("mode", "safe"))
+    kept, notes = disguise.weigh(con, sels, store.settings(con).get("order", "safe"))
     return jsonify(kept=len(kept), notes=[n["why"] for n in notes])
 
 
@@ -431,9 +435,9 @@ def make():
     sels, started = gate.filter_ticked(get_db(), sels)
     if not sels:
         return jsonify(error=(started[0]["why"] if started else "Tick at least one pick first.")), 400
-    sels, notes = disguise.weigh(get_db(), sels, store.settings(get_db()).get("mode", "safe"))
+    sels, notes = disguise.weigh(get_db(), sels, store.settings(get_db()).get("order", "safe"))
     notes = started + notes
-    sels, vetted, _state = supervisor.vet_selections(get_db(), sels, store.settings(get_db()).get("mode", "safe"))
+    sels, vetted, _state = supervisor.vet_selections(get_db(), sels, store.settings(get_db()).get("order", "safe"))
     notes = notes + vetted
     if not sels:
         return jsonify(error="Groq left out every ticked pick: " + "; ".join(n["why"] for n in vetted)), 400
@@ -469,7 +473,7 @@ def _sel_of(leg):
 def _groq_audit(con, rows, legs, safer, now):
     """Groq decides last on each leg of a pulled code: keep it, take the safer swap, or leave it out.
     The audit and the surgeon propose; Groq chooses. Sets row['ai'], row['sel'] and row['use']."""
-    mode = store.settings(con).get("mode", "safe")
+    mode = store.settings(con).get("order", "safe")
     units, cache = [], {}
     for i, (r, old, new) in enumerate(zip(rows, legs, safer)):
         r["use"] = new

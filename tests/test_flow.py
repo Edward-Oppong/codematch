@@ -77,7 +77,7 @@ def test_after_the_stats_you_land_where_your_games_are(client, app, arsenal):
     j = bridge._job(con)
     j.update(status="done", sr_received=1)
     bridge._save(con, j)
-    assert client.get(f"/bridge/status?job={r['id']}").get_json()["redirect_to"] == "/quick?mode=value"
+    assert client.get(f"/bridge/status?job={r['id']}").get_json()["redirect_to"] == "/quick"
 
 
 def test_a_click_without_the_statistics_tab_can_be_put_right(client, app, arsenal):
@@ -93,7 +93,7 @@ def test_a_click_without_the_statistics_tab_can_be_put_right(client, app, arsena
     s = client.get(f"/bridge/status?job={r['id']}").get_json()
     assert s["status"] == "fetching"                                              # the page follows it by the first id
     job = bridge._job(_con(app))
-    assert job["redirect_to"].startswith("/quick?mode=value")
+    assert job["redirect_to"].startswith("/quick")
 
 
 def test_a_games_fetch_is_never_held_up_by_missing_stats(client, app):

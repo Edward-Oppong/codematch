@@ -106,7 +106,7 @@
 <form class="fetch leagues-soon" onsubmit="return false">
   <input type="hidden" name="days" value="{{ days }}">
   <button type="button"{% if not main %} class="secondary"{% endif %} data-cm-queue="{{ url_for('leagues.queue_soon') }}" data-label="Leagues playing soon">Fetch only leagues with games in the next {{ days }} days</button>
-  <span class="cm-status muted small" aria-live="polite">Brings the fixtures only. You choose the games next.</span>
+  <span class="cm-status muted small" aria-live="polite">Brings the games and their odds. Your picks come next.</span>
 </form>
 {% endmacro %}
 

@@ -11,10 +11,10 @@ happens in your own browser, with your own SportyBet session; the app never cont
 <section class="card" id="health">
   <h2>Data health</h2>
   <p>Stats found for <b>{{ health.with_stats }}</b> of {{ health.upcoming }} upcoming games.
-  {% if health.upcoming and health.with_stats < health.upcoming %}Games without stats are judged on prices only, which adds no edge. Run the stats fetch for those leagues.{% endif %}</p>
+  {% if health.upcoming and health.with_stats < health.upcoming %}The others are judged on SportyBet's odds, which already take form and results into account.{% endif %}</p>
   <form method="post" action="{{ url_for('imports.need_stats') }}">
     <label><input type="checkbox" name="need" value="1" {{ 'checked' if need_stats else '' }} onchange="this.form.submit()"> Only pick games that have stats</label>
-    <small class="muted">On: games with no stats wait. Off: they are judged on prices alone.</small>
+    <small class="muted">Off: picks come from the odds, and stats are an extra check. On: games with no stats wait.</small>
   </form>
   <form method="post" action="{{ url_for('imports.stats_age') }}" class="row">
     <label>Ignore stats older than <input type="number" name="days" min="1" max="60" value="{{ stats_days|round|int }}" style="width:4.5em"> days</label>

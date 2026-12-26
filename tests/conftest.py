@@ -54,13 +54,13 @@ def app(tmp_path):
 
 @pytest.fixture(autouse=True)
 def _prices_only_games_allowed(request):
-    """The fixtures carry no team stats, so tests allow prices only games unless they test the stats rule."""
-    if "app" in request.fixturenames and "stats_required" not in request.keywords:
+    """Tests of the "stats first" rule switch it on; everywhere else picks come from the odds, as in the app."""
+    if "app" in request.fixturenames and "stats_required" in request.keywords:
         app = request.getfixturevalue("app")
         from app import store
         from app.db import connect
         con = connect(app.config["DB_PATH"])
-        store.save_settings(con, need_stats=False)
+        store.save_settings(con, stats_first=True)
         con.close()
 
 

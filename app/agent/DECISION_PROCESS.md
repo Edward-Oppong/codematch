@@ -2,7 +2,8 @@
 
 Work through each game in this order and stop at the first step that settles it.
 
-1. Read the mode. "safe" means the pick most likely to win. "pays" means a better price that still has a fair chance.
+1. Read the mode. "safe" means the pick most likely to win. The odds already
+   carry form, injuries and results, so a game without a stats dossier is normal and never a reason to pass or to doubt it. "pays" means a better price that still has a fair chance.
    "value" means the best price for the chance: the biggest gap between our_estimate and break_even that you believe.
    Every option already fits the filters the person chose. If another option is better than the first, choose it.
 2. Look for a hard warning on the options: a missing key player, a lineup concern, odds that moved against the pick, or an

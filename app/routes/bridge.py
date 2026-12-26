@@ -330,7 +330,7 @@ def stats_games():
     first = min(rows, key=lambda r: r["start_ms"] or 0)
     bb = first["sport_id"] == "sr:sport:2"
     page = match_url({"sport": {"name": "Basketball" if bb else "Football"}}, dict(first)) if need_pass else None
-    back = url_for("simple.today_page", mode="value", **({"sport": "bb"} if bb else {}))
+    back = url_for("simple.today_page", **({"sport": "bb"} if bb else {}))
     job = {"id": secrets.token_hex(6), "label": f"Stats for {len(add)} ticked game{'s' if len(add) != 1 else ''}",
            "requests": add, "created": int(time.time()), "status": "waiting", "received": 0, "failed": 0, "msgs": [],
            "sr_queued": [r["url"] for r in add], "stats_job": True, "redirect_to": back}
@@ -813,8 +813,6 @@ def done():
     if j and stats_skipped(j):                  # keep them, so one click on a match's Statistics tab gets them all
         store.put_blob(con, "sr_pending", "meta", {"urls": list(j.get("sr_queued") or [])[:300], "ts": int(time.time()),
                                                 "job": j["id"], "redirect_to": j.get("redirect_to")})
-    if j.get("stats_job") and j.get("sr_received"):
-        store.save_settings(con, mode="value")          # the trip ends on the picks worth a stake, so those are reviewed first
     from ..analysis import today as today_rules
     stats_in = j.get("sr_received", 0) > 0 or not today_rules.needs_stats(con)
     if not made_codes(j) and (j.get("received") or j.get("sr_received")) and stats_in:   # games with their stats, then the review
@@ -871,6 +869,11 @@ def stats_skipped(j):
             and j.get("status") == "done")
 
 
+def today_needs(con):
+    from ..analysis import today
+    return today.needs_stats(con)
+
+
 @bp.get("/status")
 def status():
     _from_app()
@@ -894,9 +897,9 @@ def status():
         from flask import render_template
         out["check_html"] = render_template("_odds_check.html", c=odds_check(get_db(), j))
     if j["status"] == "done" and j.get("league_import") and not j.get("check"):
-        out["redirect_to"] = j.get("redirect_to") or url_for("simple.today_page", step=2)        # the fixtures, to tick the ones you want
+        out["redirect_to"] = j.get("redirect_to") or url_for("simple.today_page", **({"step": 2} if today_needs(get_db()) else {}))        # the fixtures, to tick the ones you want
     if j["status"] == "done" and j.get("stats_job") and j.get("sr_received", 0):
-        out["redirect_to"] = j.get("redirect_to") or url_for("simple.today_page", mode="value")                              # stats are in: the decisions and stakes
+        out["redirect_to"] = j.get("redirect_to") or url_for("simple.today_page")                              # stats are in: the decisions and stakes
     return jsonify(**out)
 
 

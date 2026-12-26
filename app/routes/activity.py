@@ -165,7 +165,7 @@ def review_after_fetch(app, con):
     from . import now_ms, simple
     if not llm.active(con):
         return False
-    mode = store.settings(con).get("mode", "safe")
+    mode = store.settings(con).get("order", "safe")
     start_ms, end_ms = simple._window("3", "")
     jobs = [{"sport": sp, "mode": mode, "start": max(start_ms, now_ms()), "end": end_ms, "f": simple.filters_for(con, sp)} for sp in ("fb", "bb")]
     if app.config.get("TESTING"):

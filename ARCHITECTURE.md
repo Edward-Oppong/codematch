@@ -191,3 +191,11 @@ gives each game's options inside them, best first, and that short list is all th
 option, swap it for another one on the list, or leave the game out. In the "Best value" order a swap that gives away more
 than 3 points of price is refused in code (`llm._trust_rules`). `total odds` ticks the likeliest set of the final picks that
 reaches the odds asked for. Only markets a final score can settle enter the track record (`choice.SETTLED`).
+
+## Odds first (v50)
+
+SportyBet's odds already carry form, injuries and results, so the odds with their margin taken out are the guide to the
+chance. Team stats are an optional extra (`stats_first` in the settings makes them required again). The normal order is the
+highest chance inside the filters (`choice.options`, mode "safe"). With total odds asked for, `choice.plan` searches every
+option of every game for the likeliest set that reaches them. Options that cost 4 to 8 per 100 staked are used only when
+nothing cheaper fits, and the card says so. A stake is still never suggested from odds alone.

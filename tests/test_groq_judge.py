@@ -714,9 +714,9 @@ def test_switch_off_lets_prices_only_games_through(client, app, loaded):
 def test_settings_switch_saves(client, app):
     from app import store
     client.post("/import/need-stats", data={"need": "1"})
-    assert store.settings(connect(app.config["DB_PATH"])).get("need_stats") is True
+    assert store.settings(connect(app.config["DB_PATH"])).get("stats_first") is True
     html = client.post("/import/need-stats", data={}).get_data(as_text=True)
-    assert store.settings(connect(app.config["DB_PATH"])).get("need_stats") is False
+    assert store.settings(connect(app.config["DB_PATH"])).get("stats_first") is False
     assert "judged on prices alone" in html
 
 
@@ -759,7 +759,7 @@ def test_review_waits_for_stats(client, app, loaded, monkeypatch):
     from app.routes.bridge import key
     from app import store
     _save(app, groq_key="test-key", groq_on=True, groq_research=False)
-    store.save_settings(connect(app.config["DB_PATH"]), need_stats=True)
+    store.save_settings(connect(app.config["DB_PATH"]), stats_first=True)
     monkeypatch.setattr(llm, "_call", _verdict_all(1, "ok"))
     con = connect(app.config["DB_PATH"])
     j = bridge.make_job(con, "Fetch leagues", [{"url": "https://www.sportybet.com/x"}])
@@ -1177,10 +1177,10 @@ def test_a_finished_league_fetch_sends_you_to_the_fixtures_and_stats_to_today(cl
     j = {"id": "j1", "label": "x", "requests": [{"url": "https://www.sportybet.com/a"}], "created": 1, "status": "done",
          "received": 1, "failed": 0, "msgs": [], "league_import": True}
     bridge._save(con, j)
-    assert client.get("/bridge/status?job=j1", headers={"Origin": "http://localhost"}).get_json()["redirect_to"] == "/quick?step=2"
+    assert client.get("/bridge/status?job=j1", headers={"Origin": "http://localhost"}).get_json()["redirect_to"] == "/quick"
     j2 = {**j, "id": "j2", "league_import": False, "stats_job": True, "sr_received": 3}
     bridge._save(con, j2)
-    assert client.get("/bridge/status?job=j2", headers={"Origin": "http://localhost"}).get_json()["redirect_to"] == "/quick?mode=value"
+    assert client.get("/bridge/status?job=j2", headers={"Origin": "http://localhost"}).get_json()["redirect_to"] == "/quick"
 
 
 # ---- let the AI look up games Sportradar has no stats for ----

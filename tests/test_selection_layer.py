@@ -56,7 +56,7 @@ def test_the_same_bet_under_two_names_is_offered_once_at_the_best_price(app, ars
     from conftest import future
     con = connect(app.config["DB_PATH"])
     store.save_event(con, future(arsenal, 20))
-    store.save_settings(con, need_stats=False)
+    store.save_settings(con, stats_first=False)
     now = int(time.time() * 1000)
     [(_, cands)] = today.games_with_candidates(con, "fb", now, now + 3 * 86400000)
     bets = []

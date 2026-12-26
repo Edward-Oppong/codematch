@@ -84,7 +84,7 @@ def test_the_whole_trip_from_an_empty_app(client, app, arsenal):
     assert send(make_league([future(arsenal, 20)]))["ok"]
     client.post(f"/bridge/done?job={job['id']}&k={k}&failed=0", headers=SB)
     s = client.get(f"/bridge/status?job={job['id']}").get_json()
-    assert s["status"] == "done" and s["redirect_to"] == "/quick?step=2"
+    assert s["status"] == "done" and s["redirect_to"] == "/quick"
     assert "Arsenal" in client.get("/games/").get_data(as_text=True)
     assert _press(client)[0] == 200                               # and the next press finds that league
     assert _asked(con) == {"17"}
