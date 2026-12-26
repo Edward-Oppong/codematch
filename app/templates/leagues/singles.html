@@ -3,11 +3,12 @@
 {% block title %}Value Singles Scanner · CodeMatch{% endblock %}
 {% block body %}
 {{ m.sport_switch("fb", "singles") }}
-{{ m.stats_button("fb") }}
 {{ m.quant_pipeline(5) }}
 
-<h1>Value Singles Scanner</h1>
-<p class="lede">Single-match positions ranked by margin-stripped expected value. Multi-leg slips multiply house drag; singles isolate prices where the model clears estimation error.</p>
+<h1>Today: every market</h1>
+{{ m.today_tabs("every", "fb") }}
+<div class="toolbar">{{ m.stats_button("fb") }}</div>
+<p class="lede"><b>Value Singles Scanner.</b> Single-match positions ranked by margin-stripped expected value. Multi-leg slips multiply house drag; singles isolate prices where the model clears estimation error.</p>
 
 {{ m.hunt_tabs('singles', start, end) }}
 

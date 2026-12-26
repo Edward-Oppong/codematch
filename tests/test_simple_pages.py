@@ -52,12 +52,12 @@ def loaded(client, app, arsenal):
 def test_empty_pages_load(client):
     for url in ("/", "/quick", "/quick?sport=bb", "/codes", "/build", "/check", "/my-results"):
         assert client.get(url).status_code == 200
-    assert "No upcoming games yet" in client.get("/quick").get_data(as_text=True)
+    assert "No upcoming games yet" in client.get("/quick?days=3").get_data(as_text=True)
 
 
 def test_today_shows_a_pick_and_records_it(client, app, loaded):
     for mode in ("safe", "pays"):
-        page = client.get(f"/quick?mode={mode}").get_data(as_text=True)
+        page = client.get(f"/quick?mode={mode}&days=3").get_data(as_text=True)
         assert 'class="tick"' in page and 'name="sel"' in page and "times in 10" in page
     n = connect(app.config["DB_PATH"]).execute("SELECT COUNT(*) FROM shown_picks").fetchone()[0]
     assert n == 2
@@ -78,7 +78,7 @@ def test_check_a_code(client, loaded):
 
 
 def test_track_record_settles(client, app, loaded):
-    client.get("/quick?mode=safe")
+    client.get("/quick?mode=safe&days=3")
     con = connect(app.config["DB_PATH"])
     con.execute("INSERT INTO results VALUES(?,2,0,1,0,0)", (loaded["eventId"],))
     con.commit()
@@ -94,7 +94,7 @@ def test_old_menu_and_quick_view_both_show(client):
     for gone in ("FB Parlay Builder", "BB Parlay Builder", "Live Telemetry", "Models &amp; Backtest"):
         assert gone not in page
     assert "Model check" in client.get("/import/").get_data(as_text=True)
-    assert "Football value singles" in client.get("/quick").get_data(as_text=True)
+    assert "Every market" in client.get("/quick?days=3").get_data(as_text=True)
     assert client.get("/rollover/").status_code == 404
 
 
@@ -136,8 +136,23 @@ def test_football_fetch_also_queues_basketball_leagues(client, app, loaded):
 
 def test_today_shows_three_steps_and_games_has_one_stats_row(client):
     """v38 layout: Today lists the steps in order; Games puts its stats button next to the table, not above the title."""
-    html = client.get("/quick").get_data(as_text=True)
+    html = client.get("/quick?days=3").get_data(as_text=True)
     a, b, c = html.index("Get the games"), html.index("Get the stats"), html.index("Pick and make a code")
     assert a < b < c
     g = client.get("/games/").get_data(as_text=True)
     assert g.index("<h1>Games</h1>") < g.index("Get stats for these games") if "Get stats for these games" in g else True
+
+
+def test_today_and_every_market_share_one_tab_bar(client):
+    """Today and the old Value Singles pages are one section with two tabs, for both sports."""
+    for url, sport_tab in (("/quick", "One pick per game"), ("/leagues/singles", "One pick per game"), ("/basketball/singles", "One pick per game")):
+        html = client.get(url).get_data(as_text=True)
+        assert sport_tab in html and "Every market" in html, url
+
+
+def test_today_defaults_to_today_only_and_has_no_date_switches(client, loaded):
+    """Today is only today's games. Date filtering lives on the Every market tab."""
+    html = client.get("/quick").get_data(as_text=True)
+    assert "Games kicking off today" in html
+    assert 'type="date"' not in html and "7 days" not in html
+    assert "Next 7 days" in client.get("/leagues/singles").get_data(as_text=True)

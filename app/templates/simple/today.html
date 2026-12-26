@@ -5,21 +5,16 @@
 {% block body %}
 {{ m.quant_pipeline(1) }}
 <h1>Today</h1>
+{{ m.today_tabs("today", sport) }}
 {% set keep = {'sport': sport, 'mode': mode, 'days': days} %}
 <div class="switches">
   {{ s.switch('sport', [('fb', 'Football'), ('bb', 'Basketball')], sport, keep) }}
   {{ s.switch('mode', modes.items()|list, mode, keep) }}
-  {{ s.switch('days', [('today', 'Today'), ('tomorrow', 'Tomorrow'), ('weekend', 'Weekend'), ('3', '3 days'), ('7', '7 days')], days, {'sport': sport, 'mode': mode}) }}
-  <form method="get" class="date-pick-inline">
-    <input type="hidden" name="sport" value="{{ sport }}">
-    <input type="hidden" name="mode" value="{{ mode }}">
-    <label>Date <input type="date" name="date" value="{{ date_val }}" aria-label="Filter by exact date" onchange="this.form.submit()"></label>
-    {% if date_val %}<a href="{{ url_for('simple.today_page', sport=sport, mode=mode, days='3') }}" class="small">Clear</a>{% endif %}
-  </form>
 </div>
+<p class="small muted">Games kicking off today. For another day, or to filter by date, use <a href="{{ url_for('basketball.singles' if sport == 'bb' else 'leagues.singles') }}">Every market</a>.</p>
 <div class="q-rule-banner">
   <span><span class="q-rule-label">Note</span> &nbsp;{{ 'Safer picks win more often and pay less.' if mode == 'safe' else 'These pay more and lose more often.' }} Chances are SportyBet's own; every bet carries margin.</span>
-  <span class="small">{{ 'Groq is reviewing these picks. ' if ai_on else '' }}<a href="{{ url_for('leagues.singles') }}">Football value singles</a> · <a href="{{ url_for('basketball.singles') }}">Basketball value singles</a> · <a href="{{ url_for('leagues.index', mode='screen') }}">Choose the bet, find the teams</a></span>
+  <span class="small">{{ 'Groq is reviewing these picks. ' if ai_on else '' }}<a href="{{ url_for('leagues.index', mode='screen') }}">Choose the bet, find the teams</a></span>
 </div>
 
 {% if ai_on or cards %}
@@ -53,7 +48,6 @@
 <div class="step"><h3><span class="n">3</span> Pick and make a code</h3>
 <p class="small muted">The picks appear below. Tick the ones you want, then make the booking code.</p></div>
 </section>
-<p class="small muted every-market">One pick per game, already decided. <a href="{{ url_for('leagues.singles') }}">Every market, football</a> · <a href="{{ url_for('basketball.singles') }}">Every market, basketball</a> (the full list with stake sizes).</p>
 {% set aiq = request.args.get('ai') %}
 {% if aiq == 'on' %}<p class="msg">The AI will look up those games online. Picks appear below when it finds something usable.</p>
 {% elif aiq == 'off' %}<p class="msg err">Turn Groq on with a key, and allow web lookup, in Settings first.</p>

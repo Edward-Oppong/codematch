@@ -3,11 +3,12 @@
 {% block title %}Basketball Value Singles · CodeMatch{% endblock %}
 {% block body %}
 {{ m.sport_switch("bb", "singles") }}
-{{ m.stats_button("bb") }}
 {{ m.quant_pipeline(5) }}
 
-<h1>Basketball Value Singles Scanner</h1>
-<p class="lede">Single-match basketball positions benchmarked against our Gaussian spread &amp; total model, gated by estimation error and ¼–½ Kelly sizing.</p>
+<h1>Today: every market</h1>
+{{ m.today_tabs("every", "bb") }}
+<div class="toolbar">{{ m.stats_button("bb") }}</div>
+<p class="lede"><b>Basketball Value Singles Scanner.</b> Single-match basketball positions benchmarked against our Gaussian spread &amp; total model, gated by estimation error and ¼–½ Kelly sizing.</p>
 
 {{ m.basketball_tabs('singles', start, end) }}
 

@@ -18,7 +18,7 @@ def _save(app, **kw):
 
 
 def test_no_key_means_rules_decide(client, loaded):
-    r = client.get("/quick")
+    r = client.get("/quick?days=3")
     assert r.status_code == 200
     assert "Reviewed" not in r.get_data(as_text=True) and "Groq says" not in r.get_data(as_text=True)
 
@@ -42,7 +42,7 @@ def test_groq_pass_and_pick_show_on_today(client, app, loaded, monkeypatch):
         return json.dumps({"games": [{"id": g["id"], "choice": 1, "reason": "Fits the price and nothing warns against it.",
                                        "confidence": "high"} for g in data["games"]]})
     monkeypatch.setattr(llm, "_call", fake)
-    html = client.get("/quick").get_data(as_text=True)
+    html = client.get("/quick?days=3").get_data(as_text=True)
     assert "Groq" in html and "Fits the price" in html
     assert seen["data"]["games"] and seen["data"]["games"][0]["options"][0]["odds"]
     assert "test-key" not in html
@@ -53,7 +53,7 @@ def test_groq_pass_and_pick_show_on_today(client, app, loaded, monkeypatch):
                                       for g in data["games"]]})
     monkeypatch.setattr(llm, "_call", veto)
     _save(app, groq_model="other-model")                  # new model, so the cache is not used
-    html = client.get("/quick").get_data(as_text=True)
+    html = client.get("/quick?days=3").get_data(as_text=True)
     assert "Groq left out" in html and "Odds moved against it." in html
 
 
@@ -63,7 +63,7 @@ def test_failure_falls_back_with_a_note(client, app, loaded, monkeypatch):
     def boom(cfg, messages, **kw):
         raise llm.LLMError("Groq's free limit is used up for now")
     monkeypatch.setattr(llm, "_call", boom)
-    html = client.get("/quick").get_data(as_text=True)
+    html = client.get("/quick?days=3").get_data(as_text=True)
     assert "built-in rules chose" in html
     assert "Arsenal" in html                              # the picks still show
 
@@ -121,14 +121,14 @@ def test_research_runs_without_stats_feeds_the_judge_and_logs(client, app, loade
         return json.dumps({"games": [{"id": g["id"], "choice": 1, "reason": "Plain pick.", "confidence": "high"}
                                       for g in data["games"]]})
     monkeypatch.setattr(llm, "_call", fake)
-    html = client.get("/quick").get_data(as_text=True)
+    html = client.get("/quick?days=3").get_data(as_text=True)
     assert calls["web"] >= 1
     sent = calls["judge"][0]["games"][0]
     assert sent["web_notes"][0]["source"] == "club site" and sent["stats"] == {"found": False}
     con = connect(app.config["DB_PATH"])
     row = con.execute("SELECT * FROM llm_log").fetchone()
     assert row["had_web"] == 1 and row["confidence"] == "high"        # web evidence was present, so high may stand
-    client.get("/quick")
+    client.get("/quick?days=3")
     assert calls["web"] == 1                                           # the second load came from the cache
 
 
@@ -142,7 +142,7 @@ def test_research_can_be_switched_off(client, app, loaded, monkeypatch):
         return json.dumps({"games": [{"id": g["id"], "choice": 1, "reason": "Plain pick.", "confidence": "medium"}
                                       for g in data["games"]]})
     monkeypatch.setattr(llm, "_call", fake)
-    client.get("/quick")
+    client.get("/quick?days=3")
     assert seen and all(seen)                                          # only judge calls, no web search
 
 
@@ -242,11 +242,11 @@ def test_review_every_game_runs_more_rounds(client, app, loaded, monkeypatch):
     real = llm.research
     monkeypatch.setattr(llm, "research", lambda con, games, cached_only=False: (rounds.append(1) or ({}, "Web research covered 8 games this time; reload to cover the rest.")))
     monkeypatch.setattr(llm, "_call", _verdict_all(1))
-    client.get("/quick?review=all")
+    client.get("/quick?review=all&days=3")
     assert len(rounds) == 6
     rounds.clear()
     _save(app, groq_model="x9")
-    client.get("/quick")
+    client.get("/quick?days=3")
     assert len(rounds) == 1
 
 
@@ -300,7 +300,7 @@ def test_scorecard_empty_then_counts_a_logged_decision(client, app, loaded, monk
     assert record.groq_scorecard(con)["n"] == 0
     _save(app, groq_key="test-key", groq_on=True, groq_research=False)
     monkeypatch.setattr(llm, "_call", _verdict_all(1, "Fits the price."))
-    client.get("/quick")
+    client.get("/quick?days=3")
     row = con.execute("SELECT choice_label, first_label, task FROM llm_log").fetchone()
     assert row and row["first_label"] and row["task"] == "pick"
     assert "Groq against the plain rules" in client.get("/my-results").get_data(as_text=True)
@@ -311,7 +311,7 @@ def test_activity_feed_reports_groq_state_and_runs(client, app, loaded, monkeypa
     assert d["groq"]["state"] == "off" and d["items"] == []
     _save(app, groq_key="test-key", groq_on=True, groq_research=False)
     monkeypatch.setattr(llm, "_call", _verdict_all(1, "Fits the price."))
-    client.get("/quick")
+    client.get("/quick?days=3")
     d = client.get("/activity").get_json()
     assert d["groq"]["state"] == "on" and any(i["title"].startswith("Groq reviewing") and i["state"] == "done" for i in d["items"])
     assert "test-key" not in json.dumps(d)
@@ -334,7 +334,7 @@ def test_review_start_without_key_does_nothing(client, loaded):
 def test_today_shows_decision_board_and_card_state(client, app, loaded, monkeypatch):
     _save(app, groq_key="test-key", groq_on=True, groq_research=False)
     monkeypatch.setattr(llm, "_call", _verdict_all(1, "Fits the price."))
-    html = client.get("/quick").get_data(as_text=True)
+    html = client.get("/quick?days=3").get_data(as_text=True)
     assert 'class="board"' in html and "Groq agreed" in html and "Review every game in the background" in html
     assert "st-agree" in html
 
@@ -387,7 +387,7 @@ def test_edge_numbers():
 
 
 def test_cards_show_edge_margin_stake(client, loaded):
-    html = client.get("/quick").get_data(as_text=True)
+    html = client.get("/quick?days=3").get_data(as_text=True)
     assert "<span>Edge</span>" in html and "<span>Margin</span>" in html and "<span>Stake</span>" in html
 
 
@@ -527,7 +527,7 @@ def test_busy_database_does_not_break_pages(client, app, loaded, monkeypatch):
     for path in ("/leagues/singles", "/basketball/singles", "/quick", "/build?picks=2"):
         r = client.get(path)
         assert r.status_code == 200, path
-    assert "Not reviewed" in client.get("/leagues/singles").get_data(as_text=True) or "built-in rules" in client.get("/quick").get_data(as_text=True)
+    assert "Not reviewed" in client.get("/leagues/singles").get_data(as_text=True) or "built-in rules" in client.get("/quick?days=3").get_data(as_text=True)
 
 
 def test_log_failures_do_not_hide_the_verdicts(client, app, loaded, monkeypatch):
@@ -537,7 +537,7 @@ def test_log_failures_do_not_hide_the_verdicts(client, app, loaded, monkeypatch)
     def locked(*a, **k):
         raise sqlite3.OperationalError("database is locked")
     monkeypatch.setattr(llm, "_log", locked)
-    html = client.get("/quick").get_data(as_text=True)
+    html = client.get("/quick?days=3").get_data(as_text=True)
     assert "Fits the price" in html
 
 
@@ -551,7 +551,7 @@ def test_research_never_holds_a_write_open_while_waiting(client, app, loaded, mo
             return '{"notes": [{"type": "form", "text": "Won last three.", "source": "bbc.com"}]}'
         return _verdict_all(1, "ok")(cfg, messages, **kw)
     monkeypatch.setattr(llm, "_call", fake)
-    client.get("/quick")
+    client.get("/quick?days=3")
     other = connect(app.config["DB_PATH"])
     other.execute("INSERT INTO activity(ts, kind, title, state) VALUES(1, 'x', 'y', 'done')")    # would fail if a write were left open
     other.commit()
@@ -700,14 +700,14 @@ def test_games_without_stats_wait_and_are_not_reviewed(client, app, loaded, monk
     _save(app, groq_key="test-key", groq_on=True, groq_research=False)
     asked = []
     monkeypatch.setattr(llm, "_call", lambda cfg, messages, **kw: asked.append(1) or "{}")
-    html = client.get("/quick").get_data(as_text=True)
+    html = client.get("/quick?days=3").get_data(as_text=True)
     assert "Waiting for stats" in html and "Statistics tab" in html
     assert not asked                                    # Groq was not asked about games that have no stats yet
     assert 'class="pick' not in html
 
 
 def test_switch_off_lets_prices_only_games_through(client, app, loaded):
-    html = client.get("/quick").get_data(as_text=True)    # the test suite default allows them
+    html = client.get("/quick?days=3").get_data(as_text=True)    # the test suite default allows them
     assert "Waiting for stats" not in html
 
 
@@ -732,7 +732,7 @@ def test_games_with_stats_are_reviewed_as_before(client, app, loaded, monkeypatc
     monkeypatch.setattr(reasoning, "reason_match", with_stats)
     _save(app, groq_key="test-key", groq_on=True, groq_research=False)
     monkeypatch.setattr(llm, "_call", _verdict_all(1, "Fits the price and the stats."))
-    html = client.get("/quick").get_data(as_text=True)
+    html = client.get("/quick?days=3").get_data(as_text=True)
     assert "Waiting for stats" not in html and "Fits the price and the stats" in html
 
 
@@ -791,7 +791,7 @@ def test_review_waits_for_stats(client, app, loaded, monkeypatch):
 # ---- no second odds offered; unreviewed games are retried ----
 
 def test_today_never_offers_a_second_set_of_odds(client, app, loaded):
-    html = client.get("/quick").get_data(as_text=True)
+    html = client.get("/quick?days=3").get_data(as_text=True)
     assert "on this game:" not in html and 'class="small muted alt"' not in html
 
 
@@ -804,7 +804,7 @@ def test_groq_swap_is_applied_not_offered(client, app, loaded, monkeypatch):
         return json.dumps({"games": [{"id": g["id"], "choice": len(g["options"]), "reason": "Takes the safer price.", "confidence": "medium"}
                                       for g in data["games"]]})
     monkeypatch.setattr(llm, "_call", two_options)
-    html = client.get("/quick").get_data(as_text=True)
+    html = client.get("/quick?days=3").get_data(as_text=True)
     assert "Groq took this one" in html or "Groq agrees" in html
     assert "Safer on this game" not in html and "Pays more on this game" not in html
 
@@ -973,7 +973,7 @@ def test_waiting_card_and_games_page_have_tick_boxes(client, loaded):
 
 @pytest.mark.stats_required
 def test_today_waiting_card_lets_you_tick_games(client, loaded):
-    html = client.get("/quick").get_data(as_text=True)
+    html = client.get("/quick?days=3").get_data(as_text=True)
     assert "Waiting for stats" in html
     assert 'name="eid"' in html and "/bridge/stats-games" in html and "stats not asked for yet" in html
 
@@ -1217,14 +1217,14 @@ def test_ai_allowed_games_are_no_longer_held_for_stats(client, app, loaded):
     from app import store
     from app.analysis import today
     con = connect(app.config["DB_PATH"])
-    html = client.get("/quick").get_data(as_text=True)
+    html = client.get("/quick?days=3").get_data(as_text=True)
     assert "Waiting for stats" in html and "Let the AI look up the ticked games online instead" in html
     eids = [e[0] for e in con.execute("SELECT event_id FROM events WHERE event_id LIKE 'sr:match:%'")]
     for e in eids:
         store.put_blob(con, f"ai_ok:{e.split(':')[-1]}", "meta", {"ts": 1})
         assert today.ai_allowed(con, e)
     # with the AI allowed but no Groq reply or web notes, nothing is picked on prices alone
-    html = client.get("/quick").get_data(as_text=True)
+    html = client.get("/quick?days=3").get_data(as_text=True)
     assert '<article class="pick' not in html
     assert "found nothing usable online yet" in html
 
@@ -1240,7 +1240,7 @@ def test_ai_only_game_is_picked_when_notes_and_a_review_exist_and_is_labelled(cl
         {f["id"]: [{"type": "form", "text": "won the last three", "source": "example"}] for f in need}, None))
     monkeypatch.setattr(llm, "judge", lambda con, facts, mode, task="pick": (
         {f["id"]: {"choice": 0, "reason": "notes support it", "confidence": "medium"} for f in facts}, None))
-    html = client.get("/quick").get_data(as_text=True)
+    html = client.get("/quick?days=3").get_data(as_text=True)
     assert '<article class="pick' in html and "<b>No stats.</b>" in html
 
 
