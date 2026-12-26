@@ -42,53 +42,75 @@ def summary(con):
     return groups, waiting
 
 
-def clv_summary(con):
-    """Compare entry odds of shown picks against the latest pre-kickoff closing snapshot (Section 08).
-    Returns {n_shown, n_tracked, beat, beat_pct, avg_clv_pct, avg_prob_shift_pp, t_stat, n_required}."""
-    rows = con.execute("SELECT event_id, label, start_ms, odds, prob FROM shown_picks").fetchall()
-    if not rows:
-        return {
-            "n_shown": 0, "n_tracked": 0, "beat": 0, "beat_pct": 0.0,
-            "avg_clv_pct": 0.0, "avg_prob_shift_pp": 0.0, "t_stat": 0.0, "n_required": None,
-        }
-    ratios, shifts, beat = [], [], 0
-    for r in rows:
-        entry_o = r["odds"]
-        if not entry_o or entry_o <= 1.0:
-            continue
-        eid, lbl, start_ms = r["event_id"], r["label"], r["start_ms"]
-        if start_ms:
-            h = con.execute(
-                "SELECT odds FROM history WHERE event_id=? AND label=? AND ts <= ? ORDER BY ts DESC LIMIT 1",
-                (eid, lbl, float(start_ms) / 1000.0),
-            ).fetchone()
-        else:
-            h = con.execute(
-                "SELECT odds FROM history WHERE event_id=? AND label=? ORDER BY ts DESC LIMIT 1",
-                (eid, lbl),
-            ).fetchone()
-        close_o = float(h[0]) if h and h[0] and h[0] > 1.0 else None
-        if close_o is None:
-            continue
-        ratio = (float(entry_o) / close_o) - 1.0
-        shift_pp = ((1.0 / close_o) - (1.0 / float(entry_o))) * 100.0
-        ratios.append(ratio)
-        shifts.append(shift_pp)
-        if float(entry_o) > close_o + 1e-4:
-            beat += 1
+CLOSE_WINDOW_S = 3 * 3600       # a price counts as the closing one when it was fetched this close to kick-off
+T_NEEDED = 2.33                 # the note's test: luck alone gets here about 1 time in 100
+MIN_CLOSES, MIN_RESULTS = 50, 100
 
-    n_tracked = len(ratios)
-    ss = devig.sample_size_check(returns=ratios) if n_tracked >= 2 else {"t_stat": 0.0, "n_required": None}
-    return {
-        "n_shown": len(rows),
-        "n_tracked": n_tracked,
-        "beat": beat,
-        "beat_pct": round((beat / n_tracked * 100.0), 1) if n_tracked else 0.0,
-        "avg_clv_pct": round((sum(ratios) / n_tracked * 100.0), 2) if n_tracked else 0.0,
-        "avg_prob_shift_pp": round((sum(shifts) / n_tracked), 2) if n_tracked else 0.0,
-        "t_stat": ss["t_stat"],
-        "n_required": ss["n_required"],
-    }
+
+def _closes(con):
+    """Shown picks whose odds were fetched again shortly before kick-off:
+    [{verdict, entry, close, value}]. value is what the pick was worth per 1 staked at the closing chance, less 1. A pick
+    whose odds were never looked at again near kick-off says nothing, so it is left out rather than counted as unchanged."""
+    out = []
+    for r in con.execute("""SELECT s.event_id, s.label, s.verdict, s.odds, s.start_ms, s.shown_at, e.saved_at, p.push_prob
+                            FROM shown_picks s LEFT JOIN events e ON e.event_id = s.event_id
+                            LEFT JOIN picks p ON p.event_id = s.event_id AND p.label = s.label
+                            WHERE s.odds > 1 AND s.start_ms > 0 ORDER BY s.shown_at DESC LIMIT 5000""").fetchall():
+        start = r["start_ms"] / 1000.0
+        h = con.execute("SELECT odds, prob, ts FROM history WHERE event_id=? AND label=? AND ts <= ? ORDER BY ts DESC LIMIT 1",
+                        (r["event_id"], r["label"], start)).fetchone()
+        if not h or not h["odds"] or h["odds"] <= 1:
+            continue
+        looked = max([h["ts"]] + ([r["saved_at"]] if r["saved_at"] and r["saved_at"] <= start else []))      # unchanged odds add no history
+        if looked < start - CLOSE_WINDOW_S or looked <= (r["shown_at"] or 0):
+            continue
+        out.append({"verdict": r["verdict"], "entry": float(r["odds"]), "close": float(h["odds"]),
+                    "value": float(r["odds"]) * h["prob"] + (r["push_prob"] or 0.0) - 1.0 if h["prob"] else None})
+    return out
+
+
+def clv_summary(con):
+    """How the odds of shown picks compare with the closing price, the last one fetched in the 3 hours before kick-off.
+    Returns {n_shown, n_tracked, beat, beat_pct, avg_clv_pct, avg_prob_shift_pp, avg_value_pct, t_stat, n_required}."""
+    n_shown, rows = con.execute("SELECT COUNT(*) FROM shown_picks").fetchone()[0], _closes(con)
+    n = len(rows)
+    ratios = [r["entry"] / r["close"] - 1.0 for r in rows]
+    values = [r["value"] for r in rows if r["value"] is not None]
+    ss = devig.sample_size_check(returns=ratios) if n >= 2 else {"t_stat": 0.0, "n_required": None}
+    mean = lambda x: sum(x) / len(x) if x else 0.0
+    beat = sum(r["entry"] > r["close"] + 1e-4 for r in rows)
+    return {"n_shown": n_shown, "n_tracked": n, "beat": beat, "beat_pct": round(100.0 * beat / n, 1) if n else 0.0,
+            "avg_clv_pct": round(100 * mean(ratios), 2),
+            "avg_prob_shift_pp": round(100 * mean([1 / r["close"] - 1 / r["entry"] for r in rows]), 2),
+            "avg_value_pct": round(100 * mean(values), 2), "t_stat": ss["t_stat"], "n_required": ss["n_required"]}
+
+
+def proof(con):
+    """Whether the strong picks have shown a real edge, by either test, each against luck:
+    closing prices (steadier, so they tell sooner) or money won and lost at the odds shown.
+    {ok, closes, close_t, results, result_t}"""
+    values = [r["value"] for r in _closes(con) if r["verdict"] == "STRONG" and r["value"] is not None]
+    results, periods, money = store.results(con), store.result_periods(con), []
+    for r in con.execute("SELECT * FROM shown_picks WHERE verdict = 'STRONG'"):
+        status = settle.leg_status({"match": f'{r["home"]} v {r["away"]}', "market_id": r["mid"], "specifier": r["spec"], "pick": r["odesc"],
+                                    "market": r["label"].split(": ", 1)[0], "sport_id": "sr:sport:2" if r["sport"] == "bb" else "sr:sport:1"},
+                                   results.get(r["event_id"]), periods=periods.get(r["event_id"]))
+        if status in ("won", "lost") and r["odds"]:
+            money.append(r["odds"] - 1.0 if status == "won" else -1.0)
+    t = lambda x: devig.sample_size_check(returns=x)["t_stat"] if len(x) >= 2 else 0.0
+    close_t, result_t = t(values), t(money)
+    return {"ok": (len(values) >= MIN_CLOSES and close_t >= T_NEEDED) or (len(money) >= MIN_RESULTS and result_t >= T_NEEDED),
+            "closes": len(values), "close_t": close_t, "results": len(money), "result_t": result_t,
+            "min_closes": MIN_CLOSES, "min_results": MIN_RESULTS}
+
+
+def closing_soon(con, now_ms, k=40):
+    """[(event id, match)] of shown picks that kick off within 3 hours and whose odds were not fetched in the last half
+    hour: fetching them now records the closing price."""
+    return [(r["event_id"], f'{r["home"]} v {r["away"]}') for r in con.execute(
+        """SELECT DISTINCT s.event_id, s.home, s.away, s.start_ms FROM shown_picks s JOIN events e ON e.event_id = s.event_id
+           WHERE s.start_ms > ? AND s.start_ms <= ? AND e.saved_at < ? ORDER BY s.start_ms LIMIT ?""",
+        (now_ms, now_ms + CLOSE_WINDOW_S * 1000, now_ms / 1000 - 1800, k))]
 
 
 BANDS = ((0.0, 0.6, "under 60%"), (0.6, 0.7, "60 to 70%"), (0.7, 0.8, "70 to 80%"), (0.8, 0.9, "80 to 90%"), (0.9, 1.01, "90% and over"))

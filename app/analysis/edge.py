@@ -4,16 +4,7 @@ no edge, and no stake is suggested for it."""
 from . import devig
 
 
-UNPROVEN_CAP = 0.01      # most of the bankroll on one pick until finished games show the estimate holds up
-PROOF_NEEDED = 100       # finished strong picks needed for that
-
-
-def proven(con):
-    """(have the strong picks won at least as often as SportyBet's own chances said, over enough of them?, how many)."""
-    from . import record
-    g = record.summary(con)[0]["strong"]
-    n = g["won"] + g["lost"]
-    return n >= PROOF_NEEDED and g["won"] > g["expected"], n
+UNPROVEN_CAP = 0.01      # most of the bankroll on one pick until the record shows a real edge (record.proof)
 
 
 def numbers(c, bankroll=None, fraction=0.25, cap=0.05):

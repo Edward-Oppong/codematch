@@ -61,7 +61,7 @@ def test_the_page_shows_them_with_a_small_stake_until_proven(client, app, con):
     _seed_sportradar_stats(con)
     store.save_settings(con, bankroll=1000)
     html = client.get("/quick?mode=value&days=3").get_data(as_text=True)
-    assert "Arsenal v Leeds United" in html and "not proven yet: 0 of the 100" in html
+    assert "Arsenal v Leeds United" in html and "50 closing prices (0 so far) or 100 finished strong picks (0 so far)" in html
     with app.test_request_context():
         e = app.jinja_env.globals["edge_of"](_c(kelly=0.05, adjusted=0.7))
     assert e["share"] == edge.UNPROVEN_CAP and e["cash"] == 10.0

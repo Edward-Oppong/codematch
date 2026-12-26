@@ -83,6 +83,12 @@
     <details class="small"><summary>Which games?</summary><p>{{ undecided|join(', ') }}</p></details>
   </section>
   {% endif %}
+  {% if closing %}
+  <div class="fetch closing">
+    <button type="button" class="secondary" data-cm-job='{{ closing.requests|tojson }}' data-label="Closing prices">Record closing prices ({{ n_closing }})</button>
+    <span class="cm-status muted small" aria-live="polite">{{ n_closing }} game{{ 's' if n_closing != 1 }} you were shown kick{{ 's' if n_closing == 1 }} off within 3 hours. Fetching the odds now shows whether our picks beat the final price, the quickest test of whether they are any good.</span>
+  </div>
+  {% endif %}
   {% if refresh %}
   <div class="fetch refresh">
     <button type="button" class="secondary" data-cm-job='{{ refresh.requests|tojson }}' data-label="Refresh odds">Refresh odds</button>
@@ -92,13 +98,13 @@
 
   {% if cards %}
   <form class="picker" onsubmit="return false">
-    {% if combo %}<p class="msg good"><b>{{ combo.n }} pick{{ 's' if combo.n != 1 }} ticked for total odds of {{ '%.2f'|format(combo.odds) }}.</b> The chance that they all win is about {{ combo.prob|one_in if combo.prob < 0.5 else combo.prob|pct }}. They are the likeliest set of these picks that reaches {{ '%g'|format(f.goal) }}.</p>
+    {% if combo %}<p class="msg good"><b>{{ combo.n }} pick{{ 's' if combo.n != 1 }} ticked for total odds of {{ '%.2f'|format(combo.odds) }}.</b> The chance that they all win is about {{ combo.prob|one_in if combo.prob < 0.5 else combo.prob|pct }}. They are the likeliest set of these picks that reaches {{ '%g'|format(f.goal) }}.{% if combo.cost > 0 %} On average this costs about <b>{{ '%.0f'|format(combo.cost) }}</b> for every 100 staked{% if combo.n > 1 and combo.cost - combo.single >= 0.5 %}, against {{ '%.0f'|format(combo.single) }} if you play them one by one{% endif %}.{% endif %}</p>
     {% elif f.goal and reviewing %}<p class="msg">Your picks for total odds of {{ '%g'|format(f.goal) }} are chosen when the reviews are done.</p>
     {% elif f.goal %}<p class="msg">These picks can't reach total odds of {{ '%g'|format(f.goal) }}. Ask for less, or widen the filters.</p>{% endif %}
     {{ s.tickbar() }}
     {% for worth, title in [(true, 'Worth a stake'), (false, 'Highest chance inside your filters' if mode == 'safe' else 'Best on offer, no stake')] %}{% set group = cards|selectattr('worth', 'equalto', worth)|list %}{% if group %}
     <h4 class="group">{{ title }} ({{ group|length }})</h4>
-    <p class="muted small">{% if worth %}Our estimate beats the price by more than our own possible error. {% if not proof[0] %}It is not proven yet: {{ proof[1] }} of the {{ proof_needed }} finished strong picks we need, so a stake is never more than 1% of your bankroll. {% endif %}Bet these as singles.{% elif mode == 'safe' %}The likeliest pick in each game, highest chance first, from SportyBet's odds with their margin taken out. A high chance is not a profit: the Edge shows what each one costs on average. -3% means about 3 lost for every 100 staked over time.{% else %}These fit your filters but don't beat the price by enough to trust. An Edge below zero is what the bet costs on average: -3% means about 3 lost for every 100 staked over time.{% endif %}</p>
+    <p class="muted small">{% if worth %}Our estimate beats the price by more than our own possible error. {% if not proof.ok %}It is not proven yet, so a stake is never more than 1% of your bankroll. Proof means doing better than luck could over {{ proof.min_closes }} closing prices ({{ proof.closes }} so far) or {{ proof.min_results }} finished strong picks ({{ proof.results }} so far). {% endif %}Bet these as singles.{% elif mode == 'safe' %}The likeliest pick in each game, highest chance first, from SportyBet's odds with their margin taken out. A high chance is not a profit: the Edge shows what each one costs on average. -3% means about 3 lost for every 100 staked over time.{% else %}These fit your filters but don't beat the price by enough to trust. An Edge below zero is what the bet costs on average: -3% means about 3 lost for every 100 staked over time.{% endif %}</p>
     <div class="picks">{% for c in group %}
       <div>{{ s.pick_card(c, c.ticked) }}
       </div>

@@ -135,7 +135,7 @@ def create_app(config=None):
     def edge_of(c):
         from flask import g
         from . import store
-        from .analysis import edge
+        from .analysis import edge, record
         from .db import get_db
         if not hasattr(g, "_stake_cfg"):
             st = store.settings(get_db())
@@ -143,7 +143,7 @@ def create_app(config=None):
                 g._stake_cfg = (float(st.get("bankroll")) if st.get("bankroll") else None, float(st.get("kelly_fraction") or 0.25))
             except (TypeError, ValueError):
                 g._stake_cfg = (None, 0.25)
-            g._stake_cfg += (0.05 if edge.proven(get_db())[0] else edge.UNPROVEN_CAP,)
+            g._stake_cfg += (0.05 if record.proof(get_db())["ok"] else edge.UNPROVEN_CAP,)
         return edge.numbers(c, *g._stake_cfg)
     app.jinja_env.globals["edge_of"] = edge_of
 

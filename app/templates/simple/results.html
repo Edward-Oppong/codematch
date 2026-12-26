@@ -20,15 +20,18 @@
 {% endfor %}
 </div>
 
-{% if shown_clv and shown_clv.n_tracked > 0 %}
+{% if shown_clv and shown_clv.n_shown > 0 %}
 <div class="q-box" style="margin:12px 0;">
-  <div class="q-box-head"><h3>Closing-price proof (Section 08)</h3><span class="q-box-tag">CLV</span></div>
+  <div class="q-box-head"><h3>Did our picks beat the final price?</h3></div>
+  {% if shown_clv.n_tracked %}
   <div class="figures" style="margin:0;">
-    {{ m.figure("Tracked picks", shown_clv.n_tracked ~ " / " ~ shown_clv.n_shown) }}
-    {{ m.figure("Beat close", shown_clv.beat ~ " (" ~ '%.0f%%'|format(shown_clv.beat_pct) ~ ")", cls='good' if shown_clv.beat_pct > 50 else '') }}
-    {{ m.figure("Avg CLV", '%+.2f%%'|format(shown_clv.avg_clv_pct), cls='good' if shown_clv.avg_clv_pct > 0 else 'bad') }}
-    {{ m.figure("Prob shift", '%+.2f pp'|format(shown_clv.avg_prob_shift_pp)) }}
+    {{ m.figure("Checked near kick-off", shown_clv.n_tracked ~ " of " ~ shown_clv.n_shown) }}
+    {{ m.figure("Our odds were better", shown_clv.beat ~ " (" ~ '%.0f%%'|format(shown_clv.beat_pct) ~ ")") }}
+    {{ m.figure("Our odds against the final ones", '%+.1f%%'|format(shown_clv.avg_clv_pct)) }}
+    {{ m.figure("Worth per 100 at the final chance", '%+.1f'|format(shown_clv.avg_value_pct), cls='good' if shown_clv.avg_value_pct > 0 else 'bad') }}
   </div>
+  <p class="muted small">The last figure is the one that counts: above zero means the picks were good bets at the best information there was. {% if shown_clv.n_tracked < 50 %}Fewer than 50 checks says little yet.{% endif %}</p>
+  {% else %}<p class="muted small">No closing prices yet. In the 3 hours before a game, press "Record closing prices" on <a href="{{ url_for('simple.today_page') }}">Value Singles</a>. Prices tell good picks from lucky ones long before wins do.</p>{% endif %}
 </div>
 {% endif %}
 
