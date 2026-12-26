@@ -171,3 +171,10 @@ On Today's waiting card the person can tick games and press "Let the AI look up 
 `ai_ok:<match id>`. Those games are no longer held for stats, but a pick appears only when the AI found usable web notes AND
 Groq (with the council) reviewed it. The card says "No stats". Without notes or a review the game stays on the waiting card.
 
+## Stopping a fetch
+
+A fetch ends when it finishes, when Reset fetch is pressed, when a newer fetch replaces it, or when the app is
+restarted with `run.py` (`bridge.start_clean`). A SportyBet tab that is still sending answers for an ended fetch is
+ignored: nothing is saved and it is given no further requests. Saved games, stats and results are never touched.
+Under gunicorn the start does not clear anything, because workers restart by themselves; use Reset fetch there.
+

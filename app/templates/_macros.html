@@ -113,7 +113,7 @@
 {% macro reset_fetch_button() %}
 <form method="post" action="{{ url_for('bridge.reset') }}" class="reset-fetch" style="display:inline">
   <button class="secondary small" title="Empties the fetch queue: the waiting job, stats lined up for later and the asked-for marks. Saved games and stats stay.">Reset fetch</button>
-  {% if request.args.get('reset') == 'done' %}<span class="good small">Cleared. Nothing is left over from earlier fetches.</span>{% else %}<span class="muted small">Press before a new fetch so nothing from an earlier one is left over.</span>{% endif %}
+  {% if request.args.get('reset') == 'done' %}<span class="good small">Cleared. Nothing is left over from earlier fetches.</span>{% else %}<span class="muted small">Stops the current fetch and empties the queue. Restarting CodeMatch does this too.</span>{% endif %}
 </form>
 {% endmacro %}
 

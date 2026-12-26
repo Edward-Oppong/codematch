@@ -34,6 +34,16 @@ def finish(con, aid, state="done", detail=None):
         pass
 
 
+def stop_running(con):
+    """Mark everything still shown as running as stopped (used when the app starts)."""
+    try:
+        _ensure(con)
+        con.execute("UPDATE activity SET state = 'stopped', ended = ? WHERE state = 'running'", (int(time.time()),))
+        con.commit()
+    except sqlite3.OperationalError:
+        pass
+
+
 def running(con, kind=None, within_s=600):
     try:
         _ensure(con)
