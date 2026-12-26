@@ -3,7 +3,7 @@
   const wide = () => window.matchMedia("(min-width: 1280px)").matches;
   let pref = null; try { pref = localStorage.getItem("cm-act"); } catch (e) {}
   const setOpen = on => { body.classList.toggle("act-open", on); try { localStorage.setItem("cm-act", on ? "open" : "closed"); } catch (e) {} if (on) poll(); };
-  body.classList.toggle("act-open", wide() && pref !== "closed");
+  body.classList.toggle("act-open", wide() && pref === "open");
   document.getElementById("act-toggle").addEventListener("click", () => setOpen(true));
   document.getElementById("act-close").addEventListener("click", () => setOpen(false));
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };

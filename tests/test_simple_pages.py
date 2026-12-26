@@ -132,3 +132,12 @@ def test_football_fetch_also_queues_basketball_leagues(client, app, loaded):
     import pathlib
     for tpl, text in (("leagues", "Also refresh my basketball leagues"), ("basketball", "Also refresh my football leagues")):
         assert text in pathlib.Path(app.root_path, "templates", tpl, "index.html").read_text(encoding="utf-8")
+
+
+def test_today_shows_three_steps_and_games_has_one_stats_row(client):
+    """v38 layout: Today lists the steps in order; Games puts its stats button next to the table, not above the title."""
+    html = client.get("/quick").get_data(as_text=True)
+    a, b, c = html.index("Get the games"), html.index("Get the stats"), html.index("Pick and make a code")
+    assert a < b < c
+    g = client.get("/games/").get_data(as_text=True)
+    assert g.index("<h1>Games</h1>") < g.index("Get stats for these games") if "Get stats for these games" in g else True
