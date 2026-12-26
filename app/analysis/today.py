@@ -116,11 +116,16 @@ def games_with_candidates(con, sport, start_ms, end_ms, cal_adj=None, limit=80, 
                                     "push": v.get("push_prob") or 0, "ev": r["reasoned_ev"]})
                 if not costly:
                     continue
+            est = r["reasoned_prob"]
+            if r.get("basis") == "prices only":
+                # Two readings of the same odds: ours, and the chance SportyBet states. Where ours is higher it is misfit (2 to
+                # 3 points on one real game), and looking for the highest chance would pick exactly those. So the lower counts.
+                est = min(est, v["prob"])
             cands.append({
                 "event_id": eid, "match": f'{g["home"]} v {g["away"]}', "home": g["home"], "away": g["away"],
                 "start_ms": g.get("start_ms"), "label": label, "family": v.get("family"), "odds": v["odds"], "prob": v["prob"],
                 "push": v.get("push_prob") or 0, "mid": v.get("mid"), "spec": v.get("spec") or "",
-                "odesc": v.get("odesc") or "", "adjusted": r["reasoned_prob"], "score": r["reasoned_score"],
+                "odesc": v.get("odesc") or "", "adjusted": est, "rank_prob": est, "score": r["reasoned_score"],
                 "kelly": r.get("kelly_frac") or 0.0, "est_error": r.get("est_error") or 0.0,
                 "verdict": r["verdict"], "pros": r["pros"], "cons": r["cons"], "basis": r.get("basis"),
                 "move": steam.get((eid, label)), "costly": bool(why), "_bet": (info["win"], info["push"]) if info else None,

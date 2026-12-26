@@ -199,3 +199,8 @@ chance. Team stats are an optional extra (`stats_first` in the settings makes th
 highest chance inside the filters (`choice.options`, mode "safe"). With total odds asked for, `choice.plan` searches every
 option of every game for the likeliest set that reaches them. Options that cost 4 to 8 per 100 staked are used only when
 nothing cheaper fits, and the card says so. A stake is still never suggested from odds alone.
+
+From odds alone the chance is the lower of our reading and the one SportyBet states, so searching for the highest chance
+cannot pick our own misfit. A combination shows what it costs, the margins multiplied. Proof (`record.proof`) is a test
+against luck (t of 2.33): 50 closing prices, taken in the 3 hours before kick-off, or 100 finished strong picks. A higher price
+than the final one is not enough: the pick must be worth more than its stake at the final chance.

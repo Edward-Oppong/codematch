@@ -1,6 +1,7 @@
 """The four everyday pages: Today, Check a code, Build a slip and My results."""
 import datetime
 import json
+import math
 import re
 import time
 
@@ -263,6 +264,9 @@ def today_page():
             for c in got:
                 c["ticked"] = True
             combo = target.totals(got)
+            keeps = math.prod(c["adjusted"] * c["odds"] for c in got)
+            combo.update(prob=math.prod(c["adjusted"] for c in got), cost=100 * (1 - keeps),
+                         single=100 * (1 - sum(c["adjusted"] * c["odds"] for c in got) / len(got)))
     if mode == "safe":
         cards.sort(key=lambda c: -(c["adjusted"] or c["prob"]))
     summary = {"picks": len(cards), "worth": sum(c["worth"] for c in cards), "left_out": len(passed),
@@ -271,12 +275,13 @@ def today_page():
                "both": sum(1 for v in verdicts.values() if " and " in (v.get("by") or "")), "reviewed": len(verdicts)}
     record.remember(con, [c for c in chosen if c.get("family") in choice.SETTLED], sport, now)
     shown = [(c["event_id"], c["match"]) for c in cards][:40]
+    soon = record.closing_soon(con, now)
     leagues = [l for l in store.imported_leagues(con, sport_id="sr:sport:2" if sport == "bb" else "sr:sport:1") if (l["last"] or 0) >= now]
     return render_template(
         "simple/picks.html", cards=cards, sport=sport, mode=mode, days=days, date_val=date_val, day_names=DAYS, modes=today.MODES,
         flow=flow, step=step, f=f, markets=choice.MARKETS[sport], dirs=choice.DIRS, leagues=leagues, combo=combo, more=more,
         cover_n=ready, passed=passed, undecided=undecided, reviewing=reviewing, summary=summary, ai_note=ai_note, ai_on=ai_on, n_games=len(games),
-        refused=choice.refused(games, f) if not cards and not passed and not undecided else (0, None), n_empty=ready - len(plan) - more, proof=edge.proven(con), proof_needed=edge.PROOF_NEEDED,
+        refused=choice.refused(games, f) if not cards and not passed and not undecided else (0, None), n_empty=ready - len(plan) - more, proof=record.proof(con), closing=snippets.events_snippet(soon) if soon else None, n_closing=len(soon),
         oldest=min(saved) if saved else None, held=gate.held_text(held), refresh=snippets.events_snippet(shown) if shown else None)
 
 
