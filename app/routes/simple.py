@@ -8,7 +8,7 @@ from flask import Blueprint, jsonify, redirect, render_template, request, url_fo
 
 from .. import store
 from ..analysis import codes as review
-from ..analysis import disguise, dossier, edge, gate, llm, overlap, supervisor, record, settle, target, today, words
+from ..analysis import disguise, dossier, edge, features, gate, llm, overlap, reasoning, supervisor, record, settle, target, today, words
 from ..db import get_db
 from ..sources.sportybet import snippets
 from . import now_ms, num, weekend_bounds
@@ -23,6 +23,7 @@ DAYS = {
 }
 CODE_RE = re.compile(r"^[A-Za-z0-9]{4,12}$")
 bp.add_app_template_global(words.chance)
+bp.add_app_template_global(words.in_ten)
 MAX_LEGS = 50                 # SportyBet takes at most this many picks in one code
 HUB_KEEP_DAYS = 30            # popular codes are cleared out this long after their last game
 MAX_CODES = 10                # codes made in one go, at most (each trip fetches every game again first)
@@ -84,7 +85,7 @@ def _facts(con, g, short, basketball):
     for c in short:
         card = _card(c, basketball)
         options.append({"say": card["say"], "label": c["label"], "odds": round(c["odds"], 2), "bookmaker_chance": round(c["prob"], 3),
-                        "our_estimate": round(c["adjusted"], 3), "break_even": round(1.0 / c["odds"], 3),
+                        "our_estimate": round(c["adjusted"], 3), "break_even": round((1.0 - (c.get("push") or 0)) / c["odds"], 3),
                         "engine_verdict": c["verdict"], "good": card["why"], "warnings": card["watch"],
                         "odds_move_pct": round(c["move"], 1) if c.get("move") else 0})
     first = short[0] if short else {}
@@ -124,6 +125,7 @@ def ai_lookup():
 
 
 MAX_LISTED = 200
+SHOW_FALLBACK = 3             # best bets on offer shown when nothing beats the price
 
 
 def _flow(con, sport, now):
@@ -135,16 +137,23 @@ def _flow(con, sport, now):
     end_today, games, ready = _window("today")[1], [], 0
     for g in rows:
         st, state_words = today.stats_state(con, g)
-        if st == "found":
+        # the same test the picks use, so this count and the picks below never disagree
+        both = reasoning.both_teams_known(features.sportradar_match_context(con, g["home"], g["away"], sport_id=sid, event_id=g["event_id"]),
+                                          sport == "bb")
+        if both:
             ready += 1
-            continue
+            if st == "found":
+                continue
+            st, state_words = "table", "judged on the league table only, tick it to add recent form"
+        elif st == "found":
+            st, state_words = "thin", "Sportradar has too few recent games for one of the teams"
         games.append({"eid": g["event_id"], "name": f'{g["home"]} v {g["away"]}', "start_ms": g["start_ms"], "state": st, "words": state_words,
                       "league": f'{g["category"] or ""} {g["tournament"] or ""}'.strip(), "today": (g["start_ms"] or 0) < end_today})
     can = [f for f in games if f["state"] in ("not asked", "asked", "old")]
     first = [f for f in can if f["today"]][:30] or can[:10]
     for f in first:
         f["tick"] = True
-    return {"n": len(rows), "ready": ready, "waiting": len(games), "games": games[:MAX_LISTED], "more": max(0, len(games) - MAX_LISTED),
+    return {"n": len(rows), "ready": ready, "waiting": sum(1 for f in games if f["state"] != "table"), "games": games[:MAX_LISTED], "more": max(0, len(games) - MAX_LISTED),
             "saved_at": max((g["saved_at"] or 0 for g in rows), default=None), "need_stats": today.needs_stats(con),
             "pass": _stats_pass(con)}
 
@@ -172,6 +181,9 @@ def today_page():
             if ahead or not today.best_available(games):
                 games = wider
         fallback = {} if ahead else today.best_available(games)
+        if fallback:
+            rank = {eid: i for i, eid in enumerate(fallback)}
+            games = sorted(games, key=lambda x: rank.get(x[0]["event_id"], len(rank)))
     flow = _flow(con, sport, now)
     other = "pays" if mode == "safe" else "safe"
     worth = sum(1 for _, cands in games if today.choose(cands, "value"))
@@ -203,6 +215,9 @@ def today_page():
         pass                                     # only feeds the Activity panel
     web_by_id = {f["id"]: f.get("web_notes") for f in facts}
     for g, cands, best, short in plan:
+        if fallback and len(cards) >= SHOW_FALLBACK:
+            skipped += 1                          # a spare that was not needed
+            continue
         ai = verdicts.get(g["event_id"])
         if g.get("ai_only") and (not ai or not web_by_id.get(g["event_id"])):
             # no stats, so the AI's online lookup is the only evidence: without notes and a review there is no pick
