@@ -46,7 +46,7 @@ def test_bankroll_shown_on_singles_page(client, arsenal, arsenal_text):
     rv = client.get("/quick")
     assert rv.status_code == 200
     page = rv.data.decode()
-    assert "<h1>Picks</h1>" in page
+    assert "<h1>Value Singles</h1>" in page
 
 
 def test_kelly_cash_shown_when_bankroll_set(client, arsenal, arsenal_text):
@@ -57,4 +57,4 @@ def test_kelly_cash_shown_when_bankroll_set(client, arsenal, arsenal_text):
     rv = client.get("/quick?minp=1&lo=1.01&hi=50")
     assert rv.status_code == 200
     page = rv.data.decode()
-    assert "<h1>Picks</h1>" in page
+    assert "<h1>Value Singles</h1>" in page

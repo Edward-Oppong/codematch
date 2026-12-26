@@ -215,7 +215,7 @@ def clear():
                        "track record. Your keys and settings are kept, and your CodeMatch bookmark still works."
                        + ("" if bets_too else " Your recorded bets are kept.")
                        + (" A backup was made first: Undo is below." if saved else "")),
-                (True, "Next: open Picks and press \"Fetch only leagues with games in the next 2 days\".")]
+                (True, "Next: open Value Singles and press \"Fetch only leagues with games in the next 2 days\".")]
     else:
         msgs = [(False, "Nothing deleted.")]
     return _page(msgs)

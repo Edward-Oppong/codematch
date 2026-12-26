@@ -176,3 +176,12 @@ def test_refused_prices_are_explained_not_hidden(client, con):
     con.commit()
     html = client.get("/quick?f=1&fam=corners&lo=1.4&hi=2.2").get_data(as_text=True)
     assert "the safety check refused them all: even the cheapest costs about" in html and '<article class="pick' not in html
+
+
+def test_today_is_gone_and_value_singles_is_the_page(client, con):
+    """The only 'Today' left is a choice of day."""
+    for url in ("/", "/quick", "/quick?sport=bb", "/games/", "/leagues/", "/basketball/", "/build", "/check", "/my-results", "/codes", "/import/"):
+        html = client.get(url, follow_redirects=True).get_data(as_text=True)
+        assert "</span> Value Singles</a>" in html and "</span> Today</a>" not in html and "<h1>Today" not in html, url
+        assert "One pick per game</a>" not in html and "Every market</a>" not in html, url
+    assert "<h1>Value Singles</h1>" in client.get("/quick").get_data(as_text=True)
