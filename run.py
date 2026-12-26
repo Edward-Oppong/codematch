@@ -12,6 +12,15 @@ from app import create_app
 
 app = create_app()
 
+
+def already_running(port):
+    """True when something answers on the port, so a second start must not touch the first one's fetch."""
+    import socket
+    with socket.socket() as s:
+        s.settimeout(0.5)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
 if __name__ == "__main__":
     debug = os.environ.get("CODEMATCH_DEBUG") == "1"
     host = os.environ.get("CODEMATCH_HOST", "127.0.0.1")
@@ -35,6 +44,12 @@ if __name__ == "__main__":
                     time.sleep(0.5)
 
         threading.Thread(target=open_when_ready, daemon=True).start()
+    if os.environ.get("WERKZEUG_RUN_MAIN") is None and not already_running(port):
+        from app.routes.bridge import start_clean
+        try:
+            start_clean(app.config["DB_PATH"])      # no fetch from the last run carries on
+        except Exception as e:                      # never a reason not to start; the Reset fetch button does the same
+            print(f"Couldn't clear the last run's fetch ({type(e).__name__}). Press Reset fetch in the app.")
     try:
         app.run(host=host, port=port, debug=debug)
     except OSError as e:

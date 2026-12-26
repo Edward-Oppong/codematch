@@ -135,6 +135,31 @@ def clear_leftovers(con):
     con.commit()
 
 
+def start_clean(db_path):
+    """Called once when the app starts: a fetch from the last run is over, so nothing of it may carry on. Work the
+    panel still shows as running died with the old process and is marked stopped, so it can't block a new review."""
+    from ..analysis import activity
+    from ..db import connect
+    con = connect(db_path)
+    try:
+        clear_leftovers(con)
+        activity.stop_running(con)
+    finally:
+        con.close()
+
+
+STOPPED = "This fetch was stopped in CodeMatch, so nothing more from it was saved. Start a new fetch there."
+
+
+def _is_stopped(con, job_id):
+    """True when a SportyBet tab still sends answers for a fetch that was reset, replaced by a newer one, or cut off
+    by a restart. Its answers are not saved and bring no further requests."""
+    if not job_id or job_id == "adhoc":
+        return False
+    j = _job(con)
+    return not j or j["id"] != job_id or j["status"] == "cancelled"
+
+
 @bp.post("/reset")
 def reset():
     """The Reset fetch button: empty the queue, then go back to the page it was pressed on."""
@@ -153,6 +178,9 @@ def _update_job(con, job_id, fn):
     with _JOB_LOCK:
         con.execute("BEGIN IMMEDIATE")
         try:
+            if _is_stopped(con, job_id):         # reset or replaced while this answer was being read
+                con.rollback()
+                return None, None
             j = _current_or_adhoc(con, job_id)
             res = fn(j)
             _save(con, j)
@@ -665,6 +693,8 @@ def import_one():
     srt = (request.args.get("srt") or "").strip()
     if srt:
         _save_sr_token(con, srt)
+    if _is_stopped(con, job_id):
+        return jsonify(ok=False, stopped=True, add=[])
     refused = request.args.get("refused")
     if refused:
         # SportyBet refused this request; keep its status and the start of its answer, so it can be fixed
@@ -716,7 +746,9 @@ def import_one():
         j["msgs"] += [list(m) for m in msgs]
         return add
 
-    _, add = _update_job(con, job_id, apply)
+    j, add = _update_job(con, job_id, apply)
+    if j is None:
+        return jsonify(ok=False, stopped=True, add=[])
     return jsonify(ok=all(ok for ok, _ in msgs), add=add, sr_token=_get_sr_token(con))
 
 
@@ -726,6 +758,8 @@ def done():
     _from_button(con)
     job_id = request.args.get("job")
     failed = request.args.get("failed")
+    if _is_stopped(con, job_id):
+        return jsonify(summary=STOPPED)
 
     def finish(j):
         try:
@@ -736,6 +770,8 @@ def done():
         j["finished"] = int(time.time())
 
     j, _ = _update_job(con, job_id, finish)
+    if j is None:
+        return jsonify(summary=STOPPED)
     store.save_settings(con, bridge_used=True)
     if j and stats_skipped(j):                  # keep them, so one click on a match's Statistics tab gets them all
         store.put_blob(con, "sr_pending", "meta", {"urls": list(j.get("sr_queued") or [])[:300], "ts": int(time.time())})
