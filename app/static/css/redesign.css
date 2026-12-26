@@ -115,3 +115,14 @@ h1 { color: var(--ink); }
 .cm-activity small.warn { color: var(--accent, #c40606); font-weight: 600; display: block; margin-top: 4px; }
 
 .cm-activity small { display: block; margin-top: 3px; }
+
+/* v38 layout pass */
+.steps { display: grid; gap: 14px; margin: 14px 0; padding: 16px 18px; }
+.steps .step { border-top: 1px solid var(--rule); padding-top: 10px; }
+.steps .step:first-child { border-top: 0; padding-top: 0; }
+.steps h3 { margin: 0 0 6px; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+.steps h3 .n { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--ink); color: var(--paper); font: 700 12px var(--font-body); }
+.steps .fetch, .steps .reset-fetch { margin: 6px 0; }
+.toolbar { margin: 8px 0 12px; }
+.toolbar .fetch { margin: 0; }
+@media (max-width: 899px) { .act-toggle { top: auto; bottom: 74px; right: 12px; box-shadow: var(--shadow-md); } }

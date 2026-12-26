@@ -44,9 +44,15 @@
 </div>
 {% endif %}
 
+<section class="card steps" aria-label="Steps">
+<div class="step"><h3><span class="n">1</span> Get the games</h3>
 {{ m.reset_fetch_button() }}
-{{ m.leagues_soon_button("2") }}
-{{ m.stats_button(sport, days, date_val or "") }}
+{{ m.leagues_soon_button("2") }}</div>
+<div class="step"><h3><span class="n">2</span> Get the stats</h3>
+{{ m.stats_button(sport, days, date_val or "") }}</div>
+<div class="step"><h3><span class="n">3</span> Pick and make a code</h3>
+<p class="small muted">The picks appear below. Tick the ones you want, then make the booking code.</p></div>
+</section>
 <p class="small muted every-market">One pick per game, already decided. <a href="{{ url_for('leagues.singles') }}">Every market, football</a> · <a href="{{ url_for('basketball.singles') }}">Every market, basketball</a> (the full list with stake sizes).</p>
 {% set aiq = request.args.get('ai') %}
 {% if aiq == 'on' %}<p class="msg">The AI will look up those games online. Picks appear below when it finds something usable.</p>

@@ -2,9 +2,8 @@
 {% import "_macros.html" as m with context %}
 {% block title %}Basketball Games · CodeMatch{% endblock %}
 {% block body %}
-{{ m.sport_switch("bb", "games") }}
-{{ m.stats_button("bb") }}
 <h1>Basketball Games</h1>
+{{ m.sport_switch("bb", "games") }}
 <p class="lede">Every imported basketball game. Open one to see all its markets, implied Gaussian Fair Total &amp; Fair Spread, and safer or riskier picks.</p>
 
 {{ m.basketball_tabs('games', start, end) }}
@@ -30,6 +29,7 @@
    note=("Only the first 40 are included; narrow the dates for the rest. " if n_partial > 40 else "") ~ "One game every 1.5 seconds.") }}{% endif %}
 
 {% if games %}
+<div class="toolbar">{{ m.stats_button("bb") }}</div>
 <div class="scroll"><table>
 <tr><th>Tip-off<th>Game<th>League<th>Markets<th>Result<th>Odds imported</tr>
 {% for g in games %}<tr class="{{ 'past' if (g.start_ms or 0) < now_ms() }}">
