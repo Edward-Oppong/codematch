@@ -365,6 +365,9 @@ def match_team_ids(con, event_id) -> tuple:
     return _id("home"), _id("away")
 
 
+H2H_DAYS = 730                  # meetings older than two years do not count
+
+
 def form_row(con, team_name: str = "", team_id=None):
     """A team's saved form row, found by Sportradar team id first and by exact name (any case) only without one."""
     if team_id:
@@ -735,7 +738,13 @@ def sportradar_match_context(
                         row = cand
                         break
         if row:
-            matches = _json.loads(row["matches_json"]) if row["matches_json"] else []
+            import datetime as _dt
+            since = (_dt.date.today() - _dt.timedelta(days=H2H_DAYS)).isoformat()      # older squads say nothing about this one
+            matches = [m for m in (_json.loads(row["matches_json"]) if row["matches_json"] else [])
+                       if not m.get("date_iso") or m["date_iso"] >= since]
+            for m in matches:
+                m.setdefault("gf", m.get("home_goals"))
+                m.setdefault("ga", m.get("away_goals"))
             hw = dw = aw = 0
             h_low = home_team.lower()
             a_low = away_team.lower()
@@ -751,7 +760,7 @@ def sportradar_match_context(
                     aw += 1
                 else:
                     dw += 1
-            h2h_summary = {"home_wins": hw, "draws": dw, "away_wins": aw, "total": len(matches)}
+            h2h_summary = {"home_wins": hw, "draws": dw, "away_wins": aw, "total": len(matches)} if matches else None
             h2h_scored = [m for m in matches if m.get("gf") is not None and m.get("ga") is not None]
             n_h2h_s = len(h2h_scored)
             if n_h2h_s:

@@ -279,6 +279,17 @@ def _scope_from_desc(spec: str, desc: str) -> tuple[str, str, str]:
     return None, "", "ft_reg"
 
 
+_POINTS_WORDS = re.compile(r"\b(1st|2nd|3rd|4th|first|second|third|fourth|half|quarter|qtr|q[1-4]|[12]h|home|away|teams?|total|over|under|"
+                           r"points?|incl|including|excl|excluding|overtime|ot|regular|regulation|time|full|asian|handicap|spread|"
+                           r"line|alternative|alternate|alt|odd|even|or|double|chance|draw|no|bet|1x2|winner|to|win|x)\b|[^a-z]")
+
+
+def _on_the_score(gen_market: str) -> bool:
+    """True when a market's name holds only words about the score of the game, a half or a quarter. A player's name, "3 pts
+    made", "free throws", "consecutive" or "lowest scoring" means it counts something else, and must not pass for points."""
+    return not _POINTS_WORDS.sub("", gen_market).strip()
+
+
 def _infer_market(mid: str, spec: str, market_desc: str, o_desc: str, names: tuple[str, str]):
     """Fallback description-based classifier for SportyBet basketball markets (quarters, halves, alt lines)."""
     gen_market = _generic(market_desc or "", names).lower()
@@ -289,7 +300,7 @@ def _infer_market(mid: str, spec: str, market_desc: str, o_desc: str, names: tup
     # Skip player props, race-to, winning margin, combos for now (those stay in Other markets)
     if any(k in gen_market for k in ("player", "race to", "winning margin", "double-double", "triple-double",
                                       "rebound", "assist", "3-pointer", "three pointer", "block", "steal",
-                                      "highest scoring", " & ", "both teams")):
+                                      "highest scoring", " & ", "both teams")) or not _on_the_score(gen_market):
         return None
 
     if "odd/even" in gen_market or "odd or even" in gen_market:

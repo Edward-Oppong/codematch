@@ -67,7 +67,7 @@
     {% if sr_ctx.home.found or sr_ctx.home.standing %}
     <div class="figure">
       <span>{{ info.home }}{% if sr_ctx.home.league_pos %} (#{{ sr_ctx.home.league_pos }}){% endif %}</span>
-      <b>{{ sr_ctx.home.recent_wdl[-5:] or (sr_ctx.home.standing.points ~ ' pts' if sr_ctx.home.standing else '-') }}</b>
+      <b>{{ sr_ctx.home.recent_wdl[-5:] or (sr_ctx.home.standing.points ~ ' pts' if sr_ctx.home.standing and sr_ctx.home.standing.points is not none else '-') }}</b>
       {% if sr_ctx.home.form_5 is not none %}<small>Form5: {{ '%.2f'|format(sr_ctx.home.form_5) }}</small>{% endif %}
       {% if sr_ctx.home.standing and sr_ctx.home.standing.pos_home %}
       <small>Home #{{ sr_ctx.home.standing.pos_home }} · {{ sr_ctx.home.standing.gf_home }}:{{ sr_ctx.home.standing.ga_home }}</small>
@@ -77,7 +77,7 @@
     {% if sr_ctx.away.found or sr_ctx.away.standing %}
     <div class="figure">
       <span>{{ info.away }}{% if sr_ctx.away.league_pos %} (#{{ sr_ctx.away.league_pos }}){% endif %}</span>
-      <b>{{ sr_ctx.away.recent_wdl[-5:] or (sr_ctx.away.standing.points ~ ' pts' if sr_ctx.away.standing else '-') }}</b>
+      <b>{{ sr_ctx.away.recent_wdl[-5:] or (sr_ctx.away.standing.points ~ ' pts' if sr_ctx.away.standing and sr_ctx.away.standing.points is not none else '-') }}</b>
       {% if sr_ctx.away.form_5 is not none %}<small>Form5: {{ '%.2f'|format(sr_ctx.away.form_5) }}</small>{% endif %}
       {% if sr_ctx.away.standing and sr_ctx.away.standing.pos_away %}
       <small>Away #{{ sr_ctx.away.standing.pos_away }} · {{ sr_ctx.away.standing.gf_away }}:{{ sr_ctx.away.standing.ga_away }}</small>
@@ -186,7 +186,7 @@
 
 {% if n_markets < 100 %}{{ m.snippet(snippet, "This game only has its league markets. Fetch every market", open=True, sb_url=sb_url) }}
 {% else %}{{ m.snippet(snippet, "Refresh this game's odds", sb_url=sb_url) }}{% endif %}
-{{ m.snippet(stats_snippet, "Fetch team form, H2H & standings from SportyBet's Statistics tab") }}
+{{ m.snippet(stats_snippet, "Fetch team form, H2H & standings from SportyBet's match stats") }}
 
 <nav class="tabs" aria-label="Markets">
   {% for f in fams if present[f] or f == (default_fam or 'goals') %}

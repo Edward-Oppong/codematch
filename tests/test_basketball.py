@@ -442,18 +442,18 @@ def test_basketball_stats_match_stats_and_bridge_queuing(app, client):
         q1 = _sr_add_for_event(con, ev_text, {"requests": [], "with_stats": True})
         assert any(r["url"].endswith("/stats_match_stats/73263218") and r["sr_gismo"] for r in q1)
 
-        # When stats_match_stats arrives, bridge queues team_lastx, H2H, and season_livetable
+        # When stats_match_stats arrives, bridge queues team_lastx, H2H, and the table
         q2 = _sr_add_for_event(con, json.dumps(match_stats_payload), {"requests": []})
         urls = [r["url"] for r in q2]
-        assert any(u.endswith("/stats_team_lastx/70436") for u in urls)
-        assert any(u.endswith("/stats_team_lastx/280289") for u in urls)
-        assert any(u.endswith("/stats_versus_recent/70436/280289") for u in urls)
-        assert any(u.endswith("/season_livetable/143460") for u in urls)
+        assert any(u.endswith("/stats_team_lastx/3515") for u in urls)
+        assert any(u.endswith("/stats_team_lastx/3545") for u in urls)
+        assert any(u.endswith("/stats_team_versusrecent/3515/3545") for u in urls)
+        assert any(u.endswith("/stats_season_tables/143460") for u in urls)
 
         # Simulate team_form_cache stored under short Sportradar name "Anadolu" -> resolves for "Anadolu Efes SK"
         con.execute(
             "INSERT INTO team_form_cache (team_id, team_name, fetched_at, form_5, recent_json) VALUES (?, ?, ?, ?, ?)",
-            (70436, "Anadolu", int(time.time()), 1.12, json.dumps([{"result": "W", "is_friendly": False}])),
+            (3515, "Anadolu", int(time.time()), 1.12, json.dumps([{"result": "W", "is_friendly": False}])),
         )
         con.commit()
         ctx = features.sportradar_match_context(con, "Anadolu Efes SK", "Valencia Basket")

@@ -458,7 +458,8 @@ def _stats_basketball_fit(sr_ctx: dict | None, mkt_fit: dict | None) -> tuple[di
         proj_h = 0.5 * (float(h_gf) + float(a_ga))
         proj_a = 0.5 * (float(a_gf) + float(h_ga))
         stat_tot = proj_h + proj_a
-        stat_diff = (proj_h - proj_a) + 2.2
+        split = (h_sr.get("home_n") or 0) >= 3 and (a_sr.get("away_n") or 0) >= 3
+        stat_diff = (proj_h - proj_a) + (0.0 if split else 2.2)     # home and away averages already hold the home edge
     else:
         stat_tot = base_tot if base_tot is not None else 210.0
         stat_diff = mkt_fit["mu_diff"] if (mkt_fit and mkt_fit.get("has_margin")) else 2.2
@@ -469,6 +470,12 @@ def _stats_basketball_fit(sr_ctx: dict | None, mkt_fit: dict | None) -> tuple[di
         h_net = float(h_st["gd"]) / max(1, int(h_st["played"]))
         a_net = float(a_st["gd"]) / max(1, int(a_st["played"]))
         stat_diff = 0.65 * stat_diff + 0.35 * ((h_net - a_net) + 2.2)
+
+    else:                                       # the NBA table has no points difference: use the season's points
+        nets = [ss["points_scored_avg"] - ss["points_allowed_avg"] for ss in (h_sr.get("season_stats") or {}, a_sr.get("season_stats") or {})
+                if ss.get("points_scored_avg") is not None and ss.get("points_allowed_avg") is not None]
+        if len(nets) == 2:
+            stat_diff = 0.65 * stat_diff + 0.35 * ((nets[0] - nets[1]) + 2.2)
 
     h_f5 = float(h_sr["form_5"]) if h_sr.get("form_5") is not None else 1.0
     a_f5 = float(a_sr["form_5"]) if a_sr.get("form_5") is not None else 1.0

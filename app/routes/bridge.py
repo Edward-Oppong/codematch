@@ -268,7 +268,7 @@ def _follow_top_leagues(j, text):
 MAX_TICKED_STATS = 30
 MAX_STATS_QUEUE = 600     # the most stats requests one fetch may line up, whatever the answers ask for
 BIG_FETCH = 30            # above this many games, only the stats below are asked for
-CORE_STATS = {"stats_match_stats", "stats_team_lastx", "stats_versus_recent", "season_livetable", "stats_season_uniqueteamstats"}
+CORE_STATS = {"stats_match_stats", "stats_team_lastx", "stats_team_versusrecent", "stats_season_tables", "stats_season_uniqueteamstats"}
 
 
 @bp.post("/stats-queue")
@@ -293,7 +293,7 @@ def stats_queue():
         return jsonify(error="Stats for these games are already up to date, or no games are saved yet. Fetch the league games first."), 400
     notes = []
     if not stats_pass_until(con):
-        notes.append("No stats pass yet. On the SportyBet tab, open any match, tap its Statistics tab, then click CodeMatch there.")
+        notes.append("No stats pass yet. On the SportyBet tab, open any match, click the small chart icon beside the match name (Stats on the phone site), then click CodeMatch there.")
     job = {"id": secrets.token_hex(6), "label": "Stats for the upcoming games", "requests": add[:300],
            "created": int(time.time()), "status": "waiting", "received": 0, "failed": 0, "msgs": [],
            "sr_queued": [r["url"] for r in add[:300]], "stats_job": True}
@@ -508,6 +508,12 @@ def _q_sr(add: list[dict], already: set[str], label: str, url: str):
 
 def _sr_queue_football_extras(con, mid_num: str | None, sid, sides, sport_id, now: int, already: set[str], add: list[dict], start_ms: int | None = None):
     """Queue season stats, team discipline/scoring, usual lineups, match info/funfacts, and live/confirmed squads."""
+    if int(sport_id or 1) not in (1, 2):
+        return
+    if sid and int(sport_id or 1) == 2:             # basketball: points scored and allowed, which its table lacks
+        row = con.execute("SELECT fetched_at FROM season_team_stats WHERE season_id=? LIMIT 1", (str(sid),)).fetchone()
+        if not row or now - (row[0] or 0) >= _SR_STALE_SECS:
+            _q_sr(add, already, f"season stats: {sid}", f"{GISMO_BASE}/stats_season_uniqueteamstats/{sid}")
     if int(sport_id or 1) != 1:
         return
     if sid:
@@ -588,12 +594,12 @@ def _sr_queue_cached_match_extras(con, mid_num: str, now: int, already: set[str]
             (f"{h_id}_{a_id}", f"{a_id}_{h_id}"),
         ).fetchone()
         if not h2h_row or now - (h2h_row[0] or 0) >= _SR_STALE_SECS:
-            _q_sr(add, already, f"h2h: {h.get('name', h_id)} vs {a.get('name', a_id)}", f"{GISMO_BASE}/stats_versus_recent/{h_id}/{a_id}")
+            _q_sr(add, already, f"h2h: {h.get('name', h_id)} vs {a.get('name', a_id)}", f"{GISMO_BASE}/stats_team_versusrecent/{h_id}/{a_id}")
     sid = meta.get("season_id")
     if sid:
         st_row = con.execute("SELECT fetched_at FROM league_standings WHERE tournament_id=? LIMIT 1", (str(sid),)).fetchone()
         if not st_row or now - (st_row[0] or 0) >= _SR_STALE_SECS:
-            _q_sr(add, already, f"standings: season {sid}", f"{GISMO_BASE}/season_livetable/{sid}")
+            _q_sr(add, already, f"standings: season {sid}", f"{GISMO_BASE}/stats_season_tables/{sid}")
     _sr_queue_football_extras(con, mid_num, sid, (h, a), meta.get("sport_id"), now, already, add, start_ms=start_ms)
 
 
@@ -667,7 +673,7 @@ def _sr_add_for_event(con, text, j):
             (f"{h_id}_{a_id}", f"{a_id}_{h_id}"),
         ).fetchone()
         if not h2h_row or now - (h2h_row[0] or 0) >= _SR_STALE_SECS:
-            url = f"{GISMO_BASE}/stats_versus_recent/{h_id}/{a_id}"
+            url = f"{GISMO_BASE}/stats_team_versusrecent/{h_id}/{a_id}"
             if url not in already:
                 already.add(url)
                 add.append({"label": f"h2h: {parsed['home']['name']} vs {parsed['away']['name']}", "url": url, "sr_gismo": True})
@@ -675,7 +681,7 @@ def _sr_add_for_event(con, text, j):
         if sid:
             st_row = con.execute("SELECT fetched_at FROM league_standings WHERE tournament_id=? LIMIT 1", (str(sid),)).fetchone()
             if not st_row or now - (st_row[0] or 0) >= _SR_STALE_SECS:
-                _q_sr(add, already, f"standings: season {sid}", f"{GISMO_BASE}/season_livetable/{sid}")
+                _q_sr(add, already, f"standings: season {sid}", f"{GISMO_BASE}/stats_season_tables/{sid}")
         _sr_queue_football_extras(
             con, parsed.get("match_id"), sid,
             (parsed["home"], parsed["away"]), parsed.get("sport_id"),
@@ -860,7 +866,7 @@ def summary(j):
 
 
 STATS_SKIPPED = ("Team stats were NOT fetched: SportyBet's stats service needs a fresh pass that only a match page gives. "
-                 "Open any match on SportyBet, tap its Statistics tab, then click the button there. It then fetches the stats that were skipped.")
+                 "Open any match on SportyBet, click the small chart icon beside the match name (Stats on the phone site), then click the button there. It then fetches the stats that were skipped.")
 
 
 def stats_skipped(j):

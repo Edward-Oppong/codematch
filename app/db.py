@@ -477,6 +477,7 @@ CREATE TABLE IF NOT EXISTS league_standings(
             store.save_event(con, ev, league=leagues.get(ev.get("eventId")), saved_at=r["saved_at"],
                              history=False, commit=False)
         con.execute("DELETE FROM blobs WHERE kind='event'")
+    _clear_wrong_team_stats(con)
     con.commit()
     # older versions stored every price at every import; drop the repeats once
     if not con.execute("SELECT 1 FROM blobs WHERE key='history_pruned'").fetchone():
@@ -496,3 +497,24 @@ def close_db(_exc=None):
     con = g.pop("db", None)
     if con is not None:
         con.close()
+
+
+def _clear_wrong_team_stats(con):
+    """Once per database. Up to v51 team stats were asked for with the wrong team number (see parser._team_number), away
+    results were read from the home side, and basketball side bets were priced as total points. The stats cannot be told
+    apart from good ones, so they go; the next stats fetch brings them back. Games, codes, bets and results stay."""
+    if con.execute("SELECT 1 FROM blobs WHERE key='fix_team_numbers'").fetchone():
+        return
+    for r in con.execute("SELECT key, body FROM blobs WHERE key LIKE 'sr_match:%'").fetchall():
+        try:
+            b = json.loads(r["body"])
+            for side in ("home", "away"):
+                b[side]["team_id"] = int(b[side]["uid"])
+            con.execute("UPDATE blobs SET body=? WHERE key=?", (json.dumps(b), r["key"]))
+        except (ValueError, KeyError, TypeError):
+            con.execute("DELETE FROM blobs WHERE key=?", (r["key"],))
+    for t in ("team_form_cache", "h2h_cache", "team_lineup_cache", "team_discipline_scoring", "season_team_stats"):
+        con.execute(f"DELETE FROM {t}")
+    con.execute("DELETE FROM league_standings WHERE sport_id='sr:sport:2'")
+    con.execute("DELETE FROM priced_at WHERE event_id IN (SELECT event_id FROM events WHERE sport_id='sr:sport:2')")
+    con.execute("INSERT INTO blobs(key, kind, saved_at, body) VALUES('fix_team_numbers', 'meta', strftime('%s','now'), '{}')")

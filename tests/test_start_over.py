@@ -53,7 +53,7 @@ def test_every_table_is_emptied_and_settings_stay(client, app, arsenal):
     con = _con(app)
     left = {t: con.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0] for t in _tables(con) if t != "blobs"}
     assert not {t: n for t, n in left.items() if n}
-    assert {r[0] for r in con.execute("SELECT key FROM blobs")} <= {"settings", "history_pruned"}
+    assert {r[0] for r in con.execute("SELECT key FROM blobs")} <= {"settings", "history_pruned", "fix_team_numbers"}
     s = store.settings(con)
     assert s["groq_key"] == "test-key" and s["or_key"] == "or-test" and s["bridge_key"] == "bk" and s["bankroll"] == 500
     assert "groq_pause_until" not in s and "last_cover" not in s

@@ -179,6 +179,31 @@ def _fit_1d(pts: list[tuple[float, float, float]], default_sigma: float, sigma_b
     return best_mu, best_sig
 
 
+_PERIODS = {"1h": 0.7071, "2h": 0.7071, "1q": 0.5, "2q": 0.5, "3q": 0.5, "4q": 0.5}
+
+
+def _period_shares(picks_list: list[dict], mu_total: float, sig_total: float) -> dict[str, float]:
+    """The share of the points each half and quarter brings, read from its own over/under lines. A fixed share does not
+    fit every game: on a real NBA game the first half lines sat at 52% of the total, not at 49.5%."""
+    pairs: dict[str, dict[float, dict]] = {}
+    for p in picks_list:
+        prefix, _, rest = (p.get("label") or "").partition(": ")
+        per, m = prefix.lower()[:2], _OU_RE.match(rest.strip())
+        if per in _PERIODS and prefix.lower() == f"{per} total" and m and not _is_whole(float(m.group(2))):
+            pairs.setdefault(per, {}).setdefault(float(m.group(2)), {})[m.group(1)] = (p.get("odds"), p.get("prob"))
+    out = {}
+    for per, lines in pairs.items():
+        sig, mus = sig_total * _PERIODS[per], []
+        for line, s in lines.items():
+            (oo, po), (ou, pu) = s.get("Over", (None, None)), s.get("Under", (None, None))
+            q = _devig_two_way(oo, ou, po, pu)
+            if q is not None and 0.2 <= q <= 0.8:
+                mus.append(line + sig * norm_ppf(q))
+        if mus and 0.15 < sum(mus) / len(mus) / mu_total < 0.65:
+            out[per] = sum(mus) / len(mus) / mu_total
+    return out
+
+
 def fit_event(picks_list: list[dict]) -> dict | None:
     """Fit implied Gaussian margin & total distributions for a basketball game."""
     margin_pts, total_pts = _extract_anchors(picks_list)
@@ -219,6 +244,7 @@ def fit_event(picks_list: list[dict]) -> dict | None:
         "mu_home": round(mu_home, 2) if mu_home is not None else None,
         "mu_away": round(mu_away, 2) if mu_away is not None else None,
         "sigma_team": round(sig_team, 2),
+        "shares": _period_shares(picks_list, mu_total, sig_total) if has_total else {},
         "p_home": round(p_home, 4) if p_home is not None else None,
         "p_away": round(1.0 - p_home, 4) if p_home is not None else None,
         "fair_spread_home": round(-mu_diff, 1) if has_margin else None,
@@ -244,6 +270,7 @@ def predict_label(fit: dict | None, label: str) -> float | None:
     plow = prefix.lower()
     rlow = rest.strip().lower()
     m_scale, s_scale = _scope_scale(plow)
+    share = (fit.get("shares") or {}).get(plow[:2])     # this game's own share of points for the half or quarter
     is_reg_only = "(incl. ot)" not in plow and not any(plow.startswith(x) for x in ("1h ", "2h ", "1q ", "2q ", "3q ", "4q "))
 
     # Winner (incl. OT)
@@ -266,9 +293,9 @@ def predict_label(fit: dict | None, label: str) -> float | None:
         mu_d = fit["mu_diff"] * m_scale
         sig_d = fit["sigma_diff"] * s_scale
         # Regulation tie ~ P(-0.5 < M < 0.5)
-        p_tie = max(0.0, norm_cdf(0.5 / sig_d) - norm_cdf(-0.5 / sig_d))
-        p_h_win = 1.0 - norm_cdf(0.5 / sig_d)
-        p_a_win = norm_cdf(-0.5 / sig_d)
+        p_a_win = norm_cdf((-0.5 - mu_d) / sig_d)
+        p_h_win = 1.0 - norm_cdf((0.5 - mu_d) / sig_d)
+        p_tie = max(0.0, 1.0 - p_h_win - p_a_win)
         if rlow in ("home", "1"):
             return p_h_win
         if rlow in ("away", "2"):
@@ -303,7 +330,7 @@ def predict_label(fit: dict | None, label: str) -> float | None:
         if not m:
             return None
         kind, line = m.group(1), float(m.group(2))
-        mu = fit["mu_home"] * (m_scale / 0.495 * 0.5 if m_scale < 1.0 else 1.0)
+        mu = fit["mu_home"] * (share or m_scale)
         sig = fit["sigma_team"] * s_scale
         if kind == "Over":
             thresh = line + 0.5 if _is_whole(line) else line
@@ -318,7 +345,7 @@ def predict_label(fit: dict | None, label: str) -> float | None:
         if not m:
             return None
         kind, line = m.group(1), float(m.group(2))
-        mu = fit["mu_away"] * (m_scale / 0.495 * 0.5 if m_scale < 1.0 else 1.0)
+        mu = fit["mu_away"] * (share or m_scale)
         sig = fit["sigma_team"] * s_scale
         if kind == "Over":
             thresh = line + 0.5 if _is_whole(line) else line
@@ -336,7 +363,7 @@ def predict_label(fit: dict | None, label: str) -> float | None:
         kind, line = m.group(1), float(m.group(2))
         # Slightly adjust regulation-only full game total (OT happens ~6% of games adding ~18 pts => ~1.1 pts)
         ot_adj = -1.1 if is_reg_only else 0.0
-        mu = fit["mu_total"] * m_scale + ot_adj
+        mu = fit["mu_total"] * (share or m_scale) + ot_adj
         sig = fit["sigma_total"] * s_scale
         if kind == "Over":
             thresh = line + 0.5 if _is_whole(line) else line
