@@ -169,7 +169,7 @@ def board(con, sport_id, now_ms, stats_of=None):
         if r["event_id"] in blocked or not str(r["event_id"]).startswith("sr:match:"):
             continue
         ev = saved.get(r["event_id"])
-        full = bool(ev and (ev["full_at"] or ev["n_markets"] >= 100))
+        full = bool(ev and ev["full_at"])
         n_ready += full
         state, words = "listed", ""
         if ev and full:
@@ -181,6 +181,8 @@ def board(con, sport_id, now_ms, stats_of=None):
                 words += ", stats in" if st == "found" else ", no stats yet" if st == "not asked" else ", the stats did not come" if st == "asked" else f", {st_words}"
         elif ev:
             state, words = "short", "short list of markets only"
+            if stats_of:
+                words += f", {stats_of(ev)[1]}"
         day = datetime.datetime.fromtimestamp(r["start_ms"] / 1000, timezone.utc).date()
         near = (day - today).days < NEAR_DAYS
         key = day.isoformat() if near else "later"

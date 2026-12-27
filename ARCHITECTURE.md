@@ -231,7 +231,14 @@ Value Singles starts from SportyBet's own list of upcoming games (`fixtures.py`,
    Sportradar covers; `_queue_from_teams` then asks only for the stats that are covered and missing or a day old.
 `events.full_at` records when a game's own page (every market) was last fetched. A page with under 60% of the markets the calendar
 counted (`store.FULL_SHARE`) is not called full.
+The league pages use the same path (`bridge.whole_games`): their lists are followed by every market of the games of the next 7 days, the price
+check and the stats. Only a game whose own page was fetched counts as ready. A click with an old bookmark is recorded (`old_button`) and named.
 Still to come: no pick from a game that is not full.
+
+## Codes and the supervisor (v55)
+A pick a supervisor kept on a page is remembered for 6 hours (`supervisor.remember_approved`), so making a code from it asks nothing again,
+unless its odds moved by more than 5%. `vet_selections` still runs on every code and asks about every other pick. With strict review on and Groq
+at its limit, unchecked picks stay out of codes and the message says until when.
 
 ## The stats pass (button v8)
 The button finds the pass in the page's own Sportradar requests. On a match page without one, it opens the stats itself (the chart icon beside

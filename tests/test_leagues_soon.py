@@ -81,10 +81,11 @@ def test_the_whole_trip_from_an_empty_app(client, app, arsenal):
     send = lambda obj: client.post(f"/bridge/import?job={job['id']}&k={k}", headers=SB, data=json.dumps(obj)).get_json()
     add = [q for q in send(_directory(("sr:tournament:17", "Premier League")))["add"] if not q.get("sr_gismo")]
     assert len(add) == 1 and "sr:tournament:17" in add[0]["body"]
-    assert send(make_league([future(arsenal, 20)]))["ok"]
+    more = send(make_league([future(arsenal, 20)]))
+    assert more["ok"] and "factsCenter/event?" in more["add"][0]["url"]            # then every market of its games
     client.post(f"/bridge/done?job={job['id']}&k={k}&failed=0", headers=SB)
     s = client.get(f"/bridge/status?job={job['id']}").get_json()
-    assert s["status"] == "done" and s["redirect_to"] == "/quick"
+    assert s["status"] == "done" and s["redirect_to"] == "/quick?step=3"
     assert "Arsenal" in client.get("/games/").get_data(as_text=True)
     assert _press(client)[0] == 200                               # and the next press finds that league
     assert _asked(con) == {"17"}

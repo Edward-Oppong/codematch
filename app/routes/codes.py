@@ -725,10 +725,10 @@ def make():
         return jsonify(error=(started[0]["why"] if started else "Tick at least one pick first.")), 400
     sels, notes = disguise.weigh(get_db(), sels, store.settings(get_db()).get("order", "safe"))
     notes = started + notes
-    sels, vetted, _state = supervisor.vet_selections(get_db(), sels, store.settings(get_db()).get("order", "safe"))
+    sels, vetted, state = supervisor.vet_selections(get_db(), sels, store.settings(get_db()).get("order", "safe"))
     notes = notes + vetted
     if not sels:
-        return jsonify(error="Groq left out every ticked pick: " + "; ".join(n["why"] for n in vetted)), 400
+        return jsonify(error=supervisor.why_empty(vetted, state)), 400
     per = int(min(max(num(request.form, "per_code", MAX_LEGS), 1), MAX_LEGS))
     parts = snippets.split_evenly(sels, per)
     if len(parts) > MAX_CODES:

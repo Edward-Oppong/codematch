@@ -8,6 +8,7 @@
 <div class="switches">
   {{ s.switch('sport', [('fb', 'Football'), ('bb', 'Basketball')], sport, keep) }}
 </div>
+{% if button_outdated %}<p class="msg err" role="alert"><b>Your CodeMatch bookmark is an old one, so it can't bring the stats.</b> Open <a href="{{ url_for('imports.index') }}#button">Settings</a>, drag the new button to your bookmarks bar and delete the old one.</p>{% endif %}
 {% set aiq = request.args.get('ai') %}
 {% if aiq == 'on' %}<p class="msg">The AI will look up those games online. Picks appear below when it finds something usable.</p>
 {% elif aiq == 'off' %}<p class="msg err">Turn Groq on with a key, and allow web lookup, in Settings first.</p>
@@ -29,7 +30,7 @@
 
 <details class="card flow{{ ' now' if step == 2 }}{{ ' done' if board.ready }}"{{ ' open' if step == 2 }}>
   <summary><span class="n">{{ '✓' if board.ready else '2' }}</span> <b>Choose your leagues</b>
-    <span class="muted small">{% if not board.n %}After step 1{% elif board.ready %}{{ board.ready }} game{{ 's' if board.ready != 1 }} ready{% if flow.ready %}. Stats in for {{ flow.ready }} of {{ flow.n }}{% endif %}{% if flow.need_stats and flow.waiting %}. Waiting for stats: {{ flow.waiting }} game{{ 's' if flow.waiting != 1 }}{% endif %}{% else %}Type your days, tick the leagues, fetch once{% endif %}</span></summary>
+    <span class="muted small">{% if not board.n %}After step 1{% elif board.saved %}{% if board.ready %}{{ board.ready }} game{{ 's' if board.ready != 1 }} ready{% else %}Only short lists of markets so far, so fetch your leagues here{% endif %}{% if flow.ready %}. Stats in for {{ flow.ready }} of {{ flow.n }}{% else %}. No stats yet{% endif %}{% if flow.need_stats and flow.waiting %}. Waiting for stats: {{ flow.waiting }} game{{ 's' if flow.waiting != 1 }}{% endif %}{% else %}Type your days, tick the leagues, fetch once{% endif %}</span></summary>
   {% if board.n %}
   <form class="fetch" method="post" id="flow-games" data-sport="{{ sport }}" onsubmit="return !!event.submitter">
     <input type="hidden" name="sport" value="{{ sport }}">

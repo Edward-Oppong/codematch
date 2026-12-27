@@ -17,8 +17,8 @@
     if (d.groq.state === "on") g.append(el("small", "muted", d.groq.research ? "Looks up games online when stats are missing." : "Online lookup is off."));
     const sp = document.getElementById("act-pass");
     if (sp) { sp.replaceChildren(el("h4", null, "Stats pass"));
-      sp.append(el("div", null, d.stats_pass ? "Active until " + new Date(d.stats_pass * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}) + ". League fetches bring their stats now." : "None. League fetches will skip stats."));
-      if (!d.stats_pass) sp.append(el("small", "warn", "Open any match on SportyBet, click the small chart icon beside the match name (Stats on the phone site), wait for the stats to show, then click CodeMatch once. Then fetch the league games."));
+      sp.append(el("div", null, d.stats_pass ? "Active until " + new Date(d.stats_pass * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}) + ". League fetches bring their stats now." : "None yet."));
+      if (!d.stats_pass) sp.append(el("small", "warn", "The next fetch gets one by itself: click the new CodeMatch button on the match page that opens."));
     }
     if (d.cover) g.append(el("small", "muted", "Stats for " + d.cover[0] + " of " + d.cover[1] + " games on Value Singles."));
     const jb = document.getElementById("act-job");

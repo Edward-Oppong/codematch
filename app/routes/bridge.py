@@ -375,6 +375,56 @@ def fetch_leagues():
     return jsonify(id=job["id"], n=n, url=page, need_pass=need_pass, notes=notes)
 
 
+FOLLOW_DAYS = 7           # a league list holds games weeks ahead; only those this near are fetched in full with it
+
+
+def whole_games(con, job, tids=()):
+    """A fetch of league lists that goes on to every market of their games, the price check and the stats, like the ticks on Value Singles.
+    Returns what the page needs to know: {need_pass, url}, the url being a match page where the button can open the stats."""
+    job.update(league_games=True, price_first=True, fair=0, dear=0, ticked=True, league_import=False)
+    job.setdefault("sr_queued", [])
+    job.setdefault("redirect_to", url_for("simple.today_page", step=3))
+    _save(con, job)
+    if stats_pass_until(con):
+        return {"need_pass": False, "url": None}
+    from ..sources.sportybet.parse import match_url
+    now, tids = int(time.time() * 1000), list(tids)
+    rows = [dict(r) for t in ("events", "fixtures") for r in con.execute(
+        f"SELECT event_id, tournament_id, home, away, category, tournament, start_ms, sport_id, {'n_markets' if t == 'events' else 'n_total'} AS n FROM {t} "
+        "WHERE start_ms>? AND event_id LIKE 'sr:match:%'", (now,))]
+    if not rows:
+        return {"need_pass": True, "url": None}
+    best = max(rows, key=lambda r: (r["tournament_id"] in tids, r["n"] or 0))
+    return {"need_pass": True, "url": match_url({"sport": {"name": "Basketball" if best["sport_id"] == "sr:sport:2" else "Football"}}, best)}
+
+
+def _follow_leagues(j, text):
+    """A league list arrived: its games of the coming days, each to be fetched in full on the same trip."""
+    from ..sources.sportybet import snippets
+    from ..sources.sportybet.parse import classify
+    try:
+        obj = json.loads(text, strict=False)
+    except ValueError:
+        return []
+    if classify(obj) != "league":
+        return []
+    now, had = int(time.time() * 1000), j.setdefault("games", [])
+    seen, todo = set(had), []
+    for lg in obj["data"]:
+        for e in (lg.get("events") or []) if isinstance(lg, dict) else []:
+            eid, at = str(e.get("eventId") or ""), e.get("estimateStartTime") or 0
+            if eid.startswith("sr:match:") and eid not in seen and now < at < now + FOLLOW_DAYS * 86400000:
+                seen.add(eid)
+                todo.append((at, eid, f"{e.get('homeTeamName')} v {e.get('awayTeamName')}"))
+    todo = sorted(todo)[:max(0, MAX_GAMES - len(had))]
+    if not todo:
+        return []
+    had += [eid for _, eid, _ in todo]
+    add = list(snippets.events_snippet([(eid, name) for _, eid, name in todo]).requests)
+    j["requests"] += add
+    return add
+
+
 def _price_first(con, job_id, text):
     """A game of a league fetch arrived: is anything in it priced fairly? Returns (fair, the stats to ask for), or None when it is something else."""
     j = _job(con)
@@ -569,6 +619,8 @@ def job():
                        message="nothing queued. In CodeMatch, press a \"Fetch with the CodeMatch "
                                "button\" button first, or open a match page here and click again.")
     j["status"] = "fetching"
+    if outdated:
+        j["old_button"] = True
     _save(con, j)
     return jsonify(id=j["id"], requests=j["requests"], sr_token=sr_token, sr_base=base,
                        want_stats=bool(j.get("price_first") or j.get("sr_queued")))
@@ -891,6 +943,8 @@ def import_one():
             add = _follow_top_leagues(j, text)
         if j.get("follow") == "calendar":
             add = _follow_calendar(con, j, text)
+        if j.get("league_games"):
+            add = add + _follow_leagues(j, text)
         # Auto-queue missing/stale Sportradar stats for the just-imported game(s)
         sr_add = _sr_add_for_event(con, text, j)
         if checked:
@@ -986,7 +1040,8 @@ def made_codes(j):
 
 def _league_summary(j):
     """What a league fetch brought, in the order it happens: games, the price check, the stats."""
-    got, asked, fair, dear = j.get("received", 0), j.get("n_markets") or 0, j.get("fair", 0), j.get("dear", 0)
+    fair, dear = j.get("fair", 0), j.get("dear", 0)
+    got, asked = fair + dear, j.get("n_markets") or len(j.get("games") or [])
     out = f"{got} game{'s' if got != 1 else ''} in with every market"
     if got < asked:
         out += f", {asked - got} did not arrive"
@@ -994,7 +1049,11 @@ def _league_summary(j):
         out += f". {fair} {'have' if fair != 1 else 'has'} a fair price" + (f", {dear} cost{'s' if dear == 1 else ''} too much and {'were' if dear != 1 else 'was'} set aside" if dear else "")
     if j.get("sr_received"):
         out += f". {j['sr_received']} stats answers saved"
-    return out + "." + (" " + STATS_SKIPPED if stats_skipped(j) else "")
+    return out + "." + (" " + (OLD_BUTTON if j.get("old_button") else STATS_SKIPPED) if stats_skipped(j) else "")
+
+
+OLD_BUTTON = ("Team stats were NOT fetched: the CodeMatch bookmark you clicked is an old one, and only the new one can open the stats. "
+              "In Settings, drag the new button to your bookmarks bar, delete the old one, then fetch again.")
 
 
 def summary(j, con=None):
@@ -1055,6 +1114,7 @@ def status():
         sr_received=0 if j.get("stats_job") else j.get("sr_received", 0),
         sr_total=0 if j.get("stats_job") else len(j.get("sr_queued", [])),
         failed=j.get("failed", 0),
+        old_button=bool(j.get("old_button")),
         msgs=j["msgs"][-40:],
         summary=summary(j, get_db()),
         ticked=bool(j.get("ticked")), picks_url=j.get("redirect_to") if j.get("ticked") and j.get("received") else None,

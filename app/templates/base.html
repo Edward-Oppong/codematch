@@ -339,7 +339,7 @@
       }
       if (s.status === "done" && s.skipped && !s.check_html) {        // no stats pass: the next click on a Statistics tab gets them
         btn.disabled = false;
-        out.innerHTML = "<span class='msg err' role='alert' style='display:block'><b>" + (s.picks_url ? "The markets are in, but the stats did not come." : "The stats did not come.") + "</b> On SportyBet, open a match, click the small <b>chart icon</b> beside its name (<b>Stats</b> on the phone site), wait for the stats to show, then click <b>CodeMatch</b> again. This page is still watching." + (s.picks_url ? " Or <a href='" + s.picks_url + "'>see your picks without stats</a>." : "") + "</span>";
+        out.innerHTML = "<span class='msg err' role='alert' style='display:block'><b>" + (s.picks_url ? "The markets are in, but the stats did not come." : "The stats did not come.") + "</b> " + (s.old_button ? "The bookmark you clicked is an old one. <a href='{{ url_for('imports.index') }}#button'>Get the new button in Settings</a>, delete the old one, then fetch again. " : "") + "On SportyBet, open a match, click the small <b>chart icon</b> beside its name (<b>Stats</b> on the phone site), wait for the stats to show, then click <b>CodeMatch</b> again. This page is still watching." + (s.picks_url ? " Or <a href='" + s.picks_url + "'>see your picks without stats</a>." : "") + "</span>";
         if (Date.now() - started < 15 * 60 * 1000) setTimeout(tick, 2000);
         return;
       }

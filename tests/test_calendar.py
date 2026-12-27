@@ -229,6 +229,42 @@ def test_a_basketball_league_goes_the_same_way(client, con):
     assert con.execute("SELECT full_at FROM events").fetchone()["full_at"]                            # 319 of the 341 listed is the whole game
 
 
+def nba():
+    with open(os.path.join(os.path.dirname(__file__), "fixtures", "nba_clippers_memphis.jsonl"), encoding="utf-8") as f:
+        ev = json.loads(f.readline())["data"]
+    return {**ev, "estimateStartTime": int(time.time() * 1000) + DAY}
+
+
+def test_a_fetch_from_the_basketball_leagues_page_brings_markets_and_stats_too(client, con):
+    """It used to stop at the league list: 63 games were called ready, and not one had stats."""
+    ev = nba()
+    mid, far = ev["eventId"].split(":")[-1], {**ev, "eventId": "sr:match:5", "estimateStartTime": ev["estimateStartTime"] + 20 * DAY}
+    league = {"bizCode": 10000, "data": [{"id": "sr:tournament:132", "name": "NBA", "categoryName": "USA", "sportId": "sr:sport:2", "events": [ev, far]}]}
+    importer.import_text(con, json.dumps(league))
+    html = client.get("/quick?sport=bb&step=2").get_data(as_text=True)
+    assert "game ready" not in html and "short list of markets only" in html                         # a list with 100 rows is still only the list
+    r = client.post("/basketball/queue", data={"tid": "sr:tournament:132", "other_opt": "1"}, headers=HERE).get_json()
+    assert r["need_pass"] and "/basketball/" in r["url"] and r["url"].endswith(ev["eventId"])
+    asked, s = click(client, con, r["id"], lambda u: {"bizCode": 10000, "data": ev} if "factsCenter/event?" in u else league if "pcEvents" in u else None)
+    assert asked[-1].endswith(f"/match_info/{mid}") and not any("A5" in u or u.endswith("/5") for u in asked)      # not the game three weeks away
+    assert "1 game in with every market. 1 has a fair price" in s["summary"] and s["skipped"]
+    assert "1 game ready" in client.get("/quick?sport=bb&step=2").get_data(as_text=True)
+
+
+def test_an_old_bookmark_is_named_as_the_reason(client, con):
+    ev = nba()
+    e = {**listed(ev, ev["eventId"].split(":")[-1], 341, "sr:tournament:132"), "sport": {"id": "sr:sport:2", "category": {"name": "USA"}}}
+    calendar(con, e, league="sr:tournament:132")
+    r = fetch(client, ["sr:tournament:132"], ev["estimateStartTime"], sport="bb").get_json()
+    k = bridge.key(con)
+    client.get(f"/bridge/job?v=7&k={k}", headers=SB)
+    client.post(f"/bridge/import?job={r['id']}&k={k}", data=json.dumps({"bizCode": 10000, "data": ev}), headers=SB)
+    client.post(f"/bridge/done?job={r['id']}&failed=0&k={k}", headers=SB)
+    s = client.get(f"/bridge/status?job={r['id']}").get_json()
+    assert s["skipped"] and s["old_button"] and "is an old one" in s["summary"]
+    assert "bookmark is an old one" in client.get("/quick?sport=bb").get_data(as_text=True)
+
+
 def test_dates_leagues_and_empty_days_are_checked(client, con):
     now = int(time.time() * 1000)
     calendar(con, listed({"estimateStartTime": now + 20 * DAY}, 1), listed({"estimateStartTime": now + 5 * DAY}, 2))
