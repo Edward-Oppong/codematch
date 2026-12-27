@@ -7,7 +7,7 @@ import time
 
 from flask import Blueprint, current_app, jsonify, redirect, render_template, request, url_for
 
-from .. import fixtures, store
+from .. import dates, fixtures, store
 from ..analysis import codes as review
 from ..analysis import review as supervise
 from ..analysis import choice, disguise, dossier, edge, features, gate, llm, overlap, reasoning, supervisor, record, settle, target, today, words
@@ -32,13 +32,9 @@ MAX_CODES = 10                # codes made in one go, at most (each trip fetches
 
 
 def _window(key, date_val=""):
-    if date_val:
-        try:
-            d = datetime.date.fromisoformat(date_val)
-            to_ms = lambda x: int(datetime.datetime(x.year, x.month, x.day, tzinfo=datetime.timezone.utc).timestamp() * 1000)
-            return to_ms(d), to_ms(d + datetime.timedelta(days=1))
-        except ValueError:
-            pass
+    span = dates.span(date_val)
+    if span:
+        return dates.window(*span)
     if key == "weekend":
         sat, sun = weekend_bounds()
         to_ms = lambda x: int(datetime.datetime(x.year, x.month, x.day, tzinfo=datetime.timezone.utc).timestamp() * 1000)
@@ -58,13 +54,8 @@ def _choices(con):
         store.save_settings(con, order=mode)
     else:
         mode = store.settings(con).get("order", "safe")
-    date_val = ""
-    raw_date = (a.get("date") or "").strip()
-    if raw_date:
-        try:
-            date_val = datetime.date.fromisoformat(raw_date).isoformat()
-        except ValueError:
-            date_val = ""
+    span = dates.span(a.get("date"))
+    date_val = dates.key(*span) if span else ""
     days = "custom" if date_val else (a.get("days") if a.get("days") in DAYS else "3")
     return sport, mode, days, date_val
 
@@ -119,6 +110,12 @@ def ai_lookup():
     """Let the AI look up the ticked games online and decide them without Sportradar stats. Shown on the card as such."""
     con = get_db()
     eids = [e for e in dict.fromkeys(request.form.getlist("eid")) if e.startswith("sr:match:") and e.split(":")[-1].isdigit()][:40]
+    span = [dates.day(request.form.get(k)) for k in ("from", "to")]
+    if not eids and all(span) and span[0] <= span[1]:           # the ticked leagues: their fetched games that have no stats
+        sid = "sr:sport:2" if request.form.get("sport") == "bb" else "sr:sport:1"
+        rows = fixtures.in_leagues(con, sid, request.form.getlist("tid"), *dates.window(*span))
+        have = {r["event_id"] for r in store.list_events(con, now_ms(), None, sport_id=sid)}
+        eids = [r["event_id"] for r in rows if r["event_id"] in have and today.stats_state(con, r)[0] != "found"][:40]
     if not eids:
         return redirect(url_for("simple.today_page", ai="none"))
     if not (llm.active(con) and llm.config(con)["research"]):
@@ -260,6 +257,8 @@ def today_page():
     step = int(step) if step in ("1", "2", "3") else (1 if not board["n"] else 2 if not board["saved"] else 2 if flow["need_stats"] and not (flow["ready"] or cards or passed or undecided) else 3)
     if step == 2 and not board["n"]:
         step = 1
+    first = datetime.datetime.now(datetime.timezone.utc).date()
+    span = dates.span(date_val) or (first, first + datetime.timedelta(days=2))
     combo = None
     if f["goal"] and cards:                       # the likeliest set of these picks that reaches the total odds asked for
         got = target.best_for_odds([[c] for c in cards if not c["push"]], f["goal"])
@@ -281,7 +280,7 @@ def today_page():
     soon = record.closing_soon(con, now)
     leagues = [l for l in store.imported_leagues(con, sport_id="sr:sport:2" if sport == "bb" else "sr:sport:1") if (l["last"] or 0) >= now]
     return render_template(
-        "simple/picks.html", cards=cards, sport=sport, mode=mode, days=days, date_val=date_val, day_names=DAYS, modes=today.MODES,
+        "simple/picks.html", cards=cards, date_show=dates.show(date_val), from_day=dates.show(span[0].isoformat()), to_day=dates.show(span[1].isoformat()), sport=sport, mode=mode, days=days, date_val=date_val, day_names=DAYS, modes=today.MODES,
         flow=flow, board=board, step=step, f=f, markets=choice.MARKETS[sport], dirs=choice.DIRS, leagues=leagues, combo=combo, more=more,
         cover_n=ready, passed=passed, undecided=undecided, reviewing=reviewing, summary=summary, ai_note=ai_note, ai_on=ai_on, n_games=len(games),
         refused=choice.refused(games, f) if not cards and not passed and not undecided else (0, None), n_empty=ready - len(plan) - more, proof=record.proof(con), closing=snippets.events_snippet(soon) if soon else None, n_closing=len(soon),

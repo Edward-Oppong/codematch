@@ -656,6 +656,13 @@ def parse_team_scoringconceding(obj: dict) -> dict | None:
     }
 
 
+def covers(obj: dict) -> dict:
+    """What Sportradar says it holds for this match's league (statscoverage), so the rest is not asked for."""
+    data = _d((_docs(obj) or [{}])[0].get("data"))
+    cov = _d(_d(data.get("match")).get("statscoverage")) or _d(data.get("statscoverage"))
+    return {k: bool(cov[k]) for k in ("lineups", "disciplinary", "topgoals", "overunder", "leaguetable", "headtohead") if k in cov}
+
+
 def parse_match_info(obj: dict) -> dict | None:
     """Parse match_info/{match_id} for referee, managers, stadium, and coverage flags."""
     docs = _docs(obj)

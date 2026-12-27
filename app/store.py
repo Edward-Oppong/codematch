@@ -97,6 +97,9 @@ def _merged(old_body, old_saved_at, ev, ts):
     return {**old_body, **fresh, "markets": new_markets + kept}, len(new_markets), len(kept)
 
 
+FULL_SHARE = 0.6        # a game's own page must bring at least this share of the markets the calendar counted
+
+
 def save_event(con, ev, league=None, saved_at=None, history=True, commit=True, full=False):
     """Save one game. A game with no odds or no kick-off time is left out (the message starts with LEFT_OUT).
     A newer copy with fewer markets refreshes the markets it has and keeps the rest of the older copy, each market
@@ -109,9 +112,14 @@ def save_event(con, ev, league=None, saved_at=None, history=True, commit=True, f
         return f"{LEFT_OUT} {name}: {why}"
     ts = saved_at or int(time.time())
     n = len(ev.get("markets") or [])
+    if full:                                 # SportyBet's own count moves a little as kick-off nears, so only a big gap means it came in part
+        from .fixtures import listed_total
+        full = n >= FULL_SHARE * listed_total(con, info["event_id"])
     ev = {**ev, "markets": [{**m, "_at": ts} for m in ev["markets"]]}
     sport_id = info.get("sport_id") or "sr:sport:1"
     priced = _priced_by_family(ev)
+    if not con.in_transaction:               # take the turn to write now: read first and write later loses to a game saved in between
+        con.execute("BEGIN IMMEDIATE")
     if history:
         record_history(con, ev, ts, priced)
     old = con.execute("SELECT n_markets, saved_at, body, full_at FROM events WHERE event_id=?", (info["event_id"],)).fetchone()

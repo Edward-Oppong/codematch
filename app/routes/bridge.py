@@ -266,9 +266,10 @@ def _follow_top_leagues(j, text):
 
 
 MAX_TICKED_STATS = 30
-MAX_STATS_QUEUE = 600     # the most stats requests one fetch may line up, whatever the answers ask for
+MAX_STATS_QUEUE = 1500    # the most stats requests one fetch may line up, whatever the answers ask for
 BIG_FETCH = 30            # above this many games, only the stats below are asked for
-CORE_STATS = {"stats_match_stats", "stats_team_lastx", "stats_team_versusrecent", "stats_season_tables", "stats_season_uniqueteamstats"}
+BIG_LEAGUE_FETCH = 100    # the same for a league fetch, which counts the games with a fair price
+CORE_STATS = {"match_info", "stats_match_stats", "stats_team_lastx", "stats_team_versusrecent", "stats_season_tables", "stats_season_uniqueteamstats"}
 
 
 @bp.post("/stats-queue")
@@ -293,7 +294,7 @@ def stats_queue():
         return jsonify(error="Stats for these games are already up to date, or no games are saved yet. Fetch the league games first."), 400
     notes = []
     if not stats_pass_until(con):
-        notes.append("No stats pass yet. On the SportyBet tab, open any match, click the small chart icon beside the match name (Stats on the phone site), then click CodeMatch there.")
+        notes.append("No stats pass yet. On the SportyBet tab, open any match and click CodeMatch there. It opens the stats by itself.")
     job = {"id": secrets.token_hex(6), "label": "Stats for the upcoming games", "requests": add[:300],
            "created": int(time.time()), "status": "waiting", "received": 0, "failed": 0, "msgs": [],
            "sr_queued": [r["url"] for r in add[:300]], "stats_job": True}
@@ -330,52 +331,77 @@ def _follow_calendar(con, j, text):
     return add
 
 
-@bp.post("/tick-games")
-def tick_games():
-    """The games ticked in the calendar: every market of each, and its stats, in one trip. Without a stats pass the match page of a
-    ticked game opens, so its chart icon gives one. The markets come either way."""
+MAX_GAMES = 200           # games one league fetch takes; the rest come with the next press
+
+
+@bp.post("/fetch-leagues")
+def fetch_leagues():
+    """Every game of the ticked leagues on the typed days: all markets of each, a price check as each one arrives, then stats only for the
+    games that still have a fair price. One trip, one click. Without a stats pass a match page opens, where the button opens the stats itself."""
     _from_app()
-    from .. import fixtures
+    from .. import dates, fixtures
     from ..sources.sportybet import snippets
     from ..sources.sportybet.parse import match_url
-    from .simple import _window
     con = get_db()
-    eids = [e for e in dict.fromkeys(request.form.getlist("eid")) if e.startswith("sr:match:") and e.split(":")[-1].isdigit()]
-    rows = [r for r in fixtures.find(con, eids) if (r["start_ms"] or 0) > time.time() * 1000]
-    if not eids:
-        return jsonify(error="Tick at least one game first."), 400
+    bb = request.form.get("sport") == "bb"
+    first, last = dates.day(request.form.get("from")), dates.day(request.form.get("to"))
+    if not first or not last:
+        return jsonify(error="Write the dates like 27/12/2026."), 400
+    if last < first:
+        return jsonify(error="The first date is after the last one."), 400
+    tids = list(dict.fromkeys(t for t in request.form.getlist("tid") if t))
+    if not tids:
+        return jsonify(error="Tick at least one league first."), 400
+    rows = fixtures.in_leagues(con, "sr:sport:2" if bb else "sr:sport:1", tids, *dates.window(first, last))
     if not rows:
-        return jsonify(error="The ticked games have kicked off or are no longer listed. Refresh the games first."), 400
-    left, rows = len(rows) - MAX_TICKED_STATS, rows[:MAX_TICKED_STATS]
-    stats = []
-    for r in rows:
-        mid = r["event_id"].split(":")[-1]
-        _q_sr(stats, set(), f"match stats: {r['home']} v {r['away']}", f"{GISMO_BASE}/stats_match_stats/{mid}")
-        store.put_blob(con, f"sr_asked:{mid}", "meta", {"ts": int(time.time())})
-        con.execute("DELETE FROM blobs WHERE key=?", (f"sr_none:{mid}",))
-    markets = list(snippets.events_snippet([(r["event_id"], f"{r['home']} v {r['away']}") for r in rows]).requests)
-    bb = rows[0]["sport_id"] == "sr:sport:2"
-    # land on a day range that shows the ticked games, with no league filter left over that would hide them
-    last, go = rows[-1]["start_ms"], {"sport": "bb" if bb else "fb", "step": 3}
-    if last >= _window("3")[1]:
-        go["days"] = "7"
-    if last >= _window("7")[1]:
-        go.pop("days")
-        go["date"] = time.strftime("%Y-%m-%d", time.gmtime(rows[0]["start_ms"] / 1000))
+        return jsonify(error="The ticked leagues have no games left to play on these days."), 400
+    left, rows = len(rows) - MAX_GAMES, rows[:MAX_GAMES]
+    n, sport = len(rows), "bb" if bb else "fb"
     kept = dict(store.settings(con).get("picks_filters") or {})
-    if (kept.get(go["sport"]) or {}).get("tid"):
-        kept[go["sport"]] = {**kept[go["sport"]], "tid": []}
+    if (kept.get(sport) or {}).get("tid"):                  # a league filter left over from before would hide what is about to arrive
+        kept[sport] = {**kept[sport], "tid": []}
         store.save_settings(con, picks_filters=kept)
-    con.commit()
     need_pass = not stats_pass_until(con)
-    page = match_url({"sport": {"name": "Basketball" if bb else "Football"}}, rows[0]) if need_pass else None
-    n = len(rows)
-    job = {"id": secrets.token_hex(6), "label": f"Markets and stats for {n} ticked game{'s' if n != 1 else ''}", "requests": markets + stats,
-           "created": int(time.time()), "status": "waiting", "received": 0, "failed": 0, "msgs": [], "n_markets": len(markets),
-           "sr_queued": [q["url"] for q in stats], "ticked": True, "redirect_to": url_for("simple.today_page", **go)}
+    page = None
+    if need_pass:                                           # the biggest game: the one most certain to have stats
+        big = max(rows, key=lambda r: fixtures.listed_total(con, r["event_id"]))
+        page = match_url({"sport": {"name": "Basketball" if bb else "Football"}}, big)
+    markets = list(snippets.events_snippet([(r["event_id"], f"{r['home']} v {r['away']}") for r in rows]).requests)
+    job = {"id": secrets.token_hex(6), "label": f"{n} game{'s' if n != 1 else ''} from {len(tids)} league{'s' if len(tids) != 1 else ''}", "requests": markets,
+           "created": int(time.time()), "status": "waiting", "received": 0, "failed": 0, "msgs": [], "n_markets": n, "price_first": True, "fair": 0, "dear": 0,
+           "sr_queued": [], "ticked": True, "redirect_to": url_for("simple.today_page", sport=sport, step=3, date=dates.key(first, last))}
     _start(con, job)
-    notes = [f"This fetch takes the first {n} by kick-off. Your other {left} stay ticked: press the button again after this one."] if left > 0 else []
+    notes = [f"This fetch takes the first {n} games by kick-off. Press the button again after it for the other {left}."] if left > 0 else []
     return jsonify(id=job["id"], n=n, url=page, need_pass=need_pass, notes=notes)
+
+
+def _price_first(con, job_id, text):
+    """A game of a league fetch arrived: is anything in it priced fairly? Returns (fair, the stats to ask for), or None when it is something else."""
+    j = _job(con)
+    if not j or j["id"] != job_id or not j.get("price_first"):
+        return None
+    from ..analysis import price
+    try:
+        ev = (json.loads(text, strict=False) or {}).get("data")
+    except (ValueError, AttributeError):
+        return None
+    if not isinstance(ev, dict) or not ev.get("eventId") or "markets" not in ev:
+        return None
+    mid = str(ev["eventId"]).split(":")[-1]
+    if not mid.isdigit():
+        return None
+    fair, cost = price.worth_a_look(ev)
+    if not fair:
+        store.put_blob(con, f"no_price:{mid}", "meta", {"cost": cost, "ts": int(time.time())})
+        return False, []
+    con.execute("DELETE FROM blobs WHERE key IN (?, ?)", (f"no_price:{mid}", f"sr_none:{mid}"))
+    store.put_blob(con, f"sr_asked:{mid}", "meta", {"ts": int(time.time())})
+    add, already, known = [], set(j.get("sr_queued") or []), store.get_blob(con, f"sr_match:{mid}")
+    if known and isinstance(known[0], dict) and known[0].get("home"):
+        _queue_from_teams(con, known[0], int(time.time()), already, add)          # both teams are known: only what is missing or a day old
+    else:
+        _q_sr(add, already, f"match info: {ev.get('homeTeamName')} v {ev.get('awayTeamName')}", f"{GISMO_BASE}/match_info/{mid}")
+    return True, add
 
 
 @bp.post("/stats-games")
@@ -431,7 +457,11 @@ def _token_exp(token: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
-def _save_sr_token(con, token: str):
+SR_BASE = re.compile(r"^https://(?:lmt|widgets)\.fn\.sportradar\.com/[\w/:.+%-]{1,80}$")
+
+
+def _save_sr_token(con, token: str, base: str = ""):
+    """Keep the stats pass, when it runs out and the address it came from: a pass is only known to work there."""
     token = (token or "").strip()
     if not token:
         return
@@ -439,7 +469,11 @@ def _save_sr_token(con, token: str):
     exp = _token_exp(token)
     if exp is not None and exp <= now + 15:
         return
-    store.put_blob(con, "sr_token", "meta", {"token": token, "exp": exp, "ts": now})
+    base = base.strip().rstrip("/")
+    if not SR_BASE.match(base):
+        old = store.get_blob(con, "sr_token")
+        base = (old[0].get("base") or "") if old and isinstance(old[0], dict) and old[0].get("token") == token else ""
+    store.put_blob(con, "sr_token", "meta", {"token": token, "exp": exp, "ts": now, "base": base})
 
 
 def _get_sr_token(con) -> str:
@@ -458,6 +492,12 @@ def _get_sr_token(con) -> str:
     return token if (now - ts) < 540 else ""
 
 
+def _sr_base(con) -> str:
+    """The address the saved pass came from, for the button to send every stats request to."""
+    row = store.get_blob(con, "sr_token")
+    return (row[0].get("base") or "") if row and isinstance(row[0], dict) else ""
+
+
 def _stats_catch_up_job(con):
     """A job for the stats a finished fetch could not get (no stats pass then). Used once, when a pass shows up."""
     row = store.get_blob(con, "sr_pending")
@@ -472,7 +512,7 @@ def _stats_catch_up_job(con):
     now = int(time.time() * 1000)
     matches, others = [], []
     for u in saved:
-        m = re.search(r"/stats_match_stats/(\d+)$", u)
+        m = re.search(r"/(?:stats_match_stats|match_info)/(\d+)$", u)
         if not m:
             if u not in others:
                 others.append(u)                  # a team or table request: it brings no further requests
@@ -480,7 +520,7 @@ def _stats_catch_up_job(con):
         ev = con.execute("SELECT start_ms FROM events WHERE event_id=?", (f"sr:match:{m.group(1)}",)).fetchone()
         if ev and (ev["start_ms"] or 0) > now and u not in matches:
             matches.append(u)
-    matches = matches[:MAX_TICKED_STATS]
+    matches = matches[:MAX_GAMES]
     urls = matches + others[:300 - len(matches)]
     if not urls:
         return None
@@ -515,20 +555,23 @@ def job():
         store.save_settings(con, button_outdated=outdated)
     srt = (request.args.get("srt") or "").strip()
     if srt:
-        _save_sr_token(con, srt)
+        _save_sr_token(con, srt, request.args.get("srb") or "")
     sr_token = srt or _get_sr_token(con)
+    base = _sr_base(con)
     j = _job(con)
     if (not j or j["status"] != "waiting" or time.time() - j["created"] > 3600) and sr_token:
         j = _stats_catch_up_job(con)            # stats that were skipped for lack of a pass, now that there is one
         if j:
-            return jsonify(id=j["id"], requests=j["requests"], sr_token=sr_token)
+            return jsonify(id=j["id"], requests=j["requests"], sr_token=sr_token, sr_base=base,
+                       want_stats=bool(j.get("price_first") or j.get("sr_queued")))
     if not j or j["status"] != "waiting" or time.time() - j["created"] > 3600:
-        return jsonify(requests=[], sr_token=sr_token,
+        return jsonify(requests=[], sr_token=sr_token, sr_base=base,
                        message="nothing queued. In CodeMatch, press a \"Fetch with the CodeMatch "
                                "button\" button first, or open a match page here and click again.")
     j["status"] = "fetching"
     _save(con, j)
-    return jsonify(id=j["id"], requests=j["requests"], sr_token=sr_token)
+    return jsonify(id=j["id"], requests=j["requests"], sr_token=sr_token, sr_base=base,
+                       want_stats=bool(j.get("price_first") or j.get("sr_queued")))
 
 
 def _current_or_adhoc(con, job_id):
@@ -583,8 +626,9 @@ def _q_sr(add: list[dict], already: set[str], label: str, url: str):
         add.append({"label": label, "url": url, "sr_gismo": True})
 
 
-def _sr_queue_football_extras(con, mid_num: str | None, sid, sides, sport_id, now: int, already: set[str], add: list[dict], start_ms: int | None = None):
+def _sr_queue_football_extras(con, mid_num: str | None, sid, sides, sport_id, now: int, already: set[str], add: list[dict], start_ms: int | None = None, covers: dict | None = None):
     """Queue season stats, team discipline/scoring, usual lineups, match info/funfacts, and live/confirmed squads."""
+    covers = covers or {}
     if int(sport_id or 1) not in (1, 2):
         return
     if sid and int(sport_id or 1) == 2:             # basketball: points scored and allowed, which its table lacks
@@ -599,10 +643,10 @@ def _sr_queue_football_extras(con, mid_num: str | None, sid, sides, sport_id, no
         if not row or now - (row[0] or 0) >= _SR_STALE_SECS:
             _q_sr(add, already, f"season stats: {sid_s}", f"{GISMO_BASE}/stats_season_uniqueteamstats/{sid_s}")
         ou_row = con.execute("SELECT fetched_at FROM season_overunder_cache WHERE season_id=? LIMIT 1", (sid_s,)).fetchone()
-        if not ou_row or now - (ou_row[0] or 0) >= _SR_STALE_SECS:
+        if covers.get("overunder", True) and (not ou_row or now - (ou_row[0] or 0) >= _SR_STALE_SECS):
             _q_sr(add, already, f"season O/U: {sid_s}", f"{GISMO_BASE}/stats_season_overunder/{sid_s}")
         tg_row = con.execute("SELECT fetched_at FROM season_topscorers WHERE season_id=? LIMIT 1", (sid_s,)).fetchone()
-        if not tg_row or now - (tg_row[0] or 0) >= _SR_STALE_SECS:
+        if covers.get("topgoals", True) and (not tg_row or now - (tg_row[0] or 0) >= _SR_STALE_SECS):
             _q_sr(add, already, f"top scorers: {sid_s}", f"{GISMO_BASE}/stats_season_topgoals/{sid_s}")
 
         for side in sides:
@@ -614,13 +658,13 @@ def _sr_queue_football_extras(con, mid_num: str | None, sid, sides, sport_id, no
                 "SELECT fetched_at FROM team_lineup_cache WHERE team_id=? AND season_id=? LIMIT 1",
                 (tid, sid_s),
             ).fetchone()
-            if not lu_row or now - (lu_row[0] or 0) >= _SR_STALE_SECS:
+            if covers.get("lineups", True) and (not lu_row or now - (lu_row[0] or 0) >= _SR_STALE_SECS):
                 _q_sr(add, already, f"lineup: {tname}", f"{GISMO_BASE}/stats_team_usuallineup/{tid}/{sid_s}")
             disc_row = con.execute(
                 "SELECT fetched_at FROM team_discipline_scoring WHERE team_id=? AND season_id=? AND kind='discipline' LIMIT 1",
                 (tid, sid_s),
             ).fetchone()
-            if not disc_row or now - (disc_row[0] or 0) >= _SR_STALE_SECS:
+            if covers.get("disciplinary", True) and (not disc_row or now - (disc_row[0] or 0) >= _SR_STALE_SECS):
                 _q_sr(add, already, f"cards/disc: {tname}", f"{GISMO_BASE}/stats_season_teamdisciplinary/{sid_s}/{tid}")
             sc_row = con.execute(
                 "SELECT fetched_at FROM team_discipline_scoring WHERE team_id=? AND season_id=? AND kind='scoring_conceding' LIMIT 1",
@@ -717,6 +761,39 @@ def _sr_queue_event_dict(con, data: dict, now: int, already: set[str], add: list
                 _sr_queue_cached_match_extras(con, mid_num, now, already, add, start_ms=data.get("estimateStartTime"))
 
 
+def _queue_from_teams(con, parsed, now, already, add):
+    """Both teams and the season are known: queue every stat of theirs that is missing or a day old, less what Sportradar says it has not got."""
+    covers = parsed.get("covers") or {}
+    for side in (parsed["home"], parsed["away"]):
+        tid = side["team_id"]
+        row = con.execute("SELECT fetched_at FROM team_form_cache WHERE team_id=? LIMIT 1", (tid,)).fetchone()
+        if not row or now - (row[0] or 0) >= _SR_STALE_SECS:
+            url = f"{GISMO_BASE}/stats_team_lastx/{tid}"
+            if url not in already:
+                already.add(url)
+                add.append({"label": f"form: {side['mediumname']}", "url": url, "sr_gismo": True})
+    h_id, a_id = parsed["home"]["team_id"], parsed["away"]["team_id"]
+    h2h_row = con.execute(
+        "SELECT fetched_at FROM h2h_cache WHERE pair_key IN (?, ?) LIMIT 1",
+        (f"{h_id}_{a_id}", f"{a_id}_{h_id}"),
+    ).fetchone()
+    if covers.get("headtohead", True) and (not h2h_row or now - (h2h_row[0] or 0) >= _SR_STALE_SECS):
+        url = f"{GISMO_BASE}/stats_team_versusrecent/{h_id}/{a_id}"
+        if url not in already:
+            already.add(url)
+            add.append({"label": f"h2h: {parsed['home']['name']} vs {parsed['away']['name']}", "url": url, "sr_gismo": True})
+    sid = parsed.get("season_id")
+    if sid and covers.get("leaguetable", True):
+        st_row = con.execute("SELECT fetched_at FROM league_standings WHERE tournament_id=? LIMIT 1", (str(sid),)).fetchone()
+        if not st_row or now - (st_row[0] or 0) >= _SR_STALE_SECS:
+            _q_sr(add, already, f"standings: season {sid}", f"{GISMO_BASE}/stats_season_tables/{sid}")
+    _sr_queue_football_extras(
+        con, parsed.get("match_id"), sid,
+        (parsed["home"], parsed["away"]), parsed.get("sport_id"),
+        now, already, add, covers=covers,
+    )
+
+
 def _sr_add_for_event(con, text, j):
     """When a SportyBet game, league list, or stats_match_stats response arrives, return Sportradar GISMO
     stats URLs for teams/H2H/standings whose data is missing or stale (> 24 h). Marked sr_gismo=True so the
@@ -732,38 +809,12 @@ def _sr_add_for_event(con, text, j):
 
     # Case 1: stats_match_stats arrived -> we now have exact team_ids & season_id!
     from ..sources.sportradar import parser as sr_parser
-    if sr_parser.classify(obj) == "match_stats":
+    if sr_parser.classify(obj) in ("match_stats", "match_info"):
         parsed = sr_parser.parse_match_stats(obj)
         if not parsed:
             return []
-        for side in (parsed["home"], parsed["away"]):
-            tid = side["team_id"]
-            row = con.execute("SELECT fetched_at FROM team_form_cache WHERE team_id=? LIMIT 1", (tid,)).fetchone()
-            if not row or now - (row[0] or 0) >= _SR_STALE_SECS:
-                url = f"{GISMO_BASE}/stats_team_lastx/{tid}"
-                if url not in already:
-                    already.add(url)
-                    add.append({"label": f"form: {side['mediumname']}", "url": url, "sr_gismo": True})
-        h_id, a_id = parsed["home"]["team_id"], parsed["away"]["team_id"]
-        h2h_row = con.execute(
-            "SELECT fetched_at FROM h2h_cache WHERE pair_key IN (?, ?) LIMIT 1",
-            (f"{h_id}_{a_id}", f"{a_id}_{h_id}"),
-        ).fetchone()
-        if not h2h_row or now - (h2h_row[0] or 0) >= _SR_STALE_SECS:
-            url = f"{GISMO_BASE}/stats_team_versusrecent/{h_id}/{a_id}"
-            if url not in already:
-                already.add(url)
-                add.append({"label": f"h2h: {parsed['home']['name']} vs {parsed['away']['name']}", "url": url, "sr_gismo": True})
-        sid = parsed.get("season_id")
-        if sid:
-            st_row = con.execute("SELECT fetched_at FROM league_standings WHERE tournament_id=? LIMIT 1", (str(sid),)).fetchone()
-            if not st_row or now - (st_row[0] or 0) >= _SR_STALE_SECS:
-                _q_sr(add, already, f"standings: season {sid}", f"{GISMO_BASE}/stats_season_tables/{sid}")
-        _sr_queue_football_extras(
-            con, parsed.get("match_id"), sid,
-            (parsed["home"], parsed["away"]), parsed.get("sport_id"),
-            now, already, add,
-        )
+        parsed["covers"] = sr_parser.covers(obj)
+        _queue_from_teams(con, parsed, now, already, add)
         return add
 
     # Fixtures come first. Stats are only asked for the games the person ticked (the stats-games route, whose
@@ -807,7 +858,11 @@ def import_one():
     job_id = request.args.get("job")
     srt = (request.args.get("srt") or "").strip()
     if srt:
-        _save_sr_token(con, srt)
+        _save_sr_token(con, srt, request.args.get("srb") or "")
+    if request.args.get("badpass"):              # Sportradar refused the saved pass: forget it, so the next page visit gets a new one
+        con.execute("DELETE FROM blobs WHERE key='sr_token'")
+        con.commit()
+        return jsonify(ok=True, add=[])
     if _is_stopped(con, job_id):
         return jsonify(ok=False, stopped=True, add=[])
     refused = request.args.get("refused")
@@ -820,6 +875,7 @@ def import_one():
         return jsonify(ok=False)
     text = request.get_data(as_text=True)
     msgs = importer.import_text(con, text)
+    checked = _price_first(con, job_id, text)
 
     def apply(j):
         nonlocal msgs
@@ -837,8 +893,11 @@ def import_one():
             add = _follow_calendar(con, j, text)
         # Auto-queue missing/stale Sportradar stats for the just-imported game(s)
         sr_add = _sr_add_for_event(con, text, j)
+        if checked:
+            j["fair" if checked[0] else "dear"] = j.get("fair" if checked[0] else "dear", 0) + 1
+            sr_add = checked[1]
         n_games = sum("/stats_match_stats/" in u for u in (j.get("sr_queued") or []))
-        if n_games > BIG_FETCH:                     # many games: the stats that decide a pick for all, not every extra for a few
+        if n_games > BIG_FETCH or j.get("fair", 0) > BIG_LEAGUE_FETCH:                    # many games: the stats that decide a pick for all, not every extra for a few
             sr_add = [q for q in sr_add if q["url"].split("/gismo/")[-1].split("/")[0] in CORE_STATS]
         room = MAX_STATS_QUEUE - len(j.get("sr_queued") or [])
         if sr_add and len(sr_add) > max(room, 0):
@@ -846,7 +905,7 @@ def import_one():
             if not j.get("queue_capped"):
                 j["queue_capped"] = True
                 j["msgs"].append([False, f"Stopped adding stats requests at {MAX_STATS_QUEUE} for this fetch. "
-                                         "Tick fewer games at a time."])
+                                         "Tick fewer leagues or days at a time."])
         if sr_add:
             queued = j.setdefault("sr_queued", [])
             for item in sr_add:
@@ -871,7 +930,7 @@ def import_one():
     j, add = _update_job(con, job_id, apply)
     if j is None:
         return jsonify(ok=False, stopped=True, add=[])
-    return jsonify(ok=all(ok for ok, _ in msgs), add=add, sr_token=_get_sr_token(con))
+    return jsonify(ok=all(ok for ok, _ in msgs), add=add, sr_token=_get_sr_token(con), sr_base=_sr_base(con))
 
 
 @bp.post("/done")
@@ -900,7 +959,7 @@ def done():
         fixtures.finish(con, j["calendar"])
         return jsonify(summary=summary(j, con))
     if j and stats_skipped(j):                  # keep them, so one click on a match's Statistics tab gets them all
-        store.put_blob(con, "sr_pending", "meta", {"urls": list(j.get("sr_queued") or [])[:300], "ts": int(time.time()),
+        store.put_blob(con, "sr_pending", "meta", {"urls": list(j.get("sr_queued") or [])[:MAX_STATS_QUEUE], "ts": int(time.time()),
                                                 "job": j["id"], "redirect_to": j.get("redirect_to")})
     from ..analysis import today as today_rules
     stats_in = j.get("sr_received", 0) > 0 or not today_rules.needs_stats(con)
@@ -925,7 +984,22 @@ def made_codes(j):
     return out
 
 
+def _league_summary(j):
+    """What a league fetch brought, in the order it happens: games, the price check, the stats."""
+    got, asked, fair, dear = j.get("received", 0), j.get("n_markets") or 0, j.get("fair", 0), j.get("dear", 0)
+    out = f"{got} game{'s' if got != 1 else ''} in with every market"
+    if got < asked:
+        out += f", {asked - got} did not arrive"
+    if fair + dear:
+        out += f". {fair} {'have' if fair != 1 else 'has'} a fair price" + (f", {dear} cost{'s' if dear == 1 else ''} too much and {'were' if dear != 1 else 'was'} set aside" if dear else "")
+    if j.get("sr_received"):
+        out += f". {j['sr_received']} stats answers saved"
+    return out + "." + (" " + STATS_SKIPPED if stats_skipped(j) else "")
+
+
 def summary(j, con=None):
+    if j.get("price_first"):
+        return _league_summary(j)
     if j.get("calendar") and con is not None:
         from .. import fixtures
         p = fixtures.progress(con, j["calendar"])
@@ -953,7 +1027,7 @@ def summary(j, con=None):
 
 
 STATS_SKIPPED = ("Team stats were NOT fetched: SportyBet's stats service needs a fresh pass that only a match page gives. "
-                 "Open any match on SportyBet, click the small chart icon beside the match name (Stats on the phone site), then click the button there. It then fetches the stats that were skipped.")
+                 "Open any match on SportyBet and click the button there: it opens the stats by itself. If it can't, click the small chart icon beside the match name (Stats on the phone site) and click the button again.")
 
 
 def stats_skipped(j):

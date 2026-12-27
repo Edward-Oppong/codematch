@@ -625,7 +625,7 @@ def test_skipped_stats_are_named_in_summary_and_panel(client, app, loaded):
     assert "Team stats were NOT fetched" in r.get_json()["summary"]
     job = client.get("/activity").get_json()["job"]
     assert job["stats_note"] and "chart icon" in job["stats_note"]
-    assert client.get("/bridge/job?v=7&k=" + key(con), headers={"Origin": "https://www.sportybet.com"}).get_json()["requests"] == []   # no pass yet, nothing to run
+    assert client.get("/bridge/job?v=8&k=" + key(con), headers={"Origin": "https://www.sportybet.com"}).get_json()["requests"] == []   # no pass yet, nothing to run
 
 
 def test_arrived_stats_give_no_warning(client, app, loaded):
@@ -652,9 +652,9 @@ def test_skipped_stats_are_fetched_when_a_pass_shows_up(client, app, loaded):
     bridge._save(con, j)
     client.post(f"/bridge/done?job={j['id']}&k={key(con)}", headers={"Origin": "https://www.sportybet.com"})
     far = 4102444800                                   # a pass that is valid
-    r = client.get(f"/bridge/job?v=7&k={key(con)}&srt=exp={far}~hmac=abc", headers={"Origin": "https://www.sportybet.com"}).get_json()
+    r = client.get(f"/bridge/job?v=8&k={key(con)}&srt=exp={far}~hmac=abc", headers={"Origin": "https://www.sportybet.com"}).get_json()
     assert [q["url"] for q in r["requests"]] == urls and all(q["sr_gismo"] for q in r["requests"])
-    r = client.get(f"/bridge/job?v=7&k={key(con)}&srt=exp={far}~hmac=abc", headers={"Origin": "https://www.sportybet.com"}).get_json()
+    r = client.get(f"/bridge/job?v=8&k={key(con)}&srt=exp={far}~hmac=abc", headers={"Origin": "https://www.sportybet.com"}).get_json()
     assert r["requests"] == []                          # used once
 
 
@@ -664,7 +664,7 @@ def test_panel_reports_the_stats_pass(client, app, loaded):
     con = connect(app.config["DB_PATH"])
     assert client.get("/activity").get_json()["stats_pass"] is None
     far = 4102444800
-    client.get(f"/bridge/job?v=7&k={key(con)}&srt=exp={far}~hmac=abc", headers={"Origin": "https://www.sportybet.com"})
+    client.get(f"/bridge/job?v=8&k={key(con)}&srt=exp={far}~hmac=abc", headers={"Origin": "https://www.sportybet.com"})
     assert client.get("/activity").get_json()["stats_pass"] == far
     assert 'id="act-pass"' in client.get("/").get_data(as_text=True)
 
@@ -677,7 +677,7 @@ def test_league_games_queue_their_stats_when_a_pass_is_saved(client, app, loaded
     far = 4102444800
     bridge._save_sr_token(con, f"exp={far}~hmac=abc")
     bridge.make_job(con, "League games", [{"url": "https://www.sportybet.com/x"}])
-    r = client.get(f"/bridge/job?v=7&k={key(con)}", headers={"Origin": "https://www.sportybet.com"}).get_json()
+    r = client.get(f"/bridge/job?v=8&k={key(con)}", headers={"Origin": "https://www.sportybet.com"}).get_json()
     assert r["sr_token"] == f"exp={far}~hmac=abc" and r["requests"]
 
 
@@ -744,9 +744,9 @@ def test_stats_queue_builds_one_job_for_all_games(client, app, loaded):
     r = client.post("/bridge/stats-queue", data={"sport": "fb", "days": "all"}, headers={"Origin": "http://localhost"})
     body = r.get_json()
     assert r.status_code == 200, body
-    assert body["n"] >= 1 and body["notes"] and "chart icon" in body["notes"][0]     # no pass yet, so it says so
+    assert body["n"] >= 1 and body["notes"] and "opens the stats by itself" in body["notes"][0]     # no pass yet, so it says so
     far = 4102444800
-    j = client.get(f"/bridge/job?v=7&k={key(con)}&srt=exp={far}~hmac=abc", headers={"Origin": "https://www.sportybet.com"}).get_json()
+    j = client.get(f"/bridge/job?v=8&k={key(con)}&srt=exp={far}~hmac=abc", headers={"Origin": "https://www.sportybet.com"}).get_json()
     assert j["requests"] and all(q["sr_gismo"] and q["url"].startswith(GISMO_BASE) for q in j["requests"])
     st = client.get(f"/bridge/status?job={j['id']}").get_json()
     assert st["sr_total"] == 0 and st["total"] == len(j["requests"])            # shown as one stats job, not 0 of N items
@@ -850,7 +850,7 @@ def test_fetch_only_leagues_with_games_soon(client, app, loaded):
     body = r.get_json()
     assert r.status_code == 200, body
     assert body["n"] >= 1
-    j = client.get(f"/bridge/job?v=7&k={key(connect(app.config['DB_PATH']))}", headers={"Origin": "https://www.sportybet.com"}).get_json()
+    j = client.get(f"/bridge/job?v=8&k={key(connect(app.config['DB_PATH']))}", headers={"Origin": "https://www.sportybet.com"}).get_json()
     assert len(j["requests"]) == body["n"]
 
 
@@ -922,7 +922,7 @@ def test_ticked_games_ask_for_their_match_first(client, app, loaded):
     body = r.get_json()
     assert r.status_code == 200, body
     assert body["n"] == len(ids)
-    j = client.get(f"/bridge/job?v=7&k={key(con)}", headers={"Origin": "https://www.sportybet.com"}).get_json()
+    j = client.get(f"/bridge/job?v=8&k={key(con)}", headers={"Origin": "https://www.sportybet.com"}).get_json()
     assert all("/stats_match_stats/" in q["url"] for q in j["requests"])
 
 
@@ -959,10 +959,10 @@ def test_waiting_card_and_games_page_have_tick_boxes(client, loaded):
 
 
 @pytest.mark.stats_required
-def test_today_waiting_card_lets_you_tick_games(client, loaded):
+def test_today_waiting_card_lets_you_tick_leagues(client, loaded):
     html = client.get("/quick?days=3").get_data(as_text=True)
     assert "Waiting for stats" in html
-    assert 'name="eid"' in html and "/bridge/tick-games" in html
+    assert 'name="tid"' in html and "/bridge/fetch-leagues" in html
 
 
 def test_fetch_soon_names_the_next_game_when_none_are_close(client, app, loaded):
@@ -1205,7 +1205,7 @@ def test_ai_allowed_games_are_no_longer_held_for_stats(client, app, loaded):
     from app.analysis import today
     con = connect(app.config["DB_PATH"])
     html = client.get("/quick?days=3").get_data(as_text=True)
-    assert "Waiting for stats" in html and "Let the AI look up the ticked games online instead" in html
+    assert "Waiting for stats" in html and "Let the AI look up those games online instead" in html
     eids = [e[0] for e in con.execute("SELECT event_id FROM events WHERE event_id LIKE 'sr:match:%'")]
     for e in eids:
         store.put_blob(con, f"ai_ok:{e.split(':')[-1]}", "meta", {"ts": 1})

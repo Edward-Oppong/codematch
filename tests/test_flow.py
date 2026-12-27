@@ -43,21 +43,21 @@ def test_the_open_step_follows_where_you_are(client, app, arsenal):
     con = _con(app)
     _game(con, arsenal, 30)
     html = client.get("/quick").get_data(as_text=True)
-    assert _open(html) == ["Choose your games"] and "Waiting for stats: 1 game" in html
+    assert _open(html) == ["Choose your leagues"] and "Waiting for stats: 1 game" in html
     _seed_sportradar_stats(con)
     html = client.get("/quick?days=3&mode=value").get_data(as_text=True)
     assert _open(html) == ["Your picks"] and "Stats in for 1 of 1" in html
     assert _open(client.get("/quick?step=1").get_data(as_text=True)) == ["Get the games"]
 
 
-def test_games_are_listed_and_nothing_is_ticked_for_you(client, app, arsenal):
+def test_leagues_are_listed_and_nothing_is_ticked_for_you(client, app, arsenal):
     con = _con(app)
     _game(con, arsenal, 26, "sr:match:1", "Aaa")
     _game(con, arsenal, 27, "sr:match:2", "Bbb")
     store.put_blob(con, "sr_none:2", "meta", {"why": "x", "ts": 1})
     html = client.get("/quick").get_data(as_text=True)
-    box = lambda e: re.search(rf'<input[^>]*value="{e}"[^>]*>', html).group(0)
-    assert "checked" not in box("sr:match:1") and "checked" not in box("sr:match:2")
+    ticks = re.findall(r'<input type="checkbox" name="tid" value="sr:[^>]*>', html.split("Your picks")[0])
+    assert ticks and not any("checked" in t for t in ticks)
     assert "Sportradar has no stats for this match" in html
 
 
@@ -66,7 +66,7 @@ def test_a_ticked_match_opens_so_one_click_gives_the_pass_and_the_stats(client, 
     late, soon = _game(con, arsenal, 40, "sr:match:5", "Late"), _game(con, arsenal, 26, "sr:match:6", "Soon")
     r = _tick(client, late, soon)
     assert r["need_pass"] and r["url"].startswith("https://www.sportybet.com/gh/sport/football/") and r["url"].endswith("/sr:match:6")
-    j = client.get(f"/bridge/job?v=7&k={bridge.key(con)}&srt={TOK}", headers=SB).get_json()
+    j = client.get(f"/bridge/job?v=8&k={bridge.key(con)}&srt={TOK}", headers=SB).get_json()
     assert j["id"] == r["id"] and len(j["requests"]) == 2 and j["sr_token"]
     again = _tick(client, late)
     assert not again["need_pass"] and again["url"] is None              # the pass is still good: any page will do
@@ -85,11 +85,11 @@ def test_a_click_without_the_statistics_tab_can_be_put_right(client, app, arsena
     con = _con(app)
     k = bridge.key(con)
     r = _tick(client, _game(con, arsenal, 26))
-    client.get(f"/bridge/job?v=7&k={k}", headers=SB)
+    client.get(f"/bridge/job?v=8&k={k}", headers=SB)
     client.post(f"/bridge/done?job={r['id']}&failed=0&k={k}", headers=SB)
     s = client.get(f"/bridge/status?job={r['id']}").get_json()
     assert s["skipped"] and "redirect_to" not in s
-    j = client.get(f"/bridge/job?v=7&k={k}&srt={TOK}", headers=SB).get_json()      # clicked again, now on Statistics
+    j = client.get(f"/bridge/job?v=8&k={k}&srt={TOK}", headers=SB).get_json()      # clicked again, now on Statistics
     assert j["requests"] and j["id"] != r["id"]
     s = client.get(f"/bridge/status?job={r['id']}").get_json()
     assert s["status"] == "fetching"                                              # the page follows it by the first id
