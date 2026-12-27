@@ -441,7 +441,14 @@ CREATE TABLE IF NOT EXISTS league_standings(
         cols = {r["name"] for r in con.execute(f"PRAGMA table_info({tbl})")}
         if cols and "sport_id" not in cols:
             con.execute(f"ALTER TABLE {tbl} ADD COLUMN sport_id TEXT DEFAULT 'sr:sport:1'")
+    # the calendar: games SportyBet lists, before any of them is fetched (see fixtures.py)
+    con.execute("""CREATE TABLE IF NOT EXISTS fixtures(event_id TEXT PRIMARY KEY, sport_id TEXT NOT NULL, tournament_id TEXT, tournament TEXT,
+                   category TEXT, home TEXT, away TEXT, start_ms INTEGER, n_total INTEGER DEFAULT 0, simulated INTEGER DEFAULT 0,
+                   seen_at INTEGER NOT NULL)""")
+    con.execute("CREATE INDEX IF NOT EXISTS fixtures_when ON fixtures(sport_id, start_ms)")
     have_ev = {r["name"] for r in con.execute("PRAGMA table_info(events)")}
+    if "full_at" not in have_ev:
+        con.execute("ALTER TABLE events ADD COLUMN full_at INTEGER")        # when every market of the game was last fetched
     if "sport_id" not in have_ev:
         con.execute("ALTER TABLE events ADD COLUMN sport_id TEXT DEFAULT 'sr:sport:1'")
         con.execute("UPDATE events SET sport_id='sr:sport:2' WHERE body LIKE '%\"sr:sport:2\"%'")

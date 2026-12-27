@@ -870,8 +870,8 @@ def test_league_window_leaves_out_leagues_with_no_game_soon(app, loaded):
 
 
 def test_buttons_for_leagues_soon_show(client, loaded):
-    for url in ("/quick", "/leagues/"):
-        assert "Fetch only leagues with games in the next 2 days" in client.get(url).get_data(as_text=True), url
+    assert "Fetch only leagues with games in the next 2 days" in client.get("/leagues/").get_data(as_text=True)
+    assert "Get all upcoming games" in client.get("/quick").get_data(as_text=True)      # the calendar took its place here
 
 
 # ---- empty Sportradar answers are "no data", not "could not parse" (real shapes from Data health) ----
@@ -962,7 +962,7 @@ def test_waiting_card_and_games_page_have_tick_boxes(client, loaded):
 def test_today_waiting_card_lets_you_tick_games(client, loaded):
     html = client.get("/quick?days=3").get_data(as_text=True)
     assert "Waiting for stats" in html
-    assert 'name="eid"' in html and "/bridge/stats-games" in html
+    assert 'name="eid"' in html and "/bridge/tick-games" in html
 
 
 def test_fetch_soon_names_the_next_game_when_none_are_close(client, app, loaded):

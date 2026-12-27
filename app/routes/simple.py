@@ -7,7 +7,7 @@ import time
 
 from flask import Blueprint, current_app, jsonify, redirect, render_template, request, url_for
 
-from .. import store
+from .. import fixtures, store
 from ..analysis import codes as review
 from ..analysis import review as supervise
 from ..analysis import choice, disguise, dossier, edge, features, gate, llm, overlap, reasoning, supervisor, record, settle, target, today, words
@@ -254,8 +254,11 @@ def today_page():
         if x["eid"] in waiting_games:
             x.update(state="ai", words="the AI found nothing usable online yet, or has not reviewed it")
     step = request.args.get("step")
-    step = int(step) if step in ("1", "2", "3") else (1 if not flow["n"] else 2 if flow["need_stats"] and not (flow["ready"] or cards or passed or undecided) else 3)
-    if step == 2 and not flow["n"]:
+    known = {x["eid"]: (x["state"], x["words"]) for x in flow["games"]}       # the next 3 days, judged the way the picks are
+    board = fixtures.board(con, "sr:sport:2" if sport == "bb" else "sr:sport:1", now,
+                           stats_of=lambda g: known.get(g["event_id"]) or today.stats_state(con, g))
+    step = int(step) if step in ("1", "2", "3") else (1 if not board["n"] else 2 if not board["saved"] else 2 if flow["need_stats"] and not (flow["ready"] or cards or passed or undecided) else 3)
+    if step == 2 and not board["n"]:
         step = 1
     combo = None
     if f["goal"] and cards:                       # the likeliest set of these picks that reaches the total odds asked for
@@ -279,7 +282,7 @@ def today_page():
     leagues = [l for l in store.imported_leagues(con, sport_id="sr:sport:2" if sport == "bb" else "sr:sport:1") if (l["last"] or 0) >= now]
     return render_template(
         "simple/picks.html", cards=cards, sport=sport, mode=mode, days=days, date_val=date_val, day_names=DAYS, modes=today.MODES,
-        flow=flow, step=step, f=f, markets=choice.MARKETS[sport], dirs=choice.DIRS, leagues=leagues, combo=combo, more=more,
+        flow=flow, board=board, step=step, f=f, markets=choice.MARKETS[sport], dirs=choice.DIRS, leagues=leagues, combo=combo, more=more,
         cover_n=ready, passed=passed, undecided=undecided, reviewing=reviewing, summary=summary, ai_note=ai_note, ai_on=ai_on, n_games=len(games),
         refused=choice.refused(games, f) if not cards and not passed and not undecided else (0, None), n_empty=ready - len(plan) - more, proof=record.proof(con), closing=snippets.events_snippet(soon) if soon else None, n_closing=len(soon),
         oldest=min(saved) if saved else None, held=gate.held_text(held), refresh=snippets.events_snippet(shown) if shown else None)

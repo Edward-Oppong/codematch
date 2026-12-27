@@ -33,7 +33,7 @@ def _f(**k):
 def test_picks_need_no_stats(client, con):
     html = client.get("/quick").get_data(as_text=True)
     assert html.count('<article class="pick') == 3 and "Highest chance inside your filters (3)" in html
-    assert "Add team stats (optional)" in html and "waiting for stats" not in html.lower()
+    assert "no stats yet" in html and "waiting for stats" not in html.lower()
 
 
 @pytest.mark.parametrize("k", [{}, {"lo": "1.5"}, {"zone": "medium"}, {"zone": "high"}, {"fam": "btts"}, {"dir": "over", "lo": "1.4"}])
