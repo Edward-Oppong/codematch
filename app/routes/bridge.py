@@ -301,6 +301,83 @@ def stats_queue():
     return jsonify(id=job["id"], n=len(job["requests"]), notes=notes)
 
 
+@bp.post("/calendar")
+def queue_calendar():
+    """Every upcoming game of one sport. The first page says how many there are; the others follow in the same trip."""
+    _from_app()
+    from .. import fixtures
+    con = get_db()
+    bb = request.form.get("sport") == "bb"
+    sid = "sr:sport:2" if bb else "sr:sport:1"
+    job = make_job(con, f"the {fixtures.SPORT_NAME[sid]} calendar", [fixtures.request(sid, 1)], follow="calendar")
+    job.update(calendar=sid, league_import=True, redirect_to=url_for("simple.today_page", sport="bb" if bb else "fb", step=2))
+    _save(con, job)
+    return jsonify(id=job["id"], n=1, notes=[])
+
+
+def _follow_calendar(con, j, text):
+    """The first page of the calendar is in: ask for the pages after it."""
+    from .. import fixtures
+    try:
+        obj = json.loads(text, strict=False)
+    except ValueError:
+        return []
+    if j.get("followed") or not fixtures.is_calendar(obj):
+        return []
+    j["followed"] = True
+    add = [fixtures.request(j["calendar"], p) for p in fixtures.begin(con, j["calendar"], int(obj["data"]["totalNum"] or 0), j["created"])]
+    j["requests"] += add
+    return add
+
+
+@bp.post("/tick-games")
+def tick_games():
+    """The games ticked in the calendar: every market of each, and its stats, in one trip. Without a stats pass the match page of a
+    ticked game opens, so its chart icon gives one. The markets come either way."""
+    _from_app()
+    from .. import fixtures
+    from ..sources.sportybet import snippets
+    from ..sources.sportybet.parse import match_url
+    from .simple import _window
+    con = get_db()
+    eids = [e for e in dict.fromkeys(request.form.getlist("eid")) if e.startswith("sr:match:") and e.split(":")[-1].isdigit()]
+    rows = [r for r in fixtures.find(con, eids) if (r["start_ms"] or 0) > time.time() * 1000]
+    if not eids:
+        return jsonify(error="Tick at least one game first."), 400
+    if not rows:
+        return jsonify(error="The ticked games have kicked off or are no longer listed. Refresh the games first."), 400
+    left, rows = len(rows) - MAX_TICKED_STATS, rows[:MAX_TICKED_STATS]
+    stats = []
+    for r in rows:
+        mid = r["event_id"].split(":")[-1]
+        _q_sr(stats, set(), f"match stats: {r['home']} v {r['away']}", f"{GISMO_BASE}/stats_match_stats/{mid}")
+        store.put_blob(con, f"sr_asked:{mid}", "meta", {"ts": int(time.time())})
+        con.execute("DELETE FROM blobs WHERE key=?", (f"sr_none:{mid}",))
+    markets = list(snippets.events_snippet([(r["event_id"], f"{r['home']} v {r['away']}") for r in rows]).requests)
+    bb = rows[0]["sport_id"] == "sr:sport:2"
+    # land on a day range that shows the ticked games, with no league filter left over that would hide them
+    last, go = rows[-1]["start_ms"], {"sport": "bb" if bb else "fb", "step": 3}
+    if last >= _window("3")[1]:
+        go["days"] = "7"
+    if last >= _window("7")[1]:
+        go.pop("days")
+        go["date"] = time.strftime("%Y-%m-%d", time.gmtime(rows[0]["start_ms"] / 1000))
+    kept = dict(store.settings(con).get("picks_filters") or {})
+    if (kept.get(go["sport"]) or {}).get("tid"):
+        kept[go["sport"]] = {**kept[go["sport"]], "tid": []}
+        store.save_settings(con, picks_filters=kept)
+    con.commit()
+    need_pass = not stats_pass_until(con)
+    page = match_url({"sport": {"name": "Basketball" if bb else "Football"}}, rows[0]) if need_pass else None
+    n = len(rows)
+    job = {"id": secrets.token_hex(6), "label": f"Markets and stats for {n} ticked game{'s' if n != 1 else ''}", "requests": markets + stats,
+           "created": int(time.time()), "status": "waiting", "received": 0, "failed": 0, "msgs": [], "n_markets": len(markets),
+           "sr_queued": [q["url"] for q in stats], "ticked": True, "redirect_to": url_for("simple.today_page", **go)}
+    _start(con, job)
+    notes = [f"This fetch takes the first {n} by kick-off. Your other {left} stay ticked: press the button again after this one."] if left > 0 else []
+    return jsonify(id=job["id"], n=n, url=page, need_pass=need_pass, notes=notes)
+
+
 @bp.post("/stats-games")
 def stats_games():
     """Stats for the games the person ticked. Each game starts with its match, whose answer names both teams and the
@@ -756,6 +833,8 @@ def import_one():
             j["msgs"].append([True, f"Fetching the {len(add)} games in these codes too, for their full odds"])
         if j.get("follow") == "top_leagues":
             add = _follow_top_leagues(j, text)
+        if j.get("follow") == "calendar":
+            add = _follow_calendar(con, j, text)
         # Auto-queue missing/stale Sportradar stats for the just-imported game(s)
         sr_add = _sr_add_for_event(con, text, j)
         n_games = sum("/stats_match_stats/" in u for u in (j.get("sr_queued") or []))
@@ -816,6 +895,10 @@ def done():
     if j is None:
         return jsonify(summary=STOPPED)
     store.save_settings(con, bridge_used=True)
+    if j.get("calendar"):
+        from .. import fixtures
+        fixtures.finish(con, j["calendar"])
+        return jsonify(summary=summary(j, con))
     if j and stats_skipped(j):                  # keep them, so one click on a match's Statistics tab gets them all
         store.put_blob(con, "sr_pending", "meta", {"urls": list(j.get("sr_queued") or [])[:300], "ts": int(time.time()),
                                                 "job": j["id"], "redirect_to": j.get("redirect_to")})
@@ -842,7 +925,11 @@ def made_codes(j):
     return out
 
 
-def summary(j):
+def summary(j, con=None):
+    if j.get("calendar") and con is not None:
+        from .. import fixtures
+        p = fixtures.progress(con, j["calendar"])
+        return f"{p['got']} games listed" + (f", {p['missing']} of SportyBet's {p['total']} did not arrive." if p["missing"] else ".")
     made = made_codes(j)
     if len(made) == 1:
         return f"Booking code {made[0]} made on SportyBet."
@@ -890,19 +977,22 @@ def status():
     out = dict(
         status=j["status"],
         received=j.get("sr_received", 0) if j.get("stats_job") else j["received"],
-        total=len(j["requests"]),
+        total=j.get("n_markets") or len(j["requests"]),
         sr_received=0 if j.get("stats_job") else j.get("sr_received", 0),
         sr_total=0 if j.get("stats_job") else len(j.get("sr_queued", [])),
         failed=j.get("failed", 0),
         msgs=j["msgs"][-40:],
-        summary=summary(j),
+        summary=summary(j, get_db()),
+        ticked=bool(j.get("ticked")), picks_url=j.get("redirect_to") if j.get("ticked") and j.get("received") else None,
         empty=bool(j.get("stats_job") and j.get("sr_empty") and not j.get("sr_received")),
-        skipped=bool(j.get("stats_job")) and stats_skipped(j),        # the page keeps watching: the next click on a Statistics tab gets them
+        skipped=bool(j.get("stats_job") or j.get("ticked")) and stats_skipped(j),        # the page keeps watching: the next click on a Statistics tab gets them
     )
     if j["status"] == "done" and j.get("check"):
         from flask import render_template
         out["check_html"] = render_template("_odds_check.html", c=odds_check(get_db(), j))
-    if j["status"] == "done" and j.get("league_import") and not j.get("check"):
+    if j["status"] == "done" and j.get("ticked") and j.get("received") and not out["skipped"]:
+        out["redirect_to"] = j["redirect_to"]
+    if j["status"] == "done" and j.get("league_import") and not j.get("check") and (j.get("received") or not j.get("calendar")):
         out["redirect_to"] = j.get("redirect_to") or url_for("simple.today_page", **({"step": 2} if today_needs(get_db()) else {}))        # the fixtures, to tick the ones you want
     if j["status"] == "done" and j.get("stats_job") and j.get("sr_received", 0):
         out["redirect_to"] = j.get("redirect_to") or url_for("simple.today_page")                              # stats are in: the decisions and stakes

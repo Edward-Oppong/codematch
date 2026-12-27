@@ -448,7 +448,7 @@ def _handle(con, obj):
                 msgs.append((True, f'{ev.get("homeTeamName")} v {ev.get("awayTeamName")}: final score '
                                    f'{score[0] + score[2]}:{score[1] + score[3]} saved (half time {score[0]}:{score[1]})'))
             if ev.get("markets") or not score:
-                msgs.append((True, store.save_event(con, ev)))
+                msgs.append((True, store.save_event(con, ev, full=True)))
         elif kind == "league":
             for lg in obj["data"]:                      # one response can hold several leagues
                 if not isinstance(lg, dict) or "events" not in lg:
@@ -474,6 +474,10 @@ def _handle(con, obj):
                     extra = (f" ({nb} with bookings, {nc} with corners)" if nb or nc else
                              " with their main odds only (no bookings or corners in this response)")
                     msgs.append((True, f"League {league['name']}: saved {len(evs)} games{extra}{skipped}"))
+        elif kind == "calendar":
+            from ... import fixtures
+            _, n, _ = fixtures.save_page(con, obj)
+            msgs.append((True, f"Calendar: {n} games listed"))
         elif kind == "directory":
             ids = lambda d: {t["id"] for c in d["data"]["sportList"][0]["categories"] for t in c.get("tournaments", [])}
             sid = directory_sport_id(obj)

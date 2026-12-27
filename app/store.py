@@ -97,10 +97,11 @@ def _merged(old_body, old_saved_at, ev, ts):
     return {**old_body, **fresh, "markets": new_markets + kept}, len(new_markets), len(kept)
 
 
-def save_event(con, ev, league=None, saved_at=None, history=True, commit=True):
+def save_event(con, ev, league=None, saved_at=None, history=True, commit=True, full=False):
     """Save one game. A game with no odds or no kick-off time is left out (the message starts with LEFT_OUT).
     A newer copy with fewer markets refreshes the markets it has and keeps the rest of the older copy, each market
-    with the time its price was fetched; every price still goes into the history."""
+    with the time its price was fetched; every price still goes into the history. full: this is the game's own page,
+    which holds every market, however few that is."""
     info = event_info(ev, league)
     name = f'{info["home"]} v {info["away"]}'
     why = incomplete_reason(ev, info)
@@ -113,7 +114,7 @@ def save_event(con, ev, league=None, saved_at=None, history=True, commit=True):
     priced = _priced_by_family(ev)
     if history:
         record_history(con, ev, ts, priced)
-    old = con.execute("SELECT n_markets, saved_at, body FROM events WHERE event_id=?", (info["event_id"],)).fetchone()
+    old = con.execute("SELECT n_markets, saved_at, body, full_at FROM events WHERE event_id=?", (info["event_id"],)).fetchone()
     if old and old["n_markets"] > n:
         ev, n_new, n_old = _merged(json.loads(old["body"]), old["saved_at"], ev, ts)
         info = event_info(ev, league)
@@ -125,10 +126,11 @@ def save_event(con, ev, league=None, saved_at=None, history=True, commit=True):
         msg = f"{name}: saved {n} markets"
     con.execute(
         """INSERT OR REPLACE INTO events(event_id, tournament_id, tournament, category, home, away,
-                                          start_ms, n_markets, saved_at, body, sport_id)
-           VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                                          start_ms, n_markets, saved_at, body, sport_id, full_at)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
         (info["event_id"], info["tournament_id"], info["tournament"], info["category"], info["home"],
-         info["away"], info["start_ms"], len(ev["markets"]), ts, json.dumps(ev), sport_id))
+         info["away"], info["start_ms"], len(ev["markets"]), ts, json.dumps(ev), sport_id,
+         ts if full else (old["full_at"] if old else None)))
     save_picks(con, ev, priced, ts)
     if commit:
         con.commit()

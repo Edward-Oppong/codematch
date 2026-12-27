@@ -216,3 +216,15 @@ team stats cleared once at the first start (`db._clear_wrong_team_stats`); games
 A basketball market counts as points only when its name holds nothing but words about the score (`basketball._on_the_score`), so
 player bets, 3 pointers or free throws never pass for the game's total. The share of points in each half and quarter is read from
 its own lines (`basketball_model._period_shares`).
+
+## The calendar (v53)
+Value Singles starts from SportyBet's own list of upcoming games (`fixtures.py`, table `fixtures`), not from league fetches.
+1. `POST /bridge/calendar` asks for page 1 of `pcUpcomingEvents`, 100 games with one market each. `_follow_calendar` reads SportyBet's
+   total and asks for the other pages in the same trip. `fixtures.progress` compares the games saved with that total; the page names
+   what is missing, and an incomplete fetch deletes nothing.
+2. The page groups the games by day and league. Listed games carry no odds and live outside `events`, so they can never be a pick.
+   Simulated leagues are left out. Started games drop off.
+3. `POST /bridge/tick-games` fetches every market of each ticked game and its stats in one trip, 30 games at a time; the rest stay ticked in
+   the browser. Without a stats pass the markets still come and the page says the stats did not.
+`events.full_at` records when a game's own page (every market) was last fetched, so a small game with 20 markets counts as full.
+Still to come: no pick from a game with only the short league list, and a check of the markets received against SportyBet's number.

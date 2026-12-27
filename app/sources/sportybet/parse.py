@@ -18,6 +18,8 @@ def classify(obj):
             return "event"
         if "sportList" in d:
             return "directory"
+        if "totalNum" in d and isinstance(d.get("tournaments"), list):
+            return "calendar"
     if isinstance(d, list) and d:
         if isinstance(d[0], dict) and "events" in d[0]:
             return "league"

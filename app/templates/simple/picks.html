@@ -13,37 +13,46 @@
 {% elif aiq == 'off' %}<p class="msg err">Turn Groq on with a key, and allow web lookup, in Settings first.</p>
 {% elif aiq == 'none' %}<p class="msg err">Tick at least one game first.</p>{% endif %}
 
-<details class="card flow{{ ' now' if step == 1 }}{{ ' done' if flow.n }}"{{ ' open' if step == 1 }}>
-  <summary><span class="n">{{ '✓' if flow.n else '1' }}</span> <b>Get the games</b>
-    <span class="muted small">{% if flow.n %}{{ flow.n }} game{{ 's' if flow.n != 1 }} in the next 3 days, updated {{ flow.saved_at|ago }}{% else %}No upcoming games yet{% endif %}</span></summary>
-  {{ m.leagues_soon_button("2", step == 1) }}
-  <p class="small muted">Want other leagues? <a href="{{ url_for('basketball.index' if sport == 'bb' else 'leagues.index') }}#get-leagues">Choose them yourself</a>.</p>
+<details class="card flow{{ ' now' if step == 1 }}{{ ' done' if board.n }}"{{ ' open' if step == 1 }}>
+  <summary><span class="n">{{ '✓' if board.n else '1' }}</span> <b>Get the games</b>
+    <span class="muted small">{% if board.n %}{{ board.n }} upcoming game{{ 's' if board.n != 1 }} in {{ board.leagues }} league{{ 's' if board.leagues != 1 }}{% if board.cal_at %}, listed {{ board.cal_at|ago }}{% endif %}{% else %}No upcoming games yet{% endif %}</span></summary>
+  <form class="fetch" onsubmit="return false">
+    <input type="hidden" name="sport" value="{{ sport }}">
+    <button type="button"{% if board.cal_at %} class="secondary"{% endif %} data-cm-queue="{{ url_for('bridge.queue_calendar') }}" data-label="Upcoming games">{{ 'Refresh the games' if board.cal_at else 'Get all upcoming games' }}</button>
+    <span class="cm-status muted small" aria-live="polite">One click lists every {{ 'basketball' if sport == 'bb' else 'football' }} game SportyBet has coming. No odds yet: you choose the games first.</span>
+  </form>
+  {% if board.cal_missing %}<p class="msg err"><b>{{ board.cal_missing }} of SportyBet's {{ board.cal_total }} games did not arrive.</b> Refresh the games to get them.</p>{% endif %}
+  {% if board.hidden %}<p class="small muted">{{ board.hidden }} simulated game{{ 's are' if board.hidden != 1 else ' is' }} left out. A computer plays them, so team stats mean nothing there.</p>{% endif %}
+  <p class="small muted">List not coming? <a href="{{ url_for('basketball.index' if sport == 'bb' else 'leagues.index') }}#get-leagues">Fetch by league</a> instead.</p>
   {{ m.reset_fetch_button() }}
 </details>
 
-<details class="card flow{{ ' now' if step == 2 }}{{ ' done' if flow.ready }}"{{ ' open' if step == 2 }}>
-  <summary><span class="n">{{ '✓' if flow.ready else ('2' if flow.need_stats else '+') }}</span> <b>{{ 'Choose games and get the stats' if flow.need_stats else 'Add team stats (optional)' }}</b>
-    <span class="muted small">{% if not flow.n %}After step 1{% elif flow.ready %}Stats in for {{ flow.ready }} of {{ flow.n }}{% if flow.need_stats and flow.waiting %}. Waiting for stats: {{ flow.waiting }}{% endif %}{% elif flow.need_stats %}Waiting for stats: {{ flow.waiting }} game{{ 's' if flow.waiting != 1 }}{% else %}Not needed. SportyBet's odds already count form and results{% endif %}</span></summary>
-  {% if flow.games %}
-  <form class="fetch stats-games" method="post" id="flow-games">
-    <div class="flow-tools"><input type="search" data-filter="#flow-games li" placeholder="Find a team or league" aria-label="Find a team or league">
-      <button type="button" class="secondary small" data-flow-tick="today">Tick today</button>
-      <button type="button" class="secondary small" data-flow-tick="none">Untick all</button>
-      <span class="muted small" id="flow-count" aria-live="polite"></span> <span class="picker-count muted small"></span></div>
-    <ul class="plain flow-list">{% for w in flow.games %}<li data-text="{{ w.name }} {{ w.league }}"><label><input type="checkbox" name="eid" value="{{ w.eid }}"{{ ' data-today' if w.today }}{{ ' checked' if w.tick }}{{ ' disabled' if w.state == 'none' and not ai_on }}{{ ' data-none' if w.state == 'none' }}> <span><b>{{ w.name }}</b><small class="muted">{{ w.start_ms|kickoff }} · {{ w.league }}{% if w.state != 'not asked' %} · {{ w.words }}{% endif %}</small></span></label></li>{% endfor %}</ul>
-    {% if flow.more %}<p class="muted small">{{ flow.more }} later games are not listed here. Find them on <a href="{{ url_for('games.index') }}">Games</a>.</p>{% endif %}
-    <div class="flow-go">
-    {{ m.tick_stats_button() }}</div>
+<details class="card flow{{ ' now' if step == 2 }}{{ ' done' if board.ready }}"{{ ' open' if step == 2 }}>
+  <summary><span class="n">{{ '✓' if board.ready else '2' }}</span> <b>Choose your games</b>
+    <span class="muted small">{% if not board.n %}After step 1{% elif board.ready %}{{ board.ready }} game{{ 's' if board.ready != 1 }} ready{% if flow.ready %}. Stats in for {{ flow.ready }} of {{ flow.n }}{% endif %}{% if flow.need_stats and flow.waiting %}. Waiting for stats: {{ flow.waiting }} game{{ 's' if flow.waiting != 1 }}{% endif %}{% else %}Pick a day, open a league, tick the games you want{% endif %}</span></summary>
+  {% if board.n %}
+  <form class="fetch" method="post" id="flow-games" data-sport="{{ sport }}">
+    <div class="days" role="group" aria-label="Day">{% for d in board.days %}<button type="button" class="day-b" data-day="{{ d.key }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ d.name }} <b>{{ d.n }}</b></button>{% endfor %}</div>
+    <div class="flow-tools"><input type="search" id="find-game" placeholder="Find a team or league, any day" aria-label="Find a team or league">
+      <button type="button" class="secondary small" id="untick">Untick all</button></div>
+    {% for d in board.days %}<section class="day" data-day="{{ d.key }}"{% if not loop.first %} hidden{% endif %}><h4 class="day-h" hidden>{{ d.name }}</h4>
+      {% for l in d.leagues %}<details class="lg"{% if board.n <= 12 %} open{% endif %}><summary><b>{{ l.name }}</b> <span class="muted small">{{ l.category }}</span><span class="lg-n small" aria-live="polite"></span><span class="muted small lg-c">{{ l.n }} game{{ 's' if l.n != 1 }}</span></summary>
+        {% if l.n > 1 %}<p class="lg-t"><button type="button" class="secondary small" data-tick-league>Tick all {{ l.n }}</button></p>{% endif %}
+        <ul class="plain flow-list">{% for g in l.games %}<li data-text="{{ g.name }} {{ l.name }} {{ l.category }}"><label><input type="checkbox" name="eid" value="{{ g.eid }}"{{ ' data-in' if g.state == 'in' }}> <span><b>{{ g.name }}</b><small class="muted">{{ g.start_ms|kickoff('%H:%M' if d.near else '%a %d %b %H:%M') }}{% if g.n_total %} · {{ '{:,}'.format(g.n_total) }} market{{ 's' if g.n_total != 1 }} on SportyBet{% endif %}{% if g.words %} · <span class="{{ 'good' if g.state == 'in' }}">{{ g.words }}</span>{% endif %}</small></span></label></li>{% endfor %}</ul></details>
+      {% endfor %}</section>{% endfor %}
+    <p id="find-none" class="muted" hidden>No game matches. Check the spelling, or refresh the games in step 1.</p>
+    <div class="flow-go"><button type="button" data-cm-queue="{{ url_for('bridge.tick_games') }}" data-label="Markets and stats for ticked games" id="get-ticked">Get markets and stats</button>
+      <span class="muted small" id="flow-count" aria-live="polite"></span>
+      <span class="cm-status muted small" aria-live="polite"></span></div>
     <details class="small"><summary>A game has no stats?</summary>
     <p><button type="submit" formaction="{{ url_for('simple.ai_lookup') }}" class="secondary">Let the AI look up the ticked games online instead</button></p>
-    <p class="muted">The AI reads what it can find online and decides from that and the prices. Those picks are marked "No stats", and a game with nothing usable found stays out.</p></details>
+    <p class="muted">The AI reads what it can find online and decides from that and the prices. Those picks are marked "No stats", and a game with nothing usable found stays out. Get the game's markets first.</p></details>
   </form>
-  {% elif flow.n %}<p class="muted">Every game in the next 3 days has its stats.</p>
   {% else %}<p class="muted">Get the games first.</p>{% endif %}
 </details>
 
 <section class="card flow{{ ' now' if step == 3 }}">
-  <h3><span class="n">{{ 3 if flow.need_stats else 2 }}</span> Your picks</h3>
+  <h3><span class="n">3</span> Your picks</h3>
   <form method="get" class="pick-filters" id="pick-filters">
     <input type="hidden" name="f" value="1"><input type="hidden" name="sport" value="{{ sport }}">
     <label>Show first <select name="mode">{% for v, t in modes.items() %}<option value="{{ v }}"{{ ' selected' if v == mode }}>{{ t }}</option>{% endfor %}</select></label>
@@ -115,7 +124,7 @@
     {{ m.make_bar() }}
   </form>
   {% elif undecided %}
-  {% elif not flow.n and not n_games %}<p class="muted">Your picks appear here after step 1.</p>
+  {% elif not board.saved and not n_games %}<p class="muted">Your picks appear here after steps 1 and 2.</p>
   {% elif passed %}<p><b>The supervisors left out every pick inside your filters.</b> Their reasons are below. Widen the filters to give them more to choose from.</p>
   {% elif not n_games %}<p><b>No games in the time you chose.</b> Choose more days.</p>
   {% elif not cover_n %}<p><b>These games are still waiting for stats.</b> Get them in step 2, then the picks appear here.</p>
@@ -128,14 +137,48 @@
 <script>
 (function () {
   const f = document.getElementById("flow-games"); if (!f) return;
-  const boxes = [...f.querySelectorAll("input[name=eid]")], out = document.getElementById("flow-count"), MAX = 30;
-  const count = () => { const n = boxes.filter(b => b.checked).length; out.textContent = n + " ticked" + (n > MAX ? ". Only the first " + MAX + " are fetched." : ""); };
+  const boxes = [...f.querySelectorAll("input[name=eid]")], days = [...f.querySelectorAll("section.day")], tabs = [...f.querySelectorAll(".day-b")];
+  const find = document.getElementById("find-game"), out = document.getElementById("flow-count"), none = document.getElementById("find-none"), MAX = 30;
+  const key = "cm-ticks-" + f.dataset.sport;
+  let day = tabs[0].dataset.day;
+  const keep = () => { try { sessionStorage.setItem(key, JSON.stringify(boxes.filter(b => b.checked).map(b => b.value))); } catch (e) {} };
+  const count = () => {
+    const n = boxes.filter(b => b.checked).length;
+    out.textContent = n ? n + " ticked" + (n > MAX ? ". The first " + MAX + " by kick-off come now, the rest stay ticked for the next press." : "") : "Tick at least one game.";
+    f.querySelectorAll("details.lg").forEach(d => { const t = d.querySelectorAll("input:checked").length; d.querySelector(".lg-n").textContent = t ? t + " ticked" : ""; });
+    keep();
+  };
+  const show = () => {
+    const q = find.value.trim().toLowerCase(); let hits = 0;
+    days.forEach(s => {
+      let here = 0;
+      s.querySelectorAll("details.lg").forEach(d => {
+        let n = 0;
+        d.querySelectorAll("li").forEach(li => { const hit = !q || li.dataset.text.toLowerCase().includes(q); li.hidden = !hit; n += hit; });
+        d.hidden = !n; here += n;
+        if (q) { if (d.dataset.was === undefined) d.dataset.was = d.open ? "1" : ""; d.open = true; }
+        else if (d.dataset.was !== undefined) { d.open = d.dataset.was === "1" || !!d.querySelector("input:checked"); delete d.dataset.was; }
+      });
+      s.hidden = q ? !here : s.dataset.day !== day;
+      s.querySelector(".day-h").hidden = !q;
+      hits += here;
+    });
+    none.hidden = !q || hits > 0;
+    tabs.forEach(t => t.setAttribute("aria-pressed", !q && t.dataset.day === day));
+  };
+  tabs.forEach(t => t.addEventListener("click", () => { day = t.dataset.day; find.value = ""; show(); }));
+  find.addEventListener("input", show);
+  find.addEventListener("keydown", e => { if (e.key === "Enter") e.preventDefault(); });
   f.addEventListener("change", count);
-  f.querySelectorAll("[data-flow-tick]").forEach(b => b.addEventListener("click", () => {
-    let n = 0;
-    boxes.forEach(i => { i.checked = b.dataset.flowTick === "today" && i.hasAttribute("data-today") && !i.hasAttribute("data-none") && !i.disabled && n < MAX; n += i.checked; });
-    count();
+  f.querySelectorAll("[data-tick-league]").forEach(b => b.addEventListener("click", () => {
+    const all = [...b.closest("details").querySelectorAll("li:not([hidden]) input")], on = all.some(i => !i.checked);
+    all.forEach(i => { i.checked = on; }); count();
   }));
+  document.getElementById("untick").addEventListener("click", () => { boxes.forEach(b => { b.checked = false; }); count(); });
+  try {                                          // games ticked before a fetch, less the ones that are in now
+    const had = new Set(JSON.parse(sessionStorage.getItem(key) || "[]"));
+    boxes.forEach(b => { if (had.has(b.value) && !b.hasAttribute("data-in")) { b.checked = true; b.closest("details").open = true; } });
+  } catch (e) {}
   count();
 })();
 </script>
