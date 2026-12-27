@@ -220,7 +220,7 @@ def _handle_sportradar(con, obj: dict, sr_kind: str):
     if bad:
         why = nothing_to_read(obj, sr_kind)
         if why:                                  # Sportradar answered, but it has nothing for this team, season or match
-            m = re.search(r"stats_match_stats/(\d+)", str(obj.get("queryUrl") or ""))
+            m = re.search(r"(?:stats_match_stats|match_info)/(\d+)", str(obj.get("queryUrl") or ""))
             if m:                                # so the game can say "Sportradar has no stats for this match"
                 store.put_blob(con, f"sr_none:{m.group(1)}", "meta", {"why": why, "ts": int(time.time())})
             return kind, [(True, f"Sportradar had no data ({sr_kind}): {why}")]
@@ -257,30 +257,38 @@ def _wrong_team(con, parsed) -> str | None:
     return None
 
 
+def _save_match_teams(con, parsed) -> str | None:
+    """Save which two teams and season a match is, the key to all its other stats. Returns why not, when the teams are the wrong ones."""
+    for side, own in zip((parsed["home"], parsed["away"]), _sportybet_teams(con, parsed["match_id"])):
+        if own and side["team_id"] != own:
+            return f"Left out: Sportradar's {side['name']} is not the team SportyBet lists for this game"
+    store.put_blob(con, f"sr_match:{parsed['match_id']}", "meta", parsed,
+                   name=f"{parsed['home']['mediumname']} v {parsed['away']['mediumname']}")
+    sid_str = f"sr:sport:{int(parsed.get('sport_id') or 1)}"
+    for side in (parsed["home"], parsed["away"]):
+        if side["mediumname"] and side["name"] and side["mediumname"].lower() != side["name"].lower():
+            con.execute(
+                "INSERT OR IGNORE INTO team_aliases_sport(alias, sport_id, canonical_name) VALUES(?, ?, ?)",
+                (side["mediumname"], sid_str, side["name"]),
+            )
+            if sid_str == "sr:sport:1":
+                con.execute(
+                    "INSERT OR IGNORE INTO team_aliases(alias, canonical_name) VALUES(?, ?)",
+                    (side["mediumname"], side["name"]),
+                )
+    con.commit()
+    return None
+
+
 def _handle_sportradar_inner(con, obj: dict, sr_kind: str):
     try:
         if sr_kind == "match_stats":
             parsed = sr_parser.parse_match_stats(obj)
             if not parsed:
                 return "sportradar_match_stats", [(False, "Could not parse Sportradar stats_match_stats response")]
-            for side, own in zip((parsed["home"], parsed["away"]), _sportybet_teams(con, parsed["match_id"])):
-                if own and side["team_id"] != own:
-                    return "sportradar_match_stats", [(False, f"Left out: Sportradar's {side['name']} is not the team SportyBet lists for this game")]
-            store.put_blob(con, f"sr_match:{parsed['match_id']}", "meta", parsed,
-                           name=f"{parsed['home']['mediumname']} v {parsed['away']['mediumname']}")
-            sid_str = f"sr:sport:{int(parsed.get('sport_id') or 1)}"
-            for side in (parsed["home"], parsed["away"]):
-                if side["mediumname"] and side["name"] and side["mediumname"].lower() != side["name"].lower():
-                    con.execute(
-                        "INSERT OR IGNORE INTO team_aliases_sport(alias, sport_id, canonical_name) VALUES(?, ?, ?)",
-                        (side["mediumname"], sid_str, side["name"]),
-                    )
-                    if sid_str == "sr:sport:1":
-                        con.execute(
-                            "INSERT OR IGNORE INTO team_aliases(alias, canonical_name) VALUES(?, ?)",
-                            (side["mediumname"], side["name"]),
-                        )
-            con.commit()
+            wrong = _save_match_teams(con, parsed)
+            if wrong:
+                return "sportradar_match_stats", [(False, wrong)]
             return "sportradar_match_stats", [(True, f"Sportradar match stats: {parsed['home']['mediumname']} vs {parsed['away']['mediumname']}")]
         if sr_kind == "usual_lineup":
             parsed = sr_parser.parse_usual_lineup(obj)
@@ -372,6 +380,11 @@ def _handle_sportradar_inner(con, obj: dict, sr_kind: str):
             parsed = sr_parser.parse_match_info(obj)
             if not parsed:
                 return "sportradar_match_info", [(False, "Could not parse Sportradar match_info")]
+            teams = sr_parser.parse_match_stats(obj)              # match_info names both teams and the season too
+            if teams:
+                wrong = _save_match_teams(con, {**teams, "covers": sr_parser.covers(obj)})
+                if wrong:
+                    return "sportradar_match_info", [(False, wrong)]
             ref_name = (parsed.get("referee") or {}).get("name") or ""
             _upsert_match_intel(con, parsed["match_id"], "info_json", json.dumps(parsed), parsed["fetched_at"], ref_name=ref_name)
             return "sportradar_match_info", [(True, f"Sportradar match info: match {parsed['match_id']}" + (f" (ref: {ref_name})" if ref_name else ""))]

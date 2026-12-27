@@ -50,7 +50,7 @@ def page(games, total):
 def click(client, con, job, answer):
     """Press CodeMatch on SportyBet: every request of the job is answered, those it brings too."""
     k = bridge.key(con)
-    todo = list(client.get(f"/bridge/job?v=7&k={k}", headers=SB).get_json()["requests"])
+    todo = list(client.get(f"/bridge/job?v=8&k={k}", headers=SB).get_json()["requests"])
     asked = []
     while todo:
         q = todo.pop(0)
@@ -86,7 +86,7 @@ def test_one_press_brings_every_page(client, con):
     assert len(asked) == 3 and all("pcUpcomingEvents" in u and "marketId=1&" in u for u in asked)
     assert s["status"] == "done" and "256 games listed." in s["summary"] and s["redirect_to"] == "/quick?sport=fb&step=2"
     html = client.get("/quick?step=2").get_data(as_text=True)
-    assert html.count('name="eid"') == 256 and "256 upcoming games in 1 league" in html
+    assert len(re.findall('class="lg-chip"', html)) == 1 and "256 upcoming games in 1 league" in html
 
 
 def test_a_short_fetch_says_how_many_are_missing_and_deletes_nothing(client, con):
@@ -121,57 +121,168 @@ def test_days_games_that_started_and_later_ones(con):
     assert not b["days"][-1]["near"]
 
 
-def test_a_ticked_game_brings_its_markets_and_its_stats_in_one_trip(client, con, real, arsenal):
-    cal = moved(real)
+def dmy(ms):
+    return time.strftime("%d/%m/%Y", time.gmtime(ms / 1000))
+
+
+def fetch(client, tids, start, end=None, sport="fb"):
+    return client.post("/bridge/fetch-leagues", data={"sport": sport, "from": dmy(start), "to": dmy(end or start), "tid": tids}, headers=HERE)
+
+
+def info(mid, home, away, **cover):
+    """The real shape of match_info: both teams, the season and what Sportradar holds for the league."""
+    return {"queryUrl": f"match_info/{mid}", "doc": [{"event": "match_info", "data": {"match": {
+        "_id": mid, "_sid": 1, "_seasonid": 7, "_utid": 17, "statscoverage": cover,
+        "teams": {"home": {"_id": 4872, "uid": home, "name": "Arsenal", "mediumname": "Arsenal FC"},
+                  "away": {"_id": 4870, "uid": away, "name": "Leeds", "mediumname": "Leeds United"}}}}}]}
+
+
+def dear(ev):
+    """The same game with every price cut, so nothing in it is worth a look."""
+    ev = copy.deepcopy(ev)
+    for m in ev["markets"]:
+        for o in m["outcomes"]:
+            o["odds"] = str(round(max(1.01, float(o["odds"]) * 0.7), 2))
+    return ev
+
+
+def listed(ev, mid, total=1300, league="sr:tournament:17"):
+    return {"eventId": f"sr:match:{mid}", "estimateStartTime": ev["estimateStartTime"], "homeTeamName": "Arsenal", "awayTeamName": "Leeds United",
+            "totalMarketSize": total, "markets": [], "sport": {"id": "sr:sport:1", "category": {"name": "England", "tournament": {"id": league, "name": "PL"}}}}
+
+
+def calendar(con, *events, league="sr:tournament:17"):
+    importer.import_text(con, json.dumps({"bizCode": 10000, "data": {"totalNum": len(events), "tournaments": [
+        {"id": league, "name": "PL", "categoryName": "England", "events": list(events)}]}}))
+
+
+def test_ticked_leagues_bring_markets_then_stats_only_for_fair_games(client, con, arsenal):
     ev = future(arsenal, 30)
-    e = cal["data"]["tournaments"][0]["events"][0]
-    e.update(eventId=ev["eventId"], homeTeamName="Arsenal", awayTeamName="Leeds United", estimateStartTime=ev["estimateStartTime"])
-    importer.import_text(con, json.dumps(cal))
-    r = client.post("/bridge/tick-games", data={"eid": [ev["eventId"]]}, headers=HERE).get_json()
-    assert r["n"] == 1 and r["need_pass"] and r["url"].endswith("/Arsenal_vs_Leeds_United/" + ev["eventId"])
-    urls = [q["url"] for q in bridge._job(con)["requests"]]
-    assert "factsCenter/event?" in urls[0] and urls[1].endswith("/stats_match_stats/" + ev["eventId"].split(":")[-1])
-    _, s = click(client, con, r["id"], lambda u: {"bizCode": 10000, "data": ev} if "factsCenter/event?" in u else None)
-    assert s["skipped"] and "redirect_to" not in s and s["picks_url"].startswith("/quick?")       # no pass: markets came, and it says the stats did not
-    row = con.execute("SELECT n_markets, full_at FROM events").fetchone()
-    assert row["n_markets"] == len(ev["markets"]) and row["full_at"]
-    html = client.get(s["picks_url"]).get_data(as_text=True)
-    assert "1 game ready" in html and "markets in, the stats did not come" in html
+    calendar(con, listed(ev, 1), listed(ev, 2))
+    client.get(f"/bridge/job?v=8&k={bridge.key(con)}&srt={TOK}&srb=https://widgets.fn.sportradar.com/common/en/Etc:UTC/gismo", headers=SB)
+    r = fetch(client, ["sr:tournament:17"], ev["estimateStartTime"]).get_json()
+    assert r["n"] == 2 and not r["need_pass"] and r["url"] is None
+    games = {"1": {**ev, "eventId": "sr:match:1"}, "2": {**dear(ev), "eventId": "sr:match:2"}}
+
+    def answer(u):
+        if "factsCenter/event?" in u:
+            return {"bizCode": 10000, "data": games[u[-1]]}
+        return info(1, 42, 34) if u.endswith("/match_info/1") else None
+    asked, s = click(client, con, r["id"], answer)
+    assert "/match_info/1" in " ".join(asked) and "/match_info/2" not in " ".join(asked)          # no stats for a game with no fair price
+    for tail in ("stats_team_lastx/42", "stats_team_lastx/34", "stats_team_versusrecent/42/34", "stats_season_tables/7", "stats_season_uniqueteamstats/7"):
+        assert any(u.endswith("/" + tail) for u in asked), tail
+    assert "2 games in with every market. 1 has a fair price, 1 costs too much and was set aside" in s["summary"]
+    assert not s["skipped"] and "step=3" in s["redirect_to"] and "date=" in s["redirect_to"]
+    html = client.get(s["redirect_to"]).get_data(as_text=True)
+    assert "checked, every price costs too much" in html and dmy(ev["estimateStartTime"]) in html
 
 
-def test_with_a_pass_it_goes_straight_to_the_picks(client, con, arsenal):
-    ev = future(arsenal, 30)
-    importer.import_text(con, json.dumps(page([(1, ev["estimateStartTime"])], 1)))
-    client.get(f"/bridge/job?v=7&k={bridge.key(con)}&srt={TOK}", headers=SB)
-    r = client.post("/bridge/tick-games", data={"eid": ["sr:match:1"]}, headers=HERE).get_json()
-    assert not r["need_pass"] and r["url"] is None
-    match = {"queryUrl": "stats_match_stats/1", "doc": [{"event": "stats_match_stats", "data": {"match": {"_id": 1, "_sid": 1, "_seasonid": 7, "teams": {
-        "home": {"uid": 42, "name": "Arsenal", "mediumname": "Arsenal FC"}, "away": {"uid": 34, "name": "Leeds", "mediumname": "Leeds United"}}}}}]}
-    ev["eventId"] = "sr:match:1"
-    asked, s = click(client, con, r["id"], lambda u: {"bizCode": 10000, "data": ev} if "factsCenter/event?" in u else match if "stats_match_stats" in u else None)
-    assert any(u.endswith("/stats_team_lastx/42") for u in asked)             # the stats follow from the match answer
-    assert not s["skipped"] and s["redirect_to"].startswith("/quick?") and "step=3" in s["redirect_to"]
+def test_what_sportradar_does_not_cover_is_not_asked_for(client, con, arsenal):
+    ev = {**future(arsenal, 30), "eventId": "sr:match:1"}
+    calendar(con, listed(ev, 1))
+    client.get(f"/bridge/job?v=8&k={bridge.key(con)}&srt={TOK}", headers=SB)
+    r = fetch(client, ["sr:tournament:17"], ev["estimateStartTime"]).get_json()
+    no = info(1, 42, 34, headtohead=False, lineups=False, disciplinary=False, leaguetable=True, overunder=False, topgoals=False)
+    asked, _ = click(client, con, r["id"], lambda u: {"bizCode": 10000, "data": ev} if "factsCenter" in u else no if "match_info" in u else None)
+    text = " ".join(asked)
+    assert "stats_season_tables/7" in text and "stats_team_lastx/42" in text
+    assert not any(x in text for x in ("versusrecent", "usuallineup", "teamdisciplinary", "overunder", "topgoals"))
 
 
-def test_a_game_far_ahead_lands_on_its_own_day_and_old_league_filters_go(client, con):
+def test_the_pass_is_kept_with_its_address_until_it_runs_out(client, con):
+    k, base = bridge.key(con), "https://widgets.fn.sportradar.com/common/en/Etc:UTC/gismo"
+    long = f"exp={int(time.time()) + 90000}~hmac=abc"
+    client.get("/bridge/job", query_string={"v": "8", "k": k, "srt": long, "srb": base}, headers=SB)
+    got = client.get(f"/bridge/job?v=8&k={k}", headers=SB).get_json()
+    assert got["sr_token"] == long and got["sr_base"] == base and bridge.stats_pass_until(con) - time.time() > 86400
+    client.get("/bridge/job", query_string={"v": "8", "k": k, "srt": long, "srb": "https://evil.example/gismo"}, headers=SB)
+    assert client.get(f"/bridge/job?v=8&k={k}", headers=SB).get_json()["sr_base"] == base           # only Sportradar's own addresses
+    client.post(f"/bridge/import?badpass=1&k={k}", data="", headers=SB)
+    assert client.get(f"/bridge/job?v=8&k={k}", headers=SB).get_json()["sr_token"] == ""
+
+
+def test_without_a_pass_a_match_page_opens_and_the_markets_still_come(client, con, arsenal):
+    ev = {**future(arsenal, 30), "eventId": "sr:match:1"}
+    calendar(con, listed(ev, 1, 1300), {**listed(ev, 2, 4), "homeTeamName": "Tiny"})
+    r = fetch(client, ["sr:tournament:17"], ev["estimateStartTime"]).get_json()
+    assert r["need_pass"] and r["url"].endswith("/Arsenal_vs_Leeds_United/sr:match:1")               # the biggest game, not the first
+    j = client.get(f"/bridge/job?v=8&k={bridge.key(con)}", headers=SB).get_json()
+    assert j["want_stats"] and len(j["requests"]) == 2
+    bridge._save(con, {**bridge._job(con), "status": "waiting"})
+    _, s = click(client, con, r["id"], lambda u: {"bizCode": 10000, "data": ev} if u.endswith("A1") else None)
+    assert s["skipped"] and "Team stats were NOT fetched" in s["summary"] and s["picks_url"].startswith("/quick?")
+
+
+def test_a_basketball_league_goes_the_same_way(client, con):
+    with open(os.path.join(os.path.dirname(__file__), "fixtures", "nba_clippers_memphis.jsonl"), encoding="utf-8") as f:
+        ev = json.loads(f.readline())["data"]
+    ev["estimateStartTime"] = int(time.time() * 1000) + DAY
+    mid = ev["eventId"].split(":")[-1]
+    e = {**listed(ev, mid, 341, "sr:tournament:132"), "homeTeamName": ev["homeTeamName"], "awayTeamName": ev["awayTeamName"]}
+    e["sport"] = {"id": "sr:sport:2", "category": {"name": "USA"}}
+    calendar(con, e, league="sr:tournament:132")
+    assert fetch(client, ["sr:tournament:132"], ev["estimateStartTime"]).status_code == 400          # not a football league
+    r = fetch(client, ["sr:tournament:132"], ev["estimateStartTime"], sport="bb").get_json()
+    asked, s = click(client, con, r["id"], lambda u: {"bizCode": 10000, "data": ev} if "factsCenter" in u else None)
+    assert asked[-1].endswith(f"/match_info/{mid}") and "1 has a fair price" in s["summary"]
+    assert con.execute("SELECT full_at FROM events").fetchone()["full_at"]                            # 319 of the 341 listed is the whole game
+
+
+def test_dates_leagues_and_empty_days_are_checked(client, con):
     now = int(time.time() * 1000)
-    importer.import_text(con, json.dumps(page([(1, now + 20 * DAY), (2, now + 5 * DAY)], 2)))
+    calendar(con, listed({"estimateStartTime": now + 20 * DAY}, 1), listed({"estimateStartTime": now + 5 * DAY}, 2))
     store.save_settings(con, picks_filters={"fb": {"tid": ["sr:tournament:1"], "lo": 1.5}})
-    client.post("/bridge/tick-games", data={"eid": ["sr:match:2"]}, headers=HERE)
-    assert "days=7" in bridge._job(con)["redirect_to"]
+    bad = lambda **d: client.post("/bridge/fetch-leagues", data={"from": "27/12/2026", "to": "28/12/2026", "tid": ["x"], **d}, headers=HERE).get_json()["error"]
+    assert "like 27/12/2026" in bad(**{"from": "27-12"}) and "after the last" in bad(to="01/01/2026") and "Tick at least" in bad(tid=[])
+    assert "no games left" in fetch(client, ["sr:tournament:17"], now + 9 * DAY).get_json()["error"]
+    assert fetch(client, ["sr:tournament:17"], now, now + 6 * DAY).get_json()["n"] == 1
+    assert fetch(client, ["sr:tournament:17"], now, now + 30 * DAY).get_json()["n"] == 2
     assert store.settings(con)["picks_filters"]["fb"] == {"tid": [], "lo": 1.5}
-    client.post("/bridge/tick-games", data={"eid": ["sr:match:1"]}, headers=HERE)
-    assert "date=" + time.strftime("%Y-%m-%d", time.gmtime(now / 1000 + 20 * 86400)) in bridge._job(con)["redirect_to"]
+    assert "date=" in bridge._job(con)["redirect_to"] and ".." in bridge._job(con)["redirect_to"]
 
 
-def test_more_than_thirty_go_in_turns_and_none_or_started_games_are_refused(client, con):
+def test_more_than_two_hundred_games_go_in_turns(client, con):
     now = int(time.time() * 1000)
-    importer.import_text(con, json.dumps(page([(i, now + DAY + i * 1000) for i in range(1, 46)] + [(99, now - DAY // 2)], 46)))
-    r = client.post("/bridge/tick-games", data={"eid": [f"sr:match:{i}" for i in range(45, 0, -1)]}, headers=HERE).get_json()
-    assert r["n"] == 30 and "other 15 stay ticked" in r["notes"][0]
-    assert "sr%3Amatch%3A1" in bridge._job(con)["requests"][0]["url"]          # the first by kick-off
-    assert client.post("/bridge/tick-games", data={}, headers=HERE).status_code == 400
-    assert "kicked off" in client.post("/bridge/tick-games", data={"eid": ["sr:match:99"]}, headers=HERE).get_json()["error"]
+    calendar(con, *[listed({"estimateStartTime": now + DAY + i * 1000}, i) for i in range(1, 231)])
+    r = fetch(client, ["sr:tournament:17"], now, now + 2 * DAY).get_json()
+    assert r["n"] == 200 and "for the other 30" in r["notes"][0]
+
+
+def test_a_game_that_came_in_part_is_not_called_full(con, arsenal):
+    ev = {**future(arsenal, 30), "eventId": "sr:match:1"}
+    calendar(con, listed(ev, 1, 1347))
+    importer.import_text(con, json.dumps({"bizCode": 10000, "data": {**ev, "markets": ev["markets"][:300]}}))
+    assert con.execute("SELECT full_at FROM events").fetchone()["full_at"] is None
+    importer.import_text(con, json.dumps({"bizCode": 10000, "data": ev}))
+    assert con.execute("SELECT full_at FROM events").fetchone()["full_at"]
+
+
+def test_many_games_saved_at_once_all_get_in(app, arsenal):
+    """A refresh brings four games at a time, all saved before. Unchanged prices used to end in 'database is locked'."""
+    import threading
+    path, bad = app.config["DB_PATH"], []
+
+    def save(i):
+        c = connect(path)
+        try:
+            for _ in range(3):
+                store.save_event(c, {**arsenal, "eventId": f"sr:match:{i}"}, full=True)
+        except Exception as e:
+            bad.append(repr(e))
+    for _ in range(2):
+        t = [threading.Thread(target=save, args=(i,)) for i in range(4)]
+        [x.start() for x in t]
+        [x.join() for x in t]
+    assert bad == []
+
+
+def test_dates_are_read_and_written_the_way_people_type_them():
+    from app import dates
+    assert dates.show("2026-12-27..2026-12-31") == "27/12/2026 to 31/12/2026" and dates.show("27/12/2026") == "27/12/2026"
+    assert dates.span("31/02/2026") is None and dates.span("31/12/2026 to 27/12/2026") is None and dates.span("x") is None
+    a, b = dates.window(*dates.span("27/12/2026 to 28/12/2026"))
+    assert b - a == 2 * DAY
 
 
 def test_a_small_game_is_full_when_its_own_page_was_fetched(con, arsenal):

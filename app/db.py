@@ -2,6 +2,7 @@
 import json
 import os
 import sqlite3
+import threading
 
 from flask import current_app, g
 
@@ -283,8 +284,16 @@ CREATE INDEX IF NOT EXISTS hist_bb_teams ON historical_bb_matches(home_team, awa
 SCHEMA = SCHEMA + HIST_SCHEMA
 
 
+_SCHEMA_LOCK = threading.Lock()          # two pages opening a new database at once must not both build it
+
+
 def _ensure_schema(con):
     """Create schema on fresh database and run upgrades if needed."""
+    with _SCHEMA_LOCK:
+        _build_schema(con)
+
+
+def _build_schema(con):
     has_tables = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='events'").fetchone()
     if not has_tables:
         _before_schema(con)

@@ -259,7 +259,9 @@ frame.remove();
 # A bookmarklet the user drags to the bookmarks bar once. Clicked on sportybet.com, it asks the CodeMatch app on
 # this computer what to fetch, fetches it with the user's own SportyBet session, and posts each response back.
 # On a match page with nothing queued, it fetches that game. Everything it sends goes to the user's own app.
-BUTTON_VERSION = "7"     # raise when the bookmark's code changes, so the app can ask for a fresh one
+BUTTON_VERSION = "8"     # raise when the bookmark's code changes, so the app can ask for a fresh one
+# v8: opens the stats of a match page itself to get the pass, sends stats requests to the address the pass came from, and
+#     gets a new pass when a saved one is refused
 # v7: counts stats in a stats-only fetch correctly, and stops at once when the fetch was reset in CodeMatch
 # v6: share & cache Sportradar session token via bridge + drain dynamically queued sr_gismo stats across workers
 BOOKMARKLET = r"""(async()=>{const A=%(base)s,K=%(key)s,V=%(version)s,d=document,P=40,C=4;
@@ -271,14 +273,26 @@ const f=d.body.appendChild(d.createElement("iframe"));f.style.display="none";
 const F=f.contentWindow.fetch.bind(window),H={clientid:"web",operid:"3",platform:"web"};
 const post=(p,body)=>F(A+p+(p.includes("?")?"&":"?")+"k="+K,{method:"POST",headers:{"content-type":"text/plain"},body});
 const srUrlRe=/(stats_team_lastx|stats_team_usuallineup|stats_versus_recent|stats_team_versusrecent|stats_season_standings|season_livetable|stats_season_tables|stats_match_stats|stats_season_uniqueteamstats|stats_season_overunder|stats_season_topgoals|stats_season_teamdisciplinary|stats_season_teamscoringconceding|match_info|match_funfacts|match_squads|match_detailsextended|match_timeline|stats_match_situation)/;
+const W=t=>new Promise(r=>setTimeout(r,t));performance.setResourceTimingBufferSize(9999);
 const isSrHost=u=>u.includes("lmt.fn.sportradar.com")||u.includes("widgets.fn.sportradar.com");
-const srUrls=performance.getEntriesByType("resource").map(e=>e.name).filter(u=>isSrHost(u)&&srUrlRe.test(u));
+const srSeen=()=>performance.getEntriesByType("resource").map(e=>e.name).filter(u=>isSrHost(u)&&u.includes("/gismo/"));
+const srUrls=srSeen().filter(u=>srUrlRe.test(u));
 const sr=srUrls.length?[...new Set(srUrls)].map(u=>({label:"stats: "+(u.split("/gismo/")[1]||"sr").split("?")[0],url:u,sr_gismo:true})):[];
-const srToken=(()=>{const u=srUrls.find(u=>u.includes("?T="));return u?(new URL(u)).searchParams.get("T")||"":""})();
+let tok="",base="",bad0="";
+const grab=()=>{for(const u of srSeen().reverse()){const t=new URL(u).searchParams.get("T");if(t&&t!==bad0){tok=t;base=u.split("/gismo/")[0]+"/gismo";return true}}return false};
+const srq=()=>tok?"&srt="+encodeURIComponent(tok)+(base?"&srb="+encodeURIComponent(base):""):"";
+const openStats=async()=>{if(grab())return;if(!/sr:match:\d+/.test(decodeURIComponent(location.pathname)))return;
+const T=e=>(e.textContent||"").trim().toLowerCase(),see=e=>e.getClientRects().length,all=[...d.querySelectorAll("body *")].filter(e=>!b.contains(e)),named=t=>all.filter(e=>T(e)===t&&see(e)).pop(),c=named("change match");let k;
+if(c){const r=c.getBoundingClientRect(),y=r.top+r.height/2;for(let p=c.parentElement,i=0;p&&!k&&i<6;p=p.parentElement,i++)k=[...p.querySelectorAll("*")].filter(e=>{const q=e.getBoundingClientRect();return see(e)&&!T(e)&&q.width>7&&q.width<61&&q.height<61&&q.left>r.right+40&&Math.abs(q.top+q.height/2-y)<30}).sort((m,n)=>m.getBoundingClientRect().right-n.getBoundingClientRect().right).pop()}
+k=k||named("stats");if(!k)return;
+k.dispatchEvent(new MouseEvent("click",{bubbles:true,cancelable:true,view:window}));
+for(let i=0;i<100&&!grab();i++)await W(250)};
+grab();
 let keep=12000;
 try{say("asking the app what to fetch...");
-let j=await(await F(A+"bridge/job?v="+V+"&k="+K+(srToken?"&srt="+encodeURIComponent(srToken):""))).json();
-let tok=srToken||j.sr_token||"";
+let j=await(await F(A+"bridge/job?v="+V+"&k="+K+srq())).json();
+if(!tok&&j.sr_token){tok=j.sr_token;base=j.sr_base||""}
+let pass=!tok&&j.want_stats?openStats():Promise.resolve(),renewed=0;
 if(!j.requests||!j.requests.length){const m=decodeURIComponent(location.pathname).match(/sr:match:\d+/);
 if(!m&&!sr.length){say(j.message||"nothing to fetch. Choose something in CodeMatch first.");return}
 j={id:"",requests:m?[{label:"this game",url:location.origin+"/api/gh/factsCenter/event?productId=3&eventId="+encodeURIComponent(m[0])}]:[]}}
@@ -286,25 +300,26 @@ let ok=0,bad=0,srSkipped=0,idx=0,done=0,mainDone=0,mainTotal=j.requests.filter(q
 const worker=async()=>{while(idx<R.length){const i=idx++,q=R[i];
 say(q.sr_gismo?("stats "+(++srDone)+"/"+(R.length-mainTotal)+": "+q.label):((++mainDone)+" of "+mainTotal+": "+q.label));
 try{
-let url=q.url;
-if(q.sr_gismo&&tok&&!url.includes("?T="))url=url+(url.includes("?")?"&":"?")+"T="+tok;
-const isSr=isSrHost(url);
-if(q.sr_gismo&&!tok){srSkipped++;if(idx<R.length)await new Promise(s=>setTimeout(s,P));continue}
-const r=await F(url,isSr?{}:(q.body?{method:"POST",credentials:"include",headers:{...H,"content-type":"application/json"},body:q.body}:{credentials:"include",headers:H}));
+let url=q.url,r;const isSr=isSrHost(url);
+if(q.sr_gismo){await pass;if(!tok){srSkipped++;continue}
+const at=()=>(base||url.split("/gismo/")[0]+"/gismo")+"/"+url.split("/gismo/")[1].split("?")[0]+"?T="+tok;
+let used=tok;r=await F(at());
+if((r.status===401||r.status===403)&&tok===used&&!renewed){renewed=1;bad0=used;tok="";pass=(async()=>{await post("bridge/import?badpass=1","");await openStats()})()}
+if(r.status===401||r.status===403){await pass;if(!tok){srSkipped++;continue}if(tok!==used)r=await F(at())}}
+else r=await F(url,q.body?{method:"POST",credentials:"include",headers:{...H,"content-type":"application/json"},body:q.body}:{credentials:"include",headers:H});
 const t=await r.text();
 if(!r.ok){bad++;await post("bridge/import?job="+j.id+"&refused="+r.status+"&label="+encodeURIComponent(q.label),t.slice(0,300))}
 else{
-try{const res=await post("bridge/import?job="+j.id+(tok?"&srt="+encodeURIComponent(tok):""),t);
+try{const res=await post("bridge/import?job="+j.id+srq(),t);
 const x=await res.json();
 if(x.stopped){idx=R.length;ok++;continue}
-if(x.sr_token&&!tok)tok=x.sr_token;
 if(x.add&&x.add.length){for(const a of x.add){if(!a.sr_gismo)mainTotal++;R.push(a)}}
 ok++}catch(e){bad++}
 }}catch(e){bad++}
 if(idx<R.length)await new Promise(s=>setTimeout(s,P))}};
 while(idx<R.length){await Promise.all(Array.from({length:Math.min(C,R.length-idx)},worker))}
 const s=await(await post("bridge/done?job="+j.id+"&failed="+bad,"")).json();
-say("done. "+s.summary+(bad?" "+bad+" request"+(bad>1?"s":"")+" failed.":"")+(srSkipped?" (Open any match Statistics tab on SportyBet once to activate Sportradar stats for all fetches.)":"")+" Go back to the CodeMatch tab.")}
+say("done. "+s.summary+(bad?" "+bad+" request"+(bad>1?"s":"")+" failed.":"")+(srSkipped?" The stats need one more step: open any match, click the chart icon beside its name (Stats on the phone site), then click CodeMatch again.":"")+" Go back to the CodeMatch tab.")}
 catch(e){keep=30000;say("couldn't reach the app at "+A+". Is CodeMatch running on this computer? If the browser asks to access devices on your local network, choose Allow. ("+e.message+")")}
 finally{f.remove();setTimeout(()=>b.remove(),keep)}})();"""
 

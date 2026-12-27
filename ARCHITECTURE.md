@@ -217,14 +217,25 @@ A basketball market counts as points only when its name holds nothing but words 
 player bets, 3 pointers or free throws never pass for the game's total. The share of points in each half and quarter is read from
 its own lines (`basketball_model._period_shares`).
 
-## The calendar (v53)
+## The calendar (v53, v54)
 Value Singles starts from SportyBet's own list of upcoming games (`fixtures.py`, table `fixtures`), not from league fetches.
 1. `POST /bridge/calendar` asks for page 1 of `pcUpcomingEvents`, 100 games with one market each. `_follow_calendar` reads SportyBet's
    total and asks for the other pages in the same trip. `fixtures.progress` compares the games saved with that total; the page names
    what is missing, and an incomplete fetch deletes nothing.
 2. The page groups the games by day and league. Listed games carry no odds and live outside `events`, so they can never be a pick.
    Simulated leagues are left out. Started games drop off.
-3. `POST /bridge/tick-games` fetches every market of each ticked game and its stats in one trip, 30 games at a time; the rest stay ticked in
-   the browser. Without a stats pass the markets still come and the page says the stats did not.
-`events.full_at` records when a game's own page (every market) was last fetched, so a small game with 20 markets counts as full.
-Still to come: no pick from a game with only the short league list, and a check of the markets received against SportyBet's number.
+3. `POST /bridge/fetch-leagues` (v54, replaces ticking single games) takes typed dates (`dates.py`, 27/12/2026) and ticked leagues, and fetches
+   every game of theirs on those days, 200 at a time.
+4. As each game arrives, `price.worth_a_look` checks its prices. A game whose cheapest option costs more than 5 per 100 staked is
+   marked `no_price:<match>` and gets no stats request. The others start with `match_info`, which names both teams, the season and what
+   Sportradar covers; `_queue_from_teams` then asks only for the stats that are covered and missing or a day old.
+`events.full_at` records when a game's own page (every market) was last fetched. A page with under 60% of the markets the calendar
+counted (`store.FULL_SHARE`) is not called full.
+Still to come: no pick from a game that is not full.
+
+## The stats pass (button v8)
+The button finds the pass in the page's own Sportradar requests. On a match page without one, it opens the stats itself (the chart icon beside
+"Change match", or the Stats tab) and waits up to 25 seconds while the markets come in. The app keeps the pass until its own end time,
+with the address it came from (`sr_token.base`; only Sportradar's two addresses are accepted), and the button sends every stats request to
+that address. A refused pass is dropped (`/bridge/import?badpass=1`) and the button gets a new one if it is on a match page.
+`store.save_event` takes the write turn first (`BEGIN IMMEDIATE`): four games are saved at once, and a late write used to fail as "locked".

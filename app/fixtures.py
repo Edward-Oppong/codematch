@@ -1,7 +1,7 @@
 """The calendar: every upcoming game SportyBet lists, by day and league, with no odds kept.
 
-One press asks for all of them, 100 to a page. The page then shows the days, the leagues playing on each and their games. Only
-the games the person ticks are fetched in full. Kept in a table of its own, so a game that was only listed can never
+One press asks for all of them, 100 to a page. The page then shows the leagues playing on the days the person types. The
+games of the leagues they tick are fetched in full. Kept in a table of its own, so a game that was only listed can never
 become a pick: picks are made from the events table.
 """
 import datetime
@@ -101,12 +101,50 @@ def find(con, event_ids):
     return sorted(out.values(), key=lambda r: r["start_ms"] or 0)
 
 
+def in_leagues(con, sport_id, tids, start_ms, end_ms):
+    """The games of these leagues that kick off in this time and have not started, soonest first. Simulated ones never."""
+    now, blocked, out = int(time.time() * 1000), store.banned_ids(con), {}
+    if not tids:
+        return []
+    marks = ",".join("?" * len(tids))
+    for table, extra in (("events", ""), ("fixtures", " AND simulated=0")):          # the calendar last: it knows a moved kick-off first
+        for r in con.execute(f"SELECT event_id, tournament_id, home, away, tournament, category, start_ms, sport_id FROM {table} "
+                             f"WHERE tournament_id IN ({marks}) AND COALESCE(sport_id, 'sr:sport:1')=? AND start_ms>=? AND start_ms<? AND start_ms>?{extra}",
+                             [*tids, sport_id, start_ms, end_ms, now]):
+            if r["event_id"] not in blocked and str(r["event_id"]).split(":")[-1].isdigit():
+                out[r["event_id"]] = dict(r)
+    return sorted(out.values(), key=lambda r: (r["start_ms"], r["home"]))
+
+
+def listed_total(con, event_id):
+    """How many markets the calendar said this game has, or 0."""
+    r = con.execute("SELECT n_total FROM fixtures WHERE event_id=?", (event_id,)).fetchone()
+    return (r["n_total"] or 0) if r else 0
+
+
 def _day_name(day, today):
     if day == today:
         return "Today"
     if day == today + datetime.timedelta(days=1):
         return "Tomorrow"
     return f"{day:%a} {day.day} {day:%b}"
+
+
+def _chips(days):
+    """One row per league over all days, for the ticks: {tid, name, category, days: {2026-12-27: [games, ready]}, top}, biggest first."""
+    from datetime import timezone
+    out = {}
+    for d in days:
+        for lg in d["leagues"]:
+            if not lg["tid"]:
+                continue
+            c = out.setdefault(lg["tid"], {"tid": lg["tid"], "name": lg["name"], "category": lg["category"], "days": {}, "top": 0})
+            for g in lg["games"]:
+                n = c["days"].setdefault(datetime.datetime.fromtimestamp(g["start_ms"] / 1000, timezone.utc).date().isoformat(), [0, 0])
+                n[0] += 1
+                n[1] += g["state"] in ("in", "dear")
+                c["top"] = max(c["top"], g["n_total"])
+    return sorted(out.values(), key=lambda c: (-c["top"], c["category"], c["name"]))
 
 
 def board(con, sport_id, now_ms, stats_of=None):
@@ -125,6 +163,7 @@ def board(con, sport_id, now_ms, stats_of=None):
             hidden += 1
         else:
             rows[r["event_id"]] = dict(r)
+    dear = {k["key"].split(":")[-1] for k in con.execute("SELECT key FROM blobs WHERE key LIKE 'no_price:%'")}
     today, days, n_ready = datetime.datetime.fromtimestamp(now_ms / 1000, timezone.utc).date(), {}, 0
     for r in rows.values():
         if r["event_id"] in blocked or not str(r["event_id"]).startswith("sr:match:"):
@@ -135,7 +174,9 @@ def board(con, sport_id, now_ms, stats_of=None):
         state, words = "listed", ""
         if ev and full:
             state, words = "in", "markets in"
-            if stats_of:
+            if str(r["event_id"]).split(":")[-1] in dear:
+                state, words = "dear", "checked, every price costs too much"
+            elif stats_of:
                 st, st_words = stats_of(ev)
                 words += ", stats in" if st == "found" else ", no stats yet" if st == "not asked" else ", the stats did not come" if st == "asked" else f", {st_words}"
         elif ev:
@@ -145,7 +186,7 @@ def board(con, sport_id, now_ms, stats_of=None):
         key = day.isoformat() if near else "later"
         d = days.setdefault(key, {"key": key, "name": _day_name(day, today) if near else "Later", "near": near, "n": 0, "by": {}})
         d["n"] += 1
-        lg = d["by"].setdefault(r["tournament_id"] or r["tournament"], {"name": r["tournament"] or "Other", "category": r["category"] or "", "games": []})
+        lg = d["by"].setdefault(r["tournament_id"] or r["tournament"], {"tid": r["tournament_id"], "name": r["tournament"] or "Other", "category": r["category"] or "", "games": []})
         lg["games"].append({"eid": r["event_id"], "name": f'{r["home"]} v {r["away"]}', "start_ms": r["start_ms"], "n_total": r["n_total"],
                             "state": state, "words": words})
     out, leagues = [], set()
@@ -158,5 +199,5 @@ def board(con, sport_id, now_ms, stats_of=None):
         # the leagues SportyBet offers most on come first, which puts the big ones on top
         d["leagues"] = sorted(d.pop("by").values(), key=lambda lg: (-max(g["n_total"] for g in lg["games"]), lg["category"], lg["name"]))
         out.append(d)
-    return {"n": sum(d["n"] for d in out), "leagues": len(leagues), "ready": n_ready, "saved": len(saved), "hidden": hidden, "days": out,
+    return {"n": sum(d["n"] for d in out), "chips": _chips(out), "leagues": len(leagues), "ready": n_ready, "saved": len(saved), "hidden": hidden, "days": out,
             **{f"cal_{k}": v for k, v in progress(con, sport_id).items()}}
