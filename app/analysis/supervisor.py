@@ -4,6 +4,9 @@ Every page that shows picks, and every route that turns picks into a booking cod
 Groq keeps a pick, swaps it for the other option on offer, or leaves it out. It only chooses among options the program
 already priced and checked. If Groq is off, has no key, or fails, the pick is shown as "Not reviewed", never as approved.
 """
+import json
+import time
+
 from .. import store
 from . import dossier, llm, words
 
@@ -60,11 +63,51 @@ def _event(con, eid):
     return {**got[0], "event_id": eid} if got else None
 
 
+APPROVED_SECONDS = 6 * 3600      # how long a decision shown on a page still stands when the pick goes into a code
+APPROVED_MOVE = 0.05             # and how far its odds may have moved since
+
+
+def _ok_key(s):
+    return f"ok:{s['eventId']}|{s['marketId']}|{s.get('specifier') or ''}|{s['outcomeId']}"
+
+
+def remember_approved(con, picks):
+    """Picks a supervisor has just kept, [(selection, odds)], so making a code from them does not ask about them again."""
+    now = int(time.time())
+    con.executemany("INSERT OR REPLACE INTO blobs VALUES(?,?,?,?,?,?)",
+                    [(_ok_key(s), "meta", now, 0, "", json.dumps({"odds": o, "ts": now})) for s, o in picks if s])
+    con.execute("DELETE FROM blobs WHERE key LIKE 'ok:%' AND saved_at<?", (now - APPROVED_SECONDS,))
+    con.commit()
+
+
+def _approved(con, sel, pick):
+    got = store.get_blob(con, _ok_key(sel))
+    if not got or not pick or not pick.get("odds") or time.time() - got[0]["ts"] > APPROVED_SECONDS:
+        return False
+    return abs(pick["odds"] / got[0]["odds"] - 1) <= APPROVED_MOVE
+
+
+def why_empty(vetted, state):
+    """What to tell the person when no ticked pick is left for a code."""
+    whys = "; ".join(n["why"] for n in vetted)
+    return whys if state == "error" else "The supervisor left out every ticked pick: " + whys
+
+
 def vet_selections(con, sels, mode):
-    """The last check before a booking code is made. Returns (kept selections, notes [{why}], state).
-    A pick Groq flags is taken out and named in the notes. If Groq could not review, nothing is removed and the notes say so."""
+    """The last check before a booking code is made. Returns (kept selections, notes [{why}], state). Picks a supervisor already kept on
+    a page stand, unless their odds moved. The rest are asked about: one Groq flags is taken out and named in the notes."""
     if not sels or not active(con):
         return sels, [], "off"
+    done = {i for i, (s, p) in enumerate(zip(sels, store.find_picks(con, sels))) if _approved(con, s, p)}
+    if not done:
+        return _ask(con, sels, mode)
+    rest = [s for i, s in enumerate(sels) if i not in done]
+    kept, notes, state = _ask(con, rest, mode) if rest else ([], [], "reviewed")
+    kept = {id(s) for s in kept}
+    return [s for i, s in enumerate(sels) if i in done or id(s) in kept], notes, state
+
+
+def _ask(con, sels, mode):
     picks = store.find_picks(con, sels)
     units, cache = [], {}
     for i, (s, p) in enumerate(zip(sels, picks)):
@@ -77,8 +120,12 @@ def vet_selections(con, sels, mode):
     strict = llm.config(con)["strict"]
     if state == "error":
         if strict:
-            return [], [{"why": f"Groq could not review these picks ({note or 'no answer'}), so no code was made. "
-                                "Try again, or turn off strict review in Settings."}], state
+            until = llm.paused_until(con)
+            why = (f"Groq's free limit is used up until about {time.strftime('%H:%M', time.localtime(until))}" if until else
+                   "Groq did not answer")
+            n = len(sels)
+            return [], [{"why": f"{n} ticked pick{'s have' if n != 1 else ' has'} not been checked by the supervisor, so {'they' if n != 1 else 'it'} can't go into a code yet. "
+                                f"{why}. Try again after that, or turn off strict review in Settings to make codes without the check."}], state
         return sels, [{"why": f"Groq could not review these picks ({note or 'no answer'}), so they were not reviewed."}], state
     drop, notes = set(), []
     for u in units:

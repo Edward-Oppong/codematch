@@ -164,7 +164,7 @@ def test_make_route_drops_a_pick_groq_flags(client, app, loaded, monkeypatch):
     _save(app, groq_key="test-key", groq_on=True, groq_research=False)
     monkeypatch.setattr(llm, "_call", _verdict_all(None, "Key striker is out."))
     r = client.post("/make", data={"sel": [json.dumps(_sel(loaded))]})
-    assert r.status_code == 400 and "Groq left out" in r.get_json()["error"] and "striker" in r.get_json()["error"]
+    assert r.status_code == 400 and "supervisor left out" in r.get_json()["error"] and "striker" in r.get_json()["error"]
     r = client.post("/codes/make", data={"sel": [json.dumps(_sel(loaded))]})
     assert r.status_code == 400
 
@@ -179,7 +179,7 @@ def test_make_route_keeps_picks_groq_approves_and_notes_when_it_cannot_review(cl
     monkeypatch.setattr(llm, "_call", boom)
     _save(app, groq_model="other")                                   # skip the cache
     r = client.post("/make", data={"sel": [json.dumps(_sel(loaded))]})
-    assert r.status_code == 400 and "no code was made" in r.get_json()["error"]     # strict is the default
+    assert r.status_code == 400 and "can't go into a code yet" in r.get_json()["error"]     # strict is the default
     _save(app, groq_strict=False, groq_model="other4")
     r = client.post("/make", data={"sel": [json.dumps(_sel(loaded))]})
     assert r.status_code == 200 and "not reviewed" in " ".join(r.get_json()["notes"])

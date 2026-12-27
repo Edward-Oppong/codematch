@@ -156,3 +156,28 @@ def test_sportybet_refusal_is_shown(client, arsenal):
 def test_http_refusal_is_shown(client, arsenal):
     html = _made_with_answer(client, arsenal, '{"bizCode":4003,"message":"Too many selections"}', refused="400")
     assert "didn't make the code" in html and "HTTP 400" in html and "Too many selections" in html
+
+
+def test_an_approved_pick_goes_into_a_code_while_groq_rests(client, app, arsenal, monkeypatch):
+    """Groq at its free limit used to block every code, even for picks it had approved a minute before."""
+    import json
+    import time
+    from app import store
+    from app.analysis import llm, supervisor
+    from app.db import connect
+    from conftest import future
+    con = connect(app.config["DB_PATH"])
+    store.save_event(con, future(arsenal, 5), full=True)
+    store.save_settings(con, groq_on=True, groq_key="x" * 30, groq_strict=True)
+    row = con.execute("SELECT mid, spec, oid, odds FROM picks WHERE event_id='sr:match:72221292' AND family='goals' AND label='1X2: Home'").fetchone()
+    sel = {"eventId": "sr:match:72221292", "marketId": row["mid"], "specifier": row["spec"] or "", "outcomeId": row["oid"]}
+    monkeypatch.setattr(llm, "judge", lambda *a, **k: ({}, "Groq's free limit is used up"))
+    monkeypatch.setattr(llm, "paused_until", lambda c: time.time() + 600)
+    kept, notes, state = supervisor.vet_selections(con, [sel], "safe")
+    assert not kept and state == "error"
+    text = supervisor.why_empty(notes, state)
+    assert "has not been checked" in text and "used up until about" in text and "left out every" not in text
+    supervisor.remember_approved(con, [(sel, row["odds"])])
+    assert supervisor.vet_selections(con, [sel], "safe")[0] == [sel]
+    supervisor.remember_approved(con, [(sel, row["odds"] * 1.2)])                      # the price has moved a lot since: ask again
+    assert supervisor.vet_selections(con, [sel], "safe")[0] == []

@@ -224,7 +224,7 @@ def today_page():
     except Exception:
         pass                                     # only feeds the Activity panel
     web_by_id = {x["id"]: x.get("web_notes") for x in facts}
-    cards, chosen, saved, passed, undecided = [], [], [], [], []
+    cards, chosen, approved, saved, passed, undecided = [], [], [], [], [], []
     for g, opts in plan:
         ai, first = verdicts.get(g["event_id"]), opts[0]
         if ai_on and not ai:                      # no supervisor has decided this game, so it is not a pick
@@ -244,9 +244,13 @@ def today_page():
             if best is not first:
                 note["was"] = f'{words.say(first["label"], first["home"], first["away"], first, sport == "bb")} at {first["odds"]:.2f}'
         chosen.append(best)
+        if ai:
+            approved.append((best.get("sel"), best["odds"]))
         saved.append(g.get("saved_at") or 0)
         cards.append({**_card(best, sport == "bb", flow["need_stats"]), "tournament": g.get("tournament"), "ai": note, "n_options": len(opts),
                       "nostats": bool(g.get("ai_only")), "worth": (best.get("kelly") or 0) > 0})
+    if approved:
+        supervisor.remember_approved(con, approved)
     for x in flow["games"]:                       # what this page found out about a game says more than its saved state
         if x["eid"] in waiting_games:
             x.update(state="ai", words="the AI found nothing usable online yet, or has not reviewed it")
@@ -336,6 +340,8 @@ def build():
             if v:
                 leg["ai"] = {"reason": v["reason"], "confidence": v["confidence"], "agrees": v["choice"] is not None,
                              "flag": v["choice"] is None}
+                if v["choice"] is not None:
+                    supervisor.remember_approved(con, [(leg.get("sel"), leg["odds"])])
             elif llm.active(con):
                 leg["ai"] = {"unreviewed": True, "reason": "", "confidence": "", "agrees": False, "flag": False}
     return render_template("simple/build.html", legs=legs, total=total, goal=goal, sport=sport, mode=mode, by=by,
@@ -444,10 +450,10 @@ def make():
         return jsonify(error=(started[0]["why"] if started else "Tick at least one pick first.")), 400
     sels, notes = disguise.weigh(get_db(), sels, store.settings(get_db()).get("order", "safe"))
     notes = started + notes
-    sels, vetted, _state = supervisor.vet_selections(get_db(), sels, store.settings(get_db()).get("order", "safe"))
+    sels, vetted, state = supervisor.vet_selections(get_db(), sels, store.settings(get_db()).get("order", "safe"))
     notes = notes + vetted
     if not sels:
-        return jsonify(error="Groq left out every ticked pick: " + "; ".join(n["why"] for n in vetted)), 400
+        return jsonify(error=supervisor.why_empty(vetted, state)), 400
     per = int(min(max(num(request.form, "per_code", MAX_LEGS), 1), MAX_LEGS))
     parts = snippets.split_evenly(sels, per)
     if len(parts) > MAX_CODES:

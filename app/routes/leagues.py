@@ -341,7 +341,7 @@ def fetch():
 @bp.post("/queue")
 def queue():
     """Queue the ticked leagues for the CodeMatch button, straight from the league picker."""
-    from .bridge import make_job
+    from .bridge import make_job, whole_games
     con = get_db()
     leagues = _ticked(con, request.form.getlist("tid"))
     if not leagues:
@@ -356,11 +356,7 @@ def queue():
             reqs += snippets.basketball_leagues_snippet(other).requests
             label += f" + {len(other)} basketball league{'s' if len(other) != 1 else ''}"
     job = make_job(con, label, reqs)
-    if job:
-        job["league_import"] = True
-        from .bridge import _save
-        _save(con, job)
-    return jsonify(id=job["id"], n=len(job["requests"]))
+    return jsonify(id=job["id"], n=len(job["requests"]), **whole_games(con, job, [t for t, _ in leagues]))
 
 
 MAX_SOON_CHECKS = 60      # leagues with out of date games that one press asks about
@@ -372,7 +368,7 @@ def queue_soon():
     those days are certain. A league whose saved games are out of date is asked again, because its next round may not
     be saved yet. With no games saved at all it starts from the top leagues, fetching the league list first if needed."""
     import time
-    from .bridge import make_job, _save
+    from .bridge import make_job, whole_games
     con = get_db()
     try:
         days = min(max(int(request.form.get("days") or 2), 1), 7)
@@ -417,12 +413,11 @@ def queue_soon():
             label = "the league list, then the top football leagues"
             notes.append("No games are saved yet, so this gets the league list, then the top football leagues.")
     job = make_job(con, label, reqs, follow=follow)
-    job["league_import"] = True
-    _save(con, job)
+    page = whole_games(con, job, [t for t, _ in fb + bb])
     for _, (tid, _name) in check:
         store.put_blob(con, f"lg_asked:{tid}", "meta", {"ts": int(time.time())})
     con.commit()
-    return jsonify(id=job["id"], n=len(job["requests"]), notes=notes)
+    return jsonify(id=job["id"], n=len(job["requests"]), notes=notes, **page)
 
 
 def top_leagues(directory, n=30):

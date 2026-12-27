@@ -440,7 +440,7 @@ def fetch():
 
 @bp.post("/queue")
 def queue():
-    from .bridge import make_job, _save
+    from .bridge import make_job, whole_games
     con = get_db()
     leagues = _ticked(con, request.form.getlist("tid"))
     if not leagues:
@@ -455,11 +455,8 @@ def queue():
             reqs += snippets.leagues_snippet(other).requests
             label += f" + {len(other)} football league{'s' if len(other) != 1 else ''}"
     job = make_job(con, label, reqs)
-    if job:
-        job["league_import"] = True
-        job["redirect_to"] = url_for("simple.today_page", sport="bb")
-        _save(con, job)
-    return jsonify(id=job["id"], n=len(job["requests"]))
+    job["redirect_to"] = url_for("simple.today_page", sport="bb", step=3)
+    return jsonify(id=job["id"], n=len(job["requests"]), **whole_games(con, job, [t for t, _ in leagues]))
 
 
 @bp.post("/directory/queue")
