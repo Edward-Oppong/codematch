@@ -624,7 +624,7 @@ def test_skipped_stats_are_named_in_summary_and_panel(client, app, loaded):
     r = client.post(f"/bridge/done?job={j['id']}&k={key(con)}", headers={"Origin": "https://www.sportybet.com"})
     assert "Team stats were NOT fetched" in r.get_json()["summary"]
     job = client.get("/activity").get_json()["job"]
-    assert job["stats_note"] and "Statistics tab" in job["stats_note"]
+    assert job["stats_note"] and "chart icon" in job["stats_note"]
     assert client.get("/bridge/job?v=7&k=" + key(con), headers={"Origin": "https://www.sportybet.com"}).get_json()["requests"] == []   # no pass yet, nothing to run
 
 
@@ -744,7 +744,7 @@ def test_stats_queue_builds_one_job_for_all_games(client, app, loaded):
     r = client.post("/bridge/stats-queue", data={"sport": "fb", "days": "all"}, headers={"Origin": "http://localhost"})
     body = r.get_json()
     assert r.status_code == 200, body
-    assert body["n"] >= 1 and body["notes"] and "Statistics tab" in body["notes"][0]     # no pass yet, so it says so
+    assert body["n"] >= 1 and body["notes"] and "chart icon" in body["notes"][0]     # no pass yet, so it says so
     far = 4102444800
     j = client.get(f"/bridge/job?v=7&k={key(con)}&srt=exp={far}~hmac=abc", headers={"Origin": "https://www.sportybet.com"}).get_json()
     assert j["requests"] and all(q["sr_gismo"] and q["url"].startswith(GISMO_BASE) for q in j["requests"])

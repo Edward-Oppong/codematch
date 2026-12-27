@@ -7,6 +7,11 @@ from app.db import get_db
 from conftest import future, make_league, upload
 
 
+def _days_ago(n):
+    """Meetings older than two years do not count, so the dates here move with today."""
+    return time.strftime("%Y-%m-%d", time.gmtime(time.time() - n * 86400))
+
+
 def _seed_sportradar_stats(con):
     now = int(time.time())
     arsenal_recent = [
@@ -46,9 +51,9 @@ def _seed_sportradar_stats(con):
         ("100", "Leeds United", now, 18, 16, 12, 14, 34, 17, 8, 9, 14, 9, 19, 8, 5, 20, 3, "sr:sport:1"),
     )
     h2h = [
-        {"date_iso": "2025-10-01", "home": "Arsenal", "away": "Leeds United", "gf": 3, "ga": 1, "winner": "home"},
-        {"date_iso": "2025-04-01", "home": "Leeds United", "away": "Arsenal", "gf": 1, "ga": 4, "winner": "away"},
-        {"date_iso": "2024-11-01", "home": "Arsenal", "away": "Leeds United", "gf": 2, "ga": 1, "winner": "home"},
+        {"date_iso": _days_ago(90), "home": "Arsenal", "away": "Leeds United", "gf": 3, "ga": 1, "winner": "home"},
+        {"date_iso": _days_ago(270), "home": "Leeds United", "away": "Arsenal", "gf": 1, "ga": 4, "winner": "away"},
+        {"date_iso": _days_ago(450), "home": "Arsenal", "away": "Leeds United", "gf": 2, "ga": 1, "winner": "home"},
     ]
     con.execute(
         "INSERT OR REPLACE INTO h2h_cache (pair_key, fetched_at, matches_json, sport_id) VALUES (?, ?, ?, ?)",

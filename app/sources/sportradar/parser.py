@@ -101,6 +101,17 @@ def classify(obj: dict) -> str | None:
     return None
 
 
+def _team_number(team: dict) -> int | None:
+    """The number Sportradar's team pages use. A match names each team twice: `uid` is the club, and it is also the number
+    in SportyBet's own team id (sr:competitor:3425). `_id` is another list, where the same number is some other team: asked
+    with it, LA Clippers came back as a tennis pair and Memphis as Croatia's under 20 side."""
+    n = team.get("uid") or team.get("_id")
+    try:
+        return int(n)
+    except (TypeError, ValueError):
+        return None
+
+
 def parse_match_stats(obj: dict) -> dict | None:
     """Parse Sportradar GISMO stats_match_stats/{match_id} metadata (team IDs, names, season ID)."""
     docs = _docs(obj)
@@ -117,7 +128,8 @@ def parse_match_stats(obj: dict) -> dict | None:
     teams = _d(match.get("teams"))
     h = _d(teams.get("home"))
     a = _d(teams.get("away"))
-    if not h.get("_id") or not a.get("_id"):
+    hid, aid = _team_number(h), _team_number(a)
+    if not hid or not aid:
         return None
     return {
         "match_id": int(match_id),
@@ -125,17 +137,17 @@ def parse_match_stats(obj: dict) -> dict | None:
         "season_id": match.get("_seasonid"),
         "tournament_id": match.get("_utid") or match.get("_tid"),
         "home": {
-            "team_id": int(h["_id"]),
+            "team_id": hid,
             "uid": h.get("uid"),
-            "name": h.get("name") or h.get("mediumname") or str(h["_id"]),
-            "mediumname": h.get("mediumname") or h.get("name") or str(h["_id"]),
+            "name": h.get("name") or h.get("mediumname") or str(hid),
+            "mediumname": h.get("mediumname") or h.get("name") or str(hid),
             "abbr": h.get("abbr"),
         },
         "away": {
-            "team_id": int(a["_id"]),
+            "team_id": aid,
             "uid": a.get("uid"),
-            "name": a.get("name") or a.get("mediumname") or str(a["_id"]),
-            "mediumname": a.get("mediumname") or a.get("name") or str(a["_id"]),
+            "name": a.get("name") or a.get("mediumname") or str(aid),
+            "mediumname": a.get("mediumname") or a.get("name") or str(aid),
             "abbr": a.get("abbr"),
         },
         "fetched_at": int(time.time()),
@@ -206,12 +218,11 @@ def parse_usual_lineup(obj: dict) -> dict | None:
 # stats_team_lastx
 # ---------------------------------------------------------------------------
 
-def _winner(result: dict, home_name: str, team_name: str) -> str:
-    """'W', 'D', or 'L' from the perspective of `team_name`."""
+def _winner(result: dict, is_home: bool) -> str:
+    """'W', 'D', or 'L' for the home side or the away side."""
     winner = result.get("winner")
     if winner is None:
         return "D"
-    is_home = home_name == team_name
     if winner == "home":
         return "W" if is_home else "L"
     if winner == "away":
@@ -219,13 +230,14 @@ def _winner(result: dict, home_name: str, team_name: str) -> str:
     return "D"
 
 
-def _ft_goals(match: dict, home_name: str, team_name: str) -> tuple[int, int]:
-    """(goals_for, goals_against) from the perspective of `team_name`."""
-    ft = match.get("periods", {}).get("ft", {})
-    h, a = int(ft.get("home", 0)), int(ft.get("away", 0))
-    if home_name == team_name:
-        return h, a
-    return a, h
+def _ft_goals(match: dict, is_home: bool) -> tuple[int, int]:
+    """(scored, conceded) for the home side or the away side. A match with no full time score raises KeyError and is left
+    out, so a postponed game never counts as 0:0. Basketball counts overtime, as its main markets do."""
+    ft = match["periods"]["ft"]
+    if match.get("_sid") == 2 and match["periods"].get("ot"):
+        ft = match["periods"]["ot"]
+    h, a = int(ft["home"]), int(ft["away"])
+    return (h, a) if is_home else (a, h)
 
 
 def parse_team_lastx(obj: dict) -> dict | None:
@@ -279,14 +291,15 @@ def parse_team_lastx(obj: dict) -> dict | None:
             teams_obj = _d(m.get("teams"))
             home_name = _d(teams_obj.get("home")).get("name", "")
             away_name = _d(teams_obj.get("away")).get("name", "")
-            is_home = home_name == team_name or _d(teams_obj.get("home")).get("uid") == team_id
+            home_uid = _d(teams_obj.get("home")).get("uid")
+            is_home = home_uid == team_id if home_uid else home_name == team_name
 
             tid = str(m.get("_tid", ""))
             is_friendly = tid in friendly_tids
 
             result_obj = _d(m.get("result"))
-            outcome = _winner(result_obj, home_name if is_home else away_name, team_name)
-            gf, ga = _ft_goals(m, home_name if is_home else away_name, team_name)
+            outcome = _winner(result_obj, is_home)
+            gf, ga = _ft_goals(m, is_home)
 
             # Date from UTS (unix timestamp seconds)
             uts = (m.get("time") or {}).get("uts") or 0
@@ -365,7 +378,7 @@ def parse_h2h(obj: dict) -> dict | None:
             teams_obj = m.get("teams", {})
             home_name = teams_obj.get("home", {}).get("name", "")
             away_name = teams_obj.get("away", {}).get("name", "")
-            ft = m.get("periods", {}).get("ft", {})
+            ft = m["periods"]["ft"]
             uts = (m.get("time") or {}).get("uts") or 0
             date_iso = datetime.datetime.fromtimestamp(uts, datetime.timezone.utc).strftime("%Y-%m-%d") if uts else ""
             winner = m.get("result", {}).get("winner")
@@ -374,8 +387,8 @@ def parse_h2h(obj: dict) -> dict | None:
                 "date_iso": date_iso,
                 "home": home_name,
                 "away": away_name,
-                "home_goals": int(ft.get("home", 0)),
-                "away_goals": int(ft.get("away", 0)),
+                "home_goals": int(ft["home"]),
+                "away_goals": int(ft["away"]),
                 "winner": winner,  # "home"/"away"/None
             })
         except (KeyError, TypeError, ValueError):
@@ -415,7 +428,8 @@ def parse_standings(obj: dict) -> list[dict] | None:
     if q:
         tid = q.strip("/").split("/")[-1]
 
-    rows_out = []
+    rows_out, seen = [], set()
+    basketball = inner.get("_sid") == 2
     fetched = int(time.time())
     for table in tables:
         rows = table.get("rows") or table.get("tablerows") or []
@@ -424,6 +438,9 @@ def parse_standings(obj: dict) -> list[dict] | None:
             tname = team.get("name") or team.get("mediumname") or ""
             if not tname:
                 continue
+            if basketball and tname in seen:        # the NBA sends the league first, then each conference and division
+                continue
+            seen.add(tname)
             rows_out.append({
                 "tournament_id": tid,
                 "team_name": tname,
@@ -432,6 +449,7 @@ def parse_standings(obj: dict) -> list[dict] | None:
                 "won": int(row.get("winTotal") if row.get("winTotal") is not None else (row.get("won") or row.get("total_won") or 0)),
                 "drawn": int(row.get("drawTotal") if row.get("drawTotal") is not None else (row.get("drawn") or row.get("total_drawn") or 0)),
                 "lost": int(row.get("lossTotal") if row.get("lossTotal") is not None else (row.get("lost") or row.get("total_lost") or 0)),
+                **({"no_goals": True} if basketball and row.get("goalsForTotal") is None else {}),
                 "gf": int(row.get("goalsForTotal") if row.get("goalsForTotal") is not None else (row.get("goals_for") or row.get("goalsscored") or 0)),
                 "ga": int(row.get("goalsAgainstTotal") if row.get("goalsAgainstTotal") is not None else (row.get("goals_against") or row.get("goalsreceived") or 0)),
                 "gd": int(row.get("goalDiffTotal") if row.get("goalDiffTotal") is not None else (row.get("goal_diff") or row.get("goaldiff") or 0)),
@@ -448,6 +466,9 @@ def parse_standings(obj: dict) -> list[dict] | None:
                 "points_away": row.get("pointsAway"),
                 "fetched_at": fetched,
             })
+    for r in rows_out:
+        if r.pop("no_goals", False):                # wins and losses only: an unknown difference is not a difference of 0
+            r["gf"] = r["ga"] = r["gd"] = r["points"] = None
     return rows_out or None
 
 
@@ -486,6 +507,7 @@ def parse_season_uniqueteamstats(obj: dict) -> dict | None:
     parts = _q_ids(obj, "stats_season_uniqueteamstats")
     season_id = parts[0] if parts else str(data.get("seasonid") or "")
     teams = []
+    sport = _d(data.get("season")).get("_sid") or 1
     for k, row in uteams.items():
         if not isinstance(row, dict):
             continue
@@ -518,10 +540,12 @@ def parse_season_uniqueteamstats(obj: dict) -> dict | None:
             "goals_scored_avg": _avg("goals_scored"),
             "goals_conceded_avg": _avg("goals_conceded"),
             "clean_sheets": int(_tot("clean_sheet") or 0),
+            "points_scored_avg": _avg("points_scored"),             # basketball
+            "points_allowed_avg": _avg("opponent_points_per_game"),
         })
     if not teams:
         return None
-    return {"season_id": str(season_id), "sport_id": "sr:sport:1", "fetched_at": int(time.time()), "teams": teams}
+    return {"season_id": str(season_id), "sport_id": f"sr:sport:{sport}", "fetched_at": int(time.time()), "teams": teams}
 
 
 def parse_season_overunder(obj: dict) -> dict | None:

@@ -228,12 +228,44 @@ def _handle_sportradar(con, obj: dict, sr_kind: str):
     return kind, msgs
 
 
+def _sportybet_teams(con, match_id) -> tuple:
+    """SportyBet's own numbers for a saved game's (home, away) teams, or (None, None)."""
+    r = con.execute("SELECT json_extract(body, '$.homeTeamId') AS h, json_extract(body, '$.awayTeamId') AS a FROM events "
+                    "WHERE event_id=?", (f"sr:match:{match_id}",)).fetchone()
+    num = lambda v: int(m.group(1)) if (m := re.search(r"(\d+)$", str(v or ""))) else None
+    return (num(r["h"]), num(r["a"])) if r else (None, None)
+
+
+def _known_team(con, team_id) -> dict | None:
+    """What a saved match answer calls this team: {names, sport}, or None when no match names it."""
+    for r in con.execute("SELECT body FROM blobs WHERE key LIKE 'sr_match:%' AND (json_extract(body, '$.home.team_id')=? "
+                         "OR json_extract(body, '$.away.team_id')=?) LIMIT 1", (team_id, team_id)):
+        b = json.loads(r["body"])
+        side = b["home"] if b["home"].get("team_id") == team_id else b["away"]
+        return {"names": f"{side.get('name') or ''} {side.get('mediumname') or ''}", "sport": int(b.get("sport_id") or 1)}
+    return None
+
+
+def _wrong_team(con, parsed) -> str | None:
+    """Why this form answer is not the team we asked for, or None. A wrong team's results are worse than none."""
+    known = _known_team(con, parsed["team_id"])
+    if not known:
+        return None
+    words = lambda s: set(re.findall(r"\w+", (s or "").lower()))
+    if parsed.get("sport_id") != f"sr:sport:{known['sport']}" or not words(parsed["team_name"]) & words(known["names"]):
+        return f"asked for {known['names'].strip()}, got {parsed['team_name']}"
+    return None
+
+
 def _handle_sportradar_inner(con, obj: dict, sr_kind: str):
     try:
         if sr_kind == "match_stats":
             parsed = sr_parser.parse_match_stats(obj)
             if not parsed:
                 return "sportradar_match_stats", [(False, "Could not parse Sportradar stats_match_stats response")]
+            for side, own in zip((parsed["home"], parsed["away"]), _sportybet_teams(con, parsed["match_id"])):
+                if own and side["team_id"] != own:
+                    return "sportradar_match_stats", [(False, f"Left out: Sportradar's {side['name']} is not the team SportyBet lists for this game")]
             store.put_blob(con, f"sr_match:{parsed['match_id']}", "meta", parsed,
                            name=f"{parsed['home']['mediumname']} v {parsed['away']['mediumname']}")
             sid_str = f"sr:sport:{int(parsed.get('sport_id') or 1)}"
@@ -261,6 +293,9 @@ def _handle_sportradar_inner(con, obj: dict, sr_kind: str):
             parsed = sr_parser.parse_team_lastx(obj)
             if not parsed:
                 return "sportradar_stats", [(False, "Could not parse Sportradar stats_team_lastx response")]
+            wrong = _wrong_team(con, parsed)
+            if wrong:
+                return "sportradar_stats", [(False, f"Left out the wrong team's results: {wrong}")]
             _store_team_form(con, parsed)
             n = len(parsed.get("matches", []))
             fi = parsed.get("form_5")

@@ -204,3 +204,15 @@ From odds alone the chance is the lower of our reading and the one SportyBet sta
 cannot pick our own misfit. A combination shows what it costs, the margins multiplied. Proof (`record.proof`) is a test
 against luck (t of 2.33): 50 closing prices, taken in the 3 hours before kick-off, or 100 finished strong picks. A higher price
 than the final one is not enough: the pick must be worth more than its stake at the final chance.
+
+## The right team, the right side (v52)
+Checked on real answers (`tests/test_right_teams.py`, fixtures `nba_clippers_memphis` and `coventry_chelsea_stats`).
+Team stats are asked for with the club number (`uid`), which is the number in SportyBet's own team id, never with `_id`
+(`parser._team_number`). An answer about another team is left out by the importer (`_sportybet_teams`, `_wrong_team`). Away results
+are read from the away side. A match with no score is not 0:0. Head to head comes from `stats_team_versusrecent`, and only
+meetings of the last two years count (`features.H2H_DAYS`). The league table comes from `stats_season_tables`; the NBA's has no
+points difference, so basketball uses the season's points scored and allowed. A database from an older version has its
+team stats cleared once at the first start (`db._clear_wrong_team_stats`); games, codes, bets and results stay.
+A basketball market counts as points only when its name holds nothing but words about the score (`basketball._on_the_score`), so
+player bets, 3 pointers or free throws never pass for the game's total. The share of points in each half and quarter is read from
+its own lines (`basketball_model._period_shares`).
