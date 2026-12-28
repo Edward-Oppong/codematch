@@ -257,3 +257,5 @@ win. The game is then asked again; a second answer that fails keeps the system's
 AI's choice, and My results shows what 100 staked gave back for each (`record.groq_scorecard`).
 Groq's free plan for `openai/gpt-oss-120b` allows 8,000 tokens a minute, so a request holds 4 games (`llm.BATCH`) and 20 games take a few minutes. A model
 Groq has retired is replaced by its successor (`llm.RETIRED`).
+
+A database saved by an older version gets the tables that came later when it is opened (`db._add_missing`, `tests/test_older_data.py`).

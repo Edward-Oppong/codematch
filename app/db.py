@@ -298,11 +298,34 @@ def _ensure_schema(con):
 
 
 def _build_schema(con):
-    has_tables = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='events'").fetchone()
-    if not has_tables:
-        _before_schema(con)
+    _before_schema(con)
+    have = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if "events" not in have:
         con.executescript(SCHEMA)
+    else:
+        _add_missing(con, have)
     _upgrade(con)
+
+
+_WANTED = []                             # every table and index of SCHEMA as (table, kind, sql), read once from an empty database
+
+
+def _add_missing(con, have):
+    """A database saved by an older version gets the tables that came later, with their indexes. Tables it already has are left alone."""
+    if not _WANTED:
+        blank = sqlite3.connect(":memory:")
+        blank.executescript(SCHEMA)
+        _WANTED.extend(blank.execute("SELECT tbl_name, type, sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' "
+                                     "ORDER BY type = 'index'").fetchall())
+        blank.close()
+    todo = [(t, kind, sql) for t, kind, sql in _WANTED if t not in have]
+    for _, kind, sql in todo:
+        for word in ("TABLE", "INDEX"):
+            if sql.startswith(f"CREATE {word} "):
+                sql = f"CREATE {word} IF NOT EXISTS " + sql[len(f"CREATE {word} "):]
+        con.execute(sql)
+    if todo:
+        con.commit()
 
 
 def connect(path):
