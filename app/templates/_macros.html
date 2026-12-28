@@ -247,4 +247,4 @@
 {% endmacro %}
 
 {# What Groq decided about one pick, from the supervisor. #}
-{% macro ai_tag(ai) %}{% if ai %}<span class="ai-tag{{ ' flag' if ai.flag }}">{% if ai.unreviewed %}Not reviewed by Groq{% elif ai.flag %}Groq: leave out{% else %}Groq agrees{% endif %}{% if ai.reason %}. {{ ai.reason }}{% endif %}</span>{% endif %}{% endmacro %}
+{% macro ai_tag(ai) %}{% if ai %}<span class="ai-tag{{ ' flag' if ai.flag }}">{% if ai.unreviewed %}Not reviewed by the AI{% elif ai.flag %}Groq: leave out{% else %}The AI agrees{% endif %}{% if ai.reason %}. {{ ai.reason }}{% endif %}</span>{% endif %}{% endmacro %}

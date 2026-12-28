@@ -88,36 +88,33 @@ def test_a_big_stats_fetch_asks_only_for_what_decides(client, con, monkeypatch, 
     assert "f" in kinds and ("l" in kinds) == extras
 
 
-# ---- the second supervisor's trouble is named, and the referee stands in ----
+# ---- the stand in's trouble is named, and a second model is tried ----
 
 def _two(app, monkeypatch, call, models="think:free,ref:free"):
     from app.analysis import council
-    from test_groq_judge import GROQ0, _cgame, _council_setup
-    con = _council_setup(app, models)
+    from test_groq_judge import _cgame, _council_setup
+    con, why = _council_setup(app, models), []
     monkeypatch.setattr(council, "_call", call)
-    out, note = council.apply(con, [_cgame()], "safe", GROQ0)
-    row = con.execute("SELECT state, detail FROM activity WHERE kind='council' ORDER BY id DESC").fetchone()
-    return out, note, row
+    out = council.alone(con, [_cgame()], "safe", why=why)
+    return out, why, con.execute("SELECT state, detail FROM activity WHERE kind='council' ORDER BY id DESC").fetchone()
 
 
-def test_a_silent_second_supervisor_is_red_with_the_reason(app, monkeypatch):
+def test_a_silent_stand_in_is_red_with_the_reason(app, monkeypatch):
     from app.analysis import council
 
     def empty(*a):
         raise council.CouncilError("it sent back an empty answer")
-    _, note, row = _two(app, monkeypatch, empty, "think:free")
-    assert "think: it sent back an empty answer" in note and row["state"] == "error" and "empty answer" in row["detail"]
+    out, why, row = _two(app, monkeypatch, empty, "think:free")
+    assert out == {} and why == ["think: it sent back an empty answer"] and row["state"] == "error" and "empty answer" in row["detail"]
 
 
-def test_the_referee_stands_in(app, monkeypatch):
-    from app.analysis import council
-
+def test_the_second_model_is_asked_when_the_first_cannot_be_read(app, monkeypatch):
     def call(cfg, model, messages):
         if model == "think:free":
             return "I think so"
         return json.dumps({"games": [{"id": "g1", "choice": 1, "reason": "fine", "confidence": "medium"}]})
-    out, note, row = _two(app, monkeypatch, call)
-    assert "ref stood in" in note and row["state"] == "done" and "Groq and ref agreed" in out["g1"]["reason"]
+    out, why, row = _two(app, monkeypatch, call)
+    assert out["g1"]["by"] == "ref" and row["state"] == "done" and "think" in why[0]
 
 
 def test_an_empty_or_refused_reply_from_openrouter_is_named(monkeypatch):

@@ -142,7 +142,7 @@ def _council_store():
 @bp.post("/council")
 def council_save():
     _council_store()
-    return _page([(True, "Council settings saved.")])
+    return _page([(True, "Stand in settings saved.")])
 
 
 @bp.post("/council-test")
@@ -169,7 +169,7 @@ def council_pick():
         return _page([(False, "Pick a model from the list.")])
     cur = [m for m in council.config(con)["models"] if m != name]
     store.save_settings(con, or_models=",".join((cur + [name])[-council.MAX_REVIEWERS:]))
-    return _page([(True, f"{name} added to the council. It keeps the last {council.MAX_REVIEWERS} you pick.")])
+    return _page([(True, f"{name} added as a stand in. It keeps the last {council.MAX_REVIEWERS} you pick.")])
 
 
 @bp.post("/groq-test")

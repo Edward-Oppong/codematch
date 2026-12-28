@@ -380,6 +380,15 @@ def form_row(con, team_name: str = "", team_id=None):
     return None
 
 
+def _by_period(matches):
+    """{'p1': (scored, conceded) on average, ...} over these matches, or {} when their half or quarter scores are not known."""
+    got = {}
+    for m in matches:
+        for k, v in (m.get("periods") or {}).items():
+            got.setdefault(k, []).append(v)
+    return {k: (round(sum(x[0] for x in v) / len(v), 2), round(sum(x[1] for x in v) / len(v), 2)) for k, v in sorted(got.items()) if len(v) >= 3}
+
+
 def sportradar_form(con, team_name: str, sport_id: str | None = None, team_id=None) -> dict:
     """Return cached Sportradar form-index data for a team: by `team_id` when the match answer gave it, else by
     `team_name` (fuzzy name match). Stats older than the Settings limit (7 days by default) are ignored: found is
@@ -453,7 +462,7 @@ def sportradar_form(con, team_name: str, sport_id: str | None = None, team_id=No
             "btts_rate": round(sum(1 for m in scored if float(m["gf"]) > 0 and float(m["ga"]) > 0) / n_s, 3) if n_s else None,
             "cs_rate": round(sum(1 for m in scored if float(m["ga"]) == 0) / n_s, 3) if n_s else None,
             "fts_rate": round(sum(1 for m in scored if float(m["gf"]) == 0) / n_s, 3) if n_s else None,
-            "last_match_date": last_date,
+            "last_match_date": last_date, "periods": _by_period(comp_matches[-10:]),
             "tournaments": sorted({str(m.get("tournament") or "").strip() for m in scored if m.get("tournament")}),
             "via": via, "stale": False, "team_name": row["team_name"],
         }

@@ -1,12 +1,8 @@
-# Groq agent files
+# The AI's instructions
 
-These files are the instructions Groq reads before it reviews picks. Edit them in any text editor and restart the app.
-They are joined in this order: ROLE, BOUNDARIES, DECISION_PROCESS, MARKETS, every file in skills (A to Z), OUTPUT.
+These files are what the AI reads before it decides. Edit them in any text editor and restart the app. They are joined in this order: ROLE,
+BOUNDARIES, DECISION_PROCESS, MARKETS, every file in skills (A to Z), OUTPUT. Keep them short: Groq's free plan counts every word.
 
-The files steer Groq. They are not the safety net. The safety net is in the code (app/analysis/llm.py) and holds even if a
-file is changed or Groq ignores it: Groq can only choose from the short list it is sent, a pass needs a reason, a
-confidence level is capped when there is no evidence, and web notes are never allowed to raise a pick.
-Every verdict is written to the llm_log table so Groq can be scored against the engine once results are settled.
-
-Games without stats are not sent to Groq at all (the app holds them as "Waiting for stats"). Games that could not be reviewed are
-marked "Not reviewed" and are reviewed again by themselves when Groq's free limit rest is over.
+The files steer. The safety net is in the code (app/analysis/llm.py) and holds whatever they say: the AI can only choose from the short list, a
+reason with a number or a piece of news that is not on the sheet is thrown out, and a game can only be left out for a stat on the sheet.
+Every decision is written to llm_log beside the program's own first pick, so the two can be compared once games are finished.

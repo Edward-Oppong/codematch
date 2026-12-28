@@ -269,7 +269,7 @@ MAX_TICKED_STATS = 30
 MAX_STATS_QUEUE = 1500    # the most stats requests one fetch may line up, whatever the answers ask for
 BIG_FETCH = 30            # above this many games, only the stats below are asked for
 BIG_LEAGUE_FETCH = 100    # the same for a league fetch, which counts the games with a fair price
-CORE_STATS = {"match_info", "stats_match_stats", "stats_team_lastx", "stats_team_versusrecent", "stats_season_tables", "stats_season_uniqueteamstats"}
+CORE_STATS = {"match_info", "stats_match_stats", "stats_team_lastx", "stats_team_versusrecent", "stats_season_tables", "stats_season_uniqueteamstats", "stats_season_fixtures"}
 
 
 @bp.post("/stats-queue")
@@ -696,6 +696,10 @@ def _sr_queue_football_extras(con, mid_num: str | None, sid, sides, sport_id, no
     covers = covers or {}
     if int(sport_id or 1) not in (1, 2):
         return
+    if sid:                                         # every result of the season, once a league: what team strength is worked out from
+        el_row = con.execute("SELECT fetched_at FROM season_strength WHERE season_id=? LIMIT 1", (str(sid),)).fetchone()
+        if not el_row or now - (el_row[0] or 0) >= _SR_STALE_SECS:
+            _q_sr(add, already, f"results: season {sid}", f"{GISMO_BASE}/stats_season_fixtures/{sid}")
     if sid and int(sport_id or 1) == 2:             # basketball: points scored and allowed, which its table lacks
         row = con.execute("SELECT fetched_at FROM season_team_stats WHERE season_id=? LIMIT 1", (str(sid),)).fetchone()
         if not row or now - (row[0] or 0) >= _SR_STALE_SECS:

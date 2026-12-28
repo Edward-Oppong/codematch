@@ -88,9 +88,8 @@ def warm(db_path, sport, mode, start_ms, end_ms, f=None, wait=False, progress=No
     aid = activity.start(con, "groq", "Reviewing every game", f"{'Basketball' if sport == 'bb' else 'Football'}")
     try:
         f = f or simple.filters_for(con, sport)
-        plan = simple.find(con, sport, mode, start_ms, end_ms, f)[1]
-        facts = [simple._facts(con, g, short, sport == "bb") for g, short in plan]
-        verdicts, note = review.complete(con, facts, mode, wait=wait, progress=progress)
+        games = simple.find(con, sport, start_ms, end_ms, f)
+        plan, _, facts, verdicts, note = simple.decide(con, sport, mode, games, f, lambda sheets: review.complete(con, sheets, mode, wait=wait, progress=progress))
         left = sum(1 for v in verdicts.values() if v["choice"] is None)
         undecided = len(facts) - len(verdicts)
         activity.finish(con, aid, "error" if undecided else "done",

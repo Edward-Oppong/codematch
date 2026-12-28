@@ -26,12 +26,11 @@ Build `codematch.zip` without `data`, `venv`, `.git`, `.pytest_cache` and `__pyc
 ## Decision rules added in December 2026
 
 - One decision per game. Never show two different odds for a game and say one is better. Groq's swap is applied, not offered. Check a code and Batch Surgeon are the only places that suggest swaps, because they work on pulled codes.
-- Stats come first. A game is decided only when its stats are in (setting `need_stats`); the automatic review also waits for stats.
+- Price ranks the bets and nothing waits for stats. A game without stats is judged on its odds.
 - Unreviewed games are retried by themselves when Groq's rest ends. Never loop on a rate limit: honour `groq_pause_until`.
 - Value Singles is a full list view, reached from Today, not a separate decision path. It must use the same rules.
 
-Two supervisors: Groq and the first OpenRouter model each review, read each other where they differ, and must agree (or a
-referee, the second model, breaks the tie two of three); otherwise the game is left out. This is `analysis/council.py`, called at
-the end of `llm.judge`. They only choose among options already priced and gated, and the app stays under 45 free requests a day.
+One AI decides: Groq. OpenRouter (`analysis/council.py`) only stands in when Groq cannot answer. The AI reads no news. It chooses among the best priced bets of
+a game, and `llm.unfounded` refuses a reason that uses anything not on its sheet.
 Reset fetch (`POST /bridge/reset`, `bridge.clear_leftovers`) empties the fetch queue; every new fetch also drops stats left by an earlier one.
 The OpenRouter key lives in `.env` or Settings, never in code, tests or the zip.

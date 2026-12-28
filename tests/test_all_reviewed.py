@@ -50,7 +50,7 @@ def test_games_skipped_in_the_reply_are_asked_again(con, monkeypatch):
 def test_an_unsure_answer_is_a_decision_the_second_time(con, monkeypatch):
     _groq(monkeypatch, lambda g, size, n: {"choice": None, "reason": "", "confidence": "low"} if g["id"] == "g0" else KEEP)
     out, note = review.complete(con, _g(3), "value")
-    assert note is None and out["g0"]["choice"] == 0 and out["g0"]["confidence"] == "low" and "unsure" in out["g0"]["reason"]
+    assert note is None and out["g0"]["choice"] == 0 and out["g0"]["confidence"] == "low" and "system's own pick stays" in out["g0"]["reason"]
 
 
 def test_a_batch_that_was_mostly_passed_on_is_looked_at_again(con, monkeypatch):
@@ -108,7 +108,7 @@ def test_a_finished_review_costs_nothing_on_reload(con, monkeypatch):
     first, _ = review.complete(con, _g(2), "value")
     a, b = len(calls), len(spent)
     again, _ = review.complete(con, _g(2), "value")
-    assert again == first and (len(calls), len(spent)) == (a, b) and first["g0"]["by"] == "Groq and helper"
+    assert again == first and (len(calls), len(spent)) == (a, b) and b == 0
 
 
 # ---- the page ----
@@ -128,7 +128,7 @@ def test_only_decided_games_are_picks(client, con, arsenal, monkeypatch):
         return json.dumps({"games": [{"id": g["id"], **KEEP} for g in games]})
     monkeypatch.setattr(llm, "_call", call)
     html = client.get("/quick").get_data(as_text=True)
-    assert html.count('<article class="pick') == 1 and "1 game could not be reviewed, so it is not shown as a pick" in html
+    assert html.count('<article class="pick') == 1 and "1 game could not be decided by the AI, so it is not shown as a pick" in html
     assert "<p>Home1 v Away1</p>" in html and "Not reviewed" not in html
     assert {r[0] for r in con.execute("SELECT home FROM shown_picks")} == {"Home0"}
 

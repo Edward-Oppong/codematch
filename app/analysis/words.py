@@ -208,10 +208,13 @@ def describe(info, home="", away=""):
     if not target:
         return None
     names = (home or "Home", away or "Away")
+    atoms = [(t, frozenset(c for c in cells if f(*c))) for t, f in _atoms(*names)]
+    refund = frozenset(c for c in cells if 1 in push[c])
+    on = next((t for t, m in atoms if m == refund), None) if refund else None
+    back = "" if not refund else f" (stake back on {on})" if on else " (stake back if it lands on the line)"
     if len(target) == 1:
         h_, a_ = next(iter(target))
-        return (f"{when.capitalize()} score {h_}:{a_}" if when else f"Final score {h_}:{a_}") + (" (stake back if it lands on the line)" if any(1 in v for v in push.values()) else "")
-    atoms = [(t, frozenset(c for c in cells if f(*c))) for t, f in _atoms(*names)]
+        return (f"{when.capitalize()} score {h_}:{a_}" if when else f"Final score {h_}:{a_}") + back
     text = next((t for t, m in atoms if m == target), None)
     if text is None:
         text = next((f"{t1} and {t2}" for i, (t1, m1) in enumerate(atoms) for t2, m2 in atoms[i + 1:]
@@ -219,9 +222,7 @@ def describe(info, home="", away=""):
     if text is None:
         return None
     text = text[0].upper() + text[1:] + (f" {when}" if when else "")
-    if any(1 in v for v in push.values()):
-        text += " (stake back if it lands on the line)"
-    return text
+    return text + back
 
 
 def say(label, home, away, row=None, basketball=False):

@@ -60,26 +60,16 @@ def _raw_label(m, o):
     return f"{name.replace(': ', ' ')}: {out}"
 
 
-def _refund(m):
-    """The chance that the stake comes back on a whole line (over or under 10, handicap -2): what the two stated chances leave over.
-    SportyBet does not state it. Any other market with a refund the app cannot read is priced as if there were none, which only makes it look dearer."""
-    outs, line = m.get("outcomes") or [], re.search(r"(?:total|hcp)=(-?\d+)(?:\.0+)?(?:\||$)", m.get("specifier") or "")
-    if len(outs) != 2 or not line:
-        return 0.0
-    left = 1 - sum(_number(o.get("probability")) or 0 for o in outs)
-    return left if 0.02 < left < 0.6 else 0.0
-
-
 def raw_options(ev, mids=None):
-    """Every open bet of these kinds of market (all when None), priced from SportyBet's own odds and chance: {(mid, spec, oid): option}."""
+    """Every open bet of these kinds of market (all when None), priced from SportyBet's own odds and chance: {(mid, spec, oid): option}.
+    Where a stake can come back, SportyBet states the chance of winning when it does not, so such a bet looks a little dearer here than it is."""
     out = {}
     for m in ev.get("markets") or []:
         mid = str(m.get("id"))
         if mids is not None and mid not in mids:
             continue
-        refund = _refund(m)
         for o in m.get("outcomes") or []:
-            odds, prob, void = _number(o.get("odds")), _number(o.get("probability")), _number(o.get("voidProbability")) or refund
+            odds, prob, void = _number(o.get("odds")), _number(o.get("probability")), _number(o.get("voidProbability")) or 0.0
             if str(o.get("isActive")) == "0" or not odds or odds <= 1 or prob is None or not 0 < prob < 1:
                 continue
             spec, oid = m.get("specifier") or "", str(o.get("id"))
@@ -205,6 +195,8 @@ def save_kinds(con, ev, saved_at):
         mid, c = key[0], 100 * (1 - known.get(key, v["ret"]))
         n, low = best.get(mid, (0, None))
         best[mid] = (n + 1, c if v["odds"] >= 1.20 and (low is None or c < low) else low)
+    from . import guide
+    guide.save_rules(con, ev)
     con.execute("DELETE FROM market_kinds WHERE event_id=?", (ev["eventId"],))
     con.executemany("INSERT INTO market_kinds VALUES(?,?,?,?,?,?)", [(ev["eventId"], mid, *kinds[mid], best[mid][1], saved_at) for mid in best])
 

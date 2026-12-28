@@ -10,7 +10,7 @@ from flask import Blueprint, current_app, jsonify, redirect, render_template, re
 from .. import dates, fixtures, store
 from ..analysis import codes as review
 from ..analysis import review as supervise
-from ..analysis import choice, disguise, dossier, features, gate, llm, overlap, ranking, reasoning, supervisor, record, settle, target, today, words
+from ..analysis import choice, disguise, dossier, features, gate, guide, llm, overlap, ranking, reasoning, supervisor, record, settle, target, today, words
 from ..db import get_db
 from ..sources.sportybet import snippets
 from . import now_ms, num, weekend_bounds
@@ -75,21 +75,60 @@ def _card(c, basketball, stats_wanted=True):
             "in_ten": words.in_ten(c["prob"]), "why": why[:2], "watch": watch[:2]}
 
 
+def _topics(options):
+    """Which kinds of stats bear on these bets."""
+    out = set()
+    for c in options:
+        text = f'{c.get("family")} {c["label"]}'.lower()
+        out |= {k for k, words_ in (("corners", ("corner",)), ("bookings", ("booking", "card")), ("shots", ("shot",)), ("quarters", ("quarter", "1q", "2q", "3q", "4q")),
+                                    ("halves", ("halves", "1h ", "2h ", "half"))) if any(w in text for w in words_)}
+    return out
+
+
 def _facts(con, g, short, basketball):
-    """What the judge is told about one game: the options still in the running, in plain words and plain numbers."""
-    options = []
+    """The sheet of one game, all the AI knows: the bets it may choose from and what each means, how they hang together, what the odds say
+    about the game, and the stats that bear on these bets."""
+    options, sid = [], "sr:sport:2" if basketball else "sr:sport:1"
     for c in short:
-        card = _card(c, basketball)
-        options.append({"say": card["say"], "label": c["label"], "odds": round(c["odds"], 2), "bookmaker_chance": round(c["prob"], 3),
-                        "our_estimate": round(c["adjusted"], 3), "break_even": round((1.0 - (c.get("push") or 0)) / c["odds"], 3),
-                        "engine_verdict": c["verdict"], "good": card["why"], "warnings": card["watch"],
-                        "odds_move_pct": round(c["move"], 1) if c.get("move") else 0})
-    first = short[0] if short else {}
-    stats = dossier.build(con, g["home"], g["away"], "sr:sport:2" if basketball else "sr:sport:1", g["event_id"])
-    return {"id": g["event_id"], "match": f'{g["home"]} v {g["away"]}', "tournament": g.get("tournament"),
-            "kickoff": g.get("start_ms"), "basis": first.get("basis") or "prices only", "stats": stats, "options": options}
+        back = c.get("push") or 0
+        o = {"bet": words.say(c["label"], c["home"], c["away"], c, basketball), "label": c["label"], "odds": round(c["odds"], 2), "chance_pct": round(100 * c["prob"], 1),
+             "fair_odds": round((1 - back) / c["prob"], 2) if c["prob"] else None, "cost": round(100 * (1 - c["odds"] * c["prob"] - back), 1)}
+        when = guide.wins_when(con, c, c["home"], c["away"], basketball)[0]
+        if when and when != o["bet"]:
+            o["wins_when"] = when
+        if back:
+            o["stake_back_pct"] = round(100 * back, 1)
+        if c.get("move") and abs(c["move"]) >= 3:
+            o["odds_moved_pct"] = round(c["move"], 1)
+        options.append(o)
+    stats = dossier.build(con, g["home"], g["away"], sid, g["event_id"], want=_topics(short), start_ms=g.get("start_ms"))
+    sheet = {"id": g["event_id"], "match": f'{g["home"]} v {g["away"]}', "tournament": g.get("tournament"), "kickoff": g.get("start_ms"),
+             "odds_say": dossier.picture(con, g["event_id"], sid), "stats": stats, "options": options,
+             "together": guide.relations(short) if not basketball and len(short) > 1 else None}
+    return {k: v for k, v in sheet.items() if v}
 
 
+def decide(con, sport, mode, games, f, ask):
+    """(plan, games left over, sheets, verdicts, note). ask(sheets) gives ({game id: verdict}, note). Where the AI leaves games out, the next
+    best priced ones take their place, so the page keeps its number of picks."""
+    asked, verdicts, note = {}, {}, None
+    want = f.get("show") or ranking.SHOWN
+    extra = 0
+    while True:
+        plan, more = choice.plan(games, mode, {**f, "show": want + extra})
+        new = [_facts(con, g, opts, sport == "bb") for g, opts in plan if g["event_id"] not in asked]
+        asked.update((x["id"], x) for x in new)
+        if new:
+            got, n = ask(new)
+            verdicts.update(got)
+            note = n or note
+        out = sum(1 for g, _ in plan if (verdicts.get(g["event_id"]) or {"choice": 0})["choice"] is None)
+        if not new or not more or out <= extra or extra >= MAX_SPARE:
+            return plan, more, [asked[g["event_id"]] for g, _ in plan], verdicts, note
+        extra = min(out, MAX_SPARE)
+
+
+MAX_SPARE = 10          # games looked at in place of ones the AI left out, at most
 MAX_LISTED = 200
 
 
@@ -144,14 +183,11 @@ def filters_for(con, sport, args=None):
     return choice.parse(args if args is not None else MultiDict(), choice.saved(store.settings(con), sport), sport)
 
 
-def find(con, sport, mode, start_ms, end_ms, f):
-    """(every game with its bets, [(game, the bets a supervisor may choose from)], games left over) for one set of filters."""
+def find(con, sport, start_ms, end_ms, f):
+    """Every game with its priced bets for one set of filters. In a Markets search each bet is already the best paid copy of itself."""
     games = today.games_with_candidates(con, sport, start_ms, end_ms, None if today.STRONG else today.settled_calibration(con),
                                         families=choice.FAMILIES[sport], tids=f["tid"], mids=f["mids"])
-    if f["mids"]:
-        games = ranking.swap_copies(con, games, f)
-    plan, more = choice.plan(games, mode, f)
-    return games, plan, more
+    return ranking.swap_copies(con, games, f) if f["mids"] else games
 
 
 @bp.get("/markets")
@@ -162,8 +198,8 @@ def markets_page():
 
 @bp.get("/quick")
 def today_page(markets=False):
-    """Picks: one page. Get the games, choose the leagues, then every pick inside the person's filters, each one
-    checked by the supervisors, who may swap it for a better option inside the same filters."""
+    """Picks: one page. Get the games, choose the leagues, then the best priced picks inside the person's filters, each one chosen by the AI
+    from the best priced bets of its game."""
     con = get_db()
     sport, mode, _, date_val = _choices(con)
     slot = f"{sport}_markets" if markets else sport            # the Markets page remembers its own filters
@@ -179,26 +215,23 @@ def today_page(markets=False):
     start_ms, end_ms = _window(days, date_val)
     now = now_ms()
     kinds, n_kind_games = ranking.kinds(con, sport, max(start_ms, now), end_ms, f["tid"]) if markets else ([], 0)
-    games, plan, more = find(con, sport, mode, max(start_ms, now), end_ms, f) if not markets or f["mids"] else ([], [], 0)
+    games = find(con, sport, max(start_ms, now), end_ms, f) if not markets or f["mids"] else []
     flow = _flow(con, sport, now)
     held = {}
     for g, _ in games:
         for k, n in (g.get("held") or {}).items():
             held[k] = held.get(k, 0) + n
     ready = sum(1 for g, _ in games if not g.get("waiting_stats"))
-    facts = [_facts(con, g, opts, sport == "bb") for g, opts in plan]
-    ai_on, verdicts, ai_note, reviewing = llm.active(con), {}, None, False
-    if plan and ai_on:
-        here = bool(current_app.config.get("TESTING"))          # tests review inside the page; the app does it in the background
-        if here:
-            verdicts, ai_note = supervise.complete(con, facts, mode)
-        else:
-            from . import activity as reviews
-            verdicts = supervise.saved(con, facts, mode)
-            if any(x["id"] not in verdicts for x in facts):
-                job = {"sport": sport, "mode": mode, "start": max(start_ms, now), "end": end_ms, "f": f}
-                reviewing = reviews.request_review(current_app._get_current_object(), [job])
-                ai_note = None if reviewing else reviews.why_undecided(job)
+    ai_on, reviewing = llm.active(con), False
+    here = bool(current_app.config.get("TESTING"))              # tests review inside the page; the app does it in the background
+    ask = (lambda sheets: ({}, None)) if not ai_on else (lambda sheets: supervise.complete(con, sheets, mode)) if here else (
+        lambda sheets: (supervise.saved(con, sheets, mode), None))
+    plan, more, facts, verdicts, ai_note = decide(con, sport, mode, games, f, ask)
+    if ai_on and not here and any(x["id"] not in verdicts for x in facts):
+        from . import activity as reviews
+        job = {"sport": sport, "mode": mode, "start": max(start_ms, now), "end": end_ms, "f": f}
+        reviewing = reviews.request_review(current_app._get_current_object(), [job])
+        ai_note = None if reviewing else reviews.why_undecided(job)
     try:
         store.save_settings(con, last_cover=[sum(1 for x in facts if (x.get("stats") or {}).get("found")), len(facts)])
     except Exception:
@@ -222,7 +255,8 @@ def today_page(markets=False):
         if ai:
             approved.append((best.get("sel"), best["odds"]))
         saved.append(g.get("saved_at") or 0)
-        cards.append({**_card(best, sport == "bb", flow["need_stats"]), "tournament": g.get("tournament"), "ai": note, "n_options": len(opts),
+        meaning, own = guide.wins_when(con, best, best["home"], best["away"], sport == "bb")
+        cards.append({**_card(best, sport == "bb", flow["need_stats"]), "means": None if own else meaning, "tournament": g.get("tournament"), "ai": note, "n_options": len(opts),
                       "nostats": g.get("stats") not in (None, "found"), "worth": (best.get("kelly") or 0) > 0})
     if approved:
         supervisor.remember_approved(con, approved)
@@ -471,7 +505,7 @@ def _groq_audit(con, rows, legs, safer, now):
             ev.update(home=home, away=away)
         bb = str(old.get("sport_id") or "") == "sr:sport:2"
         label = old.get("label") or f'{old.get("market", "")}: {old.get("pick", "")}'
-        opts = [supervisor.option(label, ev["home"], ev["away"], bb, old["odds"], old.get("prob"))]
+        opts = [supervisor.option(label, ev["home"], ev["away"], bb, old["odds"], old.get("prob"), 0.0, con, {"mid": old.get("market_id"), "spec": old.get("specifier"), "odesc": old.get("pick")})]
         if new.get("changed"):
             opts.append(supervisor.option(new["label"], ev["home"], ev["away"], bb, new["odds"], new.get("prob")))
         units.append(supervisor.unit(con, f"{old['event_id']}#{i}", ev, opts, cache))

@@ -78,7 +78,7 @@
   {% if undecided %}
   <section class="msg{{ ' err' if not reviewing }}" id="undecided"{% if reviewing %} data-review="{{ url_for('activity.review_status') }}"{% endif %}>
     {% if reviewing %}<b>The AI is looking at {{ undecided|length }} more game{{ 's' if undecided|length != 1 }}.</b> <span id="review-count" aria-live="polite"></span> They appear here when decided.
-    {% else %}<b>{{ undecided|length }} game{{ 's' if undecided|length != 1 }} could not be reviewed, so {{ 'they are' if undecided|length != 1 else 'it is' }} not shown as {{ 'picks' if undecided|length != 1 else 'a pick' }}.</b> {{ ai_note or '' }}
+    {% else %}<b>{{ undecided|length }} game{{ 's' if undecided|length != 1 }} could not be decided by the AI, so {{ 'they are' if undecided|length != 1 else 'it is' }} not shown as {{ 'picks' if undecided|length != 1 else 'a pick' }}.</b> {{ ai_note or '' }}
     <form method="post" action="{{ url_for('activity.review_start', sport=sport, mode=mode, date=date_val or None) }}"><button class="secondary small">Review them again</button></form>{% endif %}
     <details class="small"><summary>Which games?</summary><p>{{ undecided|join(', ') }}</p></details>
   </section>
@@ -117,7 +117,7 @@
   {% elif not n_games %}<p><b>No games with these {{ 'markets' if markets_page else 'days' }}.</b> {% if markets_page %}Tick other markets, or choose more days.{% else %}Choose more days, or fetch more leagues in step 2.{% endif %}</p>
   {% elif held %}<p><b>The odds need a refresh.</b> {{ n_games }} game{{ 's' if n_games != 1 }} found, but: {{ held }}. Fetch your leagues again.</p>
   {% else %}<p><b>No bet fits these options.</b> {{ n_games }} game{{ 's were' if n_games != 1 else ' was' }} checked. <a href="{{ url_for(request.endpoint, sport=sport, f=1, days='3', mids=f.mids) }}">Clear them</a> to see the best picks.</p>{% endif %}
-  {% if passed %}<details class="muted small"><summary>The supervisors left out {{ passed|length }} game{{ 's' if passed|length != 1 }}</summary>
+  {% if passed %}<details class="muted small"><summary>The AI left out {{ passed|length }} game{{ 's' if passed|length != 1 }}</summary>
     {% for p in passed %}<p>{{ p.match }}: {{ p.reason or 'no reason given' }}</p>{% endfor %}</details>{% endif %}
   {% if ai_note and not undecided %}<p class="muted small">{{ ai_note }}</p>{% endif %}
 </section>
