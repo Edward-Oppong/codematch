@@ -6,7 +6,7 @@ import time
 from flask import Blueprint, current_app, jsonify, redirect, request, url_for
 
 from .. import store
-from ..analysis import activity, choice, council, llm, review, today
+from ..analysis import activity, choice, council, llm, price, review, today
 from ..db import connect, get_db
 
 bp = Blueprint("activity", __name__)
@@ -89,7 +89,7 @@ def warm(db_path, sport, mode, start_ms, end_ms, f=None, wait=False, progress=No
     try:
         f = f or simple.filters_for(con, sport)
         games = today.games_with_candidates(con, sport, start_ms, end_ms, today.settled_calibration(con),
-                                            families=choice.FAMILIES[sport], tids=f["tid"])
+                                            families=choice.FAMILIES[sport], tids=f["tid"], max_cost=price.limit(f))
         plan, _ = choice.plan(games, mode, f)
         facts = [simple._facts(con, g, short, sport == "bb") for g, short in plan]
         simple._with_research(con, facts, rounds=6)

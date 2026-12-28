@@ -66,7 +66,7 @@ def test_a_ticked_match_opens_so_one_click_gives_the_pass_and_the_stats(client, 
     late, soon = _game(con, arsenal, 40, "sr:match:5", "Late"), _game(con, arsenal, 26, "sr:match:6", "Soon")
     r = _tick(client, late, soon)
     assert r["need_pass"] and r["url"].startswith("https://www.sportybet.com/gh/sport/football/") and r["url"].endswith("/sr:match:6")
-    j = client.get(f"/bridge/job?v=8&k={bridge.key(con)}&srt={TOK}", headers=SB).get_json()
+    j = client.get(f"/bridge/job?v=9&k={bridge.key(con)}&srt={TOK}", headers=SB).get_json()
     assert j["id"] == r["id"] and len(j["requests"]) == 2 and j["sr_token"]
     again = _tick(client, late)
     assert not again["need_pass"] and again["url"] is None              # the pass is still good: any page will do
@@ -85,11 +85,11 @@ def test_a_click_without_the_statistics_tab_can_be_put_right(client, app, arsena
     con = _con(app)
     k = bridge.key(con)
     r = _tick(client, _game(con, arsenal, 26))
-    client.get(f"/bridge/job?v=8&k={k}", headers=SB)
+    client.get(f"/bridge/job?v=9&k={k}", headers=SB)
     client.post(f"/bridge/done?job={r['id']}&failed=0&k={k}", headers=SB)
     s = client.get(f"/bridge/status?job={r['id']}").get_json()
     assert s["skipped"] and "redirect_to" not in s
-    j = client.get(f"/bridge/job?v=8&k={k}&srt={TOK}", headers=SB).get_json()      # clicked again, now on Statistics
+    j = client.get(f"/bridge/job?v=9&k={k}&srt={TOK}", headers=SB).get_json()      # clicked again, now on Statistics
     assert j["requests"] and j["id"] != r["id"]
     s = client.get(f"/bridge/status?job={r['id']}").get_json()
     assert s["status"] == "fetching"                                              # the page follows it by the first id

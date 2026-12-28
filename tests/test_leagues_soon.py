@@ -73,10 +73,11 @@ def test_many_old_leagues_are_taken_in_turns(client, app, arsenal):
 def test_the_whole_trip_from_an_empty_app(client, app, arsenal):
     """Press, click the bookmark, league list, top leagues, games saved, then on to the Games page."""
     con = _con(app)
+    store.save_settings(con, pick_all=True)
     code, body = _press(client)
     assert code == 200
     k = bridge.key(con)
-    job = client.get(f"/bridge/job?v=8&k={k}", headers=SB).get_json()
+    job = client.get(f"/bridge/job?v=9&k={k}", headers=SB).get_json()
     assert job["id"] == body["id"] and "popularAndSportList" in job["requests"][0]["url"]
     send = lambda obj: client.post(f"/bridge/import?job={job['id']}&k={k}", headers=SB, data=json.dumps(obj)).get_json()
     add = [q for q in send(_directory(("sr:tournament:17", "Premier League")))["add"] if not q.get("sr_gismo")]

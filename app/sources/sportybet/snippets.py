@@ -259,7 +259,8 @@ frame.remove();
 # A bookmarklet the user drags to the bookmarks bar once. Clicked on sportybet.com, it asks the CodeMatch app on
 # this computer what to fetch, fetches it with the user's own SportyBet session, and posts each response back.
 # On a match page with nothing queued, it fetches that game. Everything it sends goes to the user's own app.
-BUTTON_VERSION = "8"     # raise when the bookmark's code changes, so the app can ask for a fresh one
+BUTTON_VERSION = "9"     # raise when the bookmark's code changes, so the app can ask for a fresh one
+# v9: after the odds it stays and waits until the games are chosen in the app, then fetches their stats on the same click
 # v8: opens the stats of a match page itself to get the pass, sends stats requests to the address the pass came from, and
 #     gets a new pass when a saved one is refused
 # v7: counts stats in a stats-only fetch correctly, and stops at once when the fetch was reset in CodeMatch
@@ -293,7 +294,7 @@ try{say("asking the app what to fetch...");
 let j=await(await F(A+"bridge/job?v="+V+"&k="+K+srq())).json();
 if(!tok&&j.sr_token){tok=j.sr_token;base=j.sr_base||""}
 let pass=!tok&&j.want_stats?openStats():Promise.resolve(),renewed=0;
-if(!j.requests||!j.requests.length){const m=decodeURIComponent(location.pathname).match(/sr:match:\d+/);
+if((!j.requests||!j.requests.length)&&!j.choose){const m=decodeURIComponent(location.pathname).match(/sr:match:\d+/);
 if(!m&&!sr.length){say(j.message||"nothing to fetch. Choose something in CodeMatch first.");return}
 j={id:"",requests:m?[{label:"this game",url:location.origin+"/api/gh/factsCenter/event?productId=3&eventId="+encodeURIComponent(m[0])}]:[]}}
 let ok=0,bad=0,srSkipped=0,idx=0,done=0,mainDone=0,mainTotal=j.requests.filter(q=>!q.sr_gismo).length,srDone=0;const R=[...j.requests,...sr];
@@ -316,8 +317,17 @@ if(x.stopped){idx=R.length;ok++;continue}
 if(x.add&&x.add.length){for(const a of x.add){if(!a.sr_gismo)mainTotal++;R.push(a)}}
 ok++}catch(e){bad++}
 }}catch(e){bad++}
-if(idx<R.length)await new Promise(s=>setTimeout(s,P))}};
-while(idx<R.length){await Promise.all(Array.from({length:Math.min(C,R.length-idx)},worker))}
+if(idx<R.length&&!d.hidden)await W(P)}};
+const run=async()=>{while(idx<R.length)await Promise.all(Array.from({length:Math.min(C,R.length-idx)},worker))};
+await run();
+if(j.choose){let miss=0,go;const t0=Date.now();
+while(!go&&miss<5&&Date.now()-t0<36e5){say("the odds are in. Go back to the CodeMatch tab and choose your games. Leave this tab open: the stats come here by themselves.");
+try{const x=await(await F(A+"bridge/wait?job="+j.id+"&k="+K)).json();miss=0;if(x.stop){say("stopped in CodeMatch.");return}
+if(x.requests)go=x}catch(e){miss++;await W(2000)}}
+if(!go){keep=36e5;say("stopped waiting. In CodeMatch press Get stats, then click this bookmark again.");return}
+if(!tok&&go.sr_token){tok=go.sr_token;base=go.sr_base||""}
+if(!tok&&go.requests.length)pass=openStats();
+srSkipped=0;R.push(...go.requests);await run()}
 const s=await(await post("bridge/done?job="+j.id+"&failed="+bad,"")).json();
 say("done. "+s.summary+(bad?" "+bad+" request"+(bad>1?"s":"")+" failed.":"")+(srSkipped?" The stats need one more step: open any match, click the chart icon beside its name (Stats on the phone site), then click CodeMatch again.":"")+" Go back to the CodeMatch tab.")}
 catch(e){keep=30000;say("couldn't reach the app at "+A+". Is CodeMatch running on this computer? If the browser asks to access devices on your local network, choose Allow. ("+e.message+")")}
