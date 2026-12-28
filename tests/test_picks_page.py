@@ -74,7 +74,7 @@ def test_a_swap_is_applied_named_and_inside_the_filters(client, con, monkeypatch
     html = client.get("/quick?f=1&lo=1.5&hi=2.2&mode=value").get_data(as_text=True)
     offered = seen[0]["options"]
     assert len(offered) >= 2 and all(1.5 <= o["odds"] <= 2.2 for o in offered)
-    assert "Swapped for a better option" in html and "(was " in html and "<b>1</b> changed" in html
+    assert "Chosen by the AI" in html and "first pick was" in html and "<b>1</b> changed" in html
     odds = float(re.search(r'data-odds="([\d.]+)"', html).group(1))
     assert abs(odds - offered[1]["odds"]) < 0.01
 
@@ -148,7 +148,7 @@ def test_the_background_review_answers_what_the_page_asks(app, client, con, monk
     activity.warm(app.config["DB_PATH"], "fb", "value", now, now + 3 * 86400000)
     n = len(seen)
     html = client.get("/quick").get_data(as_text=True)
-    assert n == 1 and len(seen) == 1 and "Groq agrees" in html        # the page used the saved answer
+    assert n == 1 and len(seen) == 1 and "The AI agrees" in html        # the page used the saved answer
 
 
 def test_total_odds_never_count_a_pick_that_can_give_the_stake_back(con):

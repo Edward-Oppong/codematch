@@ -1,9 +1,8 @@
 """Every pick is decided by a supervisor before it is shown as one.
 
 saved():     the decisions already made for these exact options (no network, so a page opens at once).
-complete():  gets a decision for every game that has none. Groq reviews in batches, with the second supervisor beside it.
-             Games it skipped or answered unclearly are asked again two at a time. If Groq can't answer, the second
-             supervisor decides alone. With wait, a used up free limit is sat out instead of giving up.
+complete():  gets a decision for every game that has none. Games Groq skipped, or whose answer did not stand on the facts, are
+             asked again two at a time. If Groq can't answer, the stand in (council.py) decides. With wait, a used up free limit is sat out instead of giving up.
 A game nobody could decide stays undecided. It is never passed off as reviewed.
 """
 import json
@@ -17,8 +16,7 @@ LONGEST_RUN = 45 * 60
 
 
 def _key(con, g, mode, model, task):
-    second = ",".join(council.config(con)["models"]) if council.active(con) else ""
-    return f"done:{second}:" + llm._key(g, mode, model, task)
+    return "done:" + llm._key(g, mode, model, task)
 
 
 def saved(con, games, mode, task="pick"):
@@ -86,8 +84,11 @@ def complete(con, games, mode, task="pick", wait=False, progress=None, sleep=tim
             if not v and note:
                 break                                         # Groq can't answer at all: don't knock for every pair
         left = [g for g in todo if g["id"] not in out]
-        if left and council.active(con):                      # Groq can't: the second supervisor decides alone
-            got += take(left, council.alone(con, left, mode, task))
+        if left and council.active(con):                      # Groq can't: the stand in decides
+            why = []
+            got += take(left, council.alone(con, left, mode, task, why))
+            if why:
+                note = f"{note or 'Groq gave no usable answer.'} The stand in could not help either ({'; '.join(why)})."
         if all(g["id"] in out for g in games):
             return out, None
         rest = llm.paused_until(con) - time.time() if llm.paused_until(con) else 0

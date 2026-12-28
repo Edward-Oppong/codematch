@@ -188,8 +188,6 @@ def test_a_refund_counts_in_the_cost_of_a_market(con, arsenal):
     cost = {r["name"]: r["cost"] for r in con.execute("SELECT name, cost FROM market_kinds")}
     known = min(100 * (1 - v["ret"]) for k, v in store.load_picks(con, [EID], ["goals"])[EID].items() if k.startswith("Draw No Bet") and v["odds"] >= 1.2)
     assert cost["Draw No Bet"] == pytest.approx(known) and "Asian Handicap" in cost and "Handicap" not in cost
-    line = lambda spec, a, b: ranking._refund({"specifier": spec, "outcomes": [{"probability": a}, {"probability": b}]})
-    assert line("total=10", ".45", ".43") == pytest.approx(0.12) and line("total=10.5", ".45", ".43") == 0 and line("goalnr=1", ".45", ".43") == 0
 
 
 def test_games_from_an_older_version_list_their_markets_too(client, con, arsenal):

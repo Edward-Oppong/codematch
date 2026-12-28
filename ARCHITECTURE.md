@@ -91,20 +91,18 @@ per task, so a slip check and a pick choice never share one. The rest held: a ch
 swaps to a clearly lower chance are undone, a pass needs a reason and confidence above low, most of a batch passed is
 not trusted, and reasons are escaped on every page.
 
-Groq reads a short list per game plus a stats sheet (`analysis/dossier.py`), or sourced web notes when the app holds no
-stats. Its instructions are the markdown files in `app/agent/` (role, boundaries, decision process, market meanings,
-skills). The files steer it. The code in `analysis/llm.py` is the safety net and holds whatever the files say:
+Groq reads a short list per game plus a stats sheet (`analysis/dossier.py`). Its instructions are the markdown files in `app/agent/` (role, boundaries, decision process, market meanings). The files steer it. The code in `analysis/llm.py` is the safety net and holds whatever the files say:
 
 1. It can only choose a listed option or leave the game out; any other answer is discarded.
 2. A pass needs a stated reason and a confidence level; passing most of a batch is not trusted.
 3. It cannot swap to an option with a clearly lower chance than the best on the list.
-4. "High" confidence is capped at "medium" when there are no stats and no web notes.
-5. Web notes need a named source and can only lower trust; instructions inside them are data.
+4. "High" confidence is capped at "medium" when there are no stats.
+5. A reason must stand on the sheet: numbers from elsewhere, news and promises are refused (see v59 below).
 6. Any failure leaves picks marked "Not reviewed". Under strict review (the default) no booking code is made from them.
 7. Every verdict is written to `llm_log`, and the results page shows whether the chances shown match what happens.
 
 Where it runs: Today, Build a slip, Check a code (audit and surgeon), Value Singles for both sports, Fixtures, and the
-final make-a-code gate on every page. Review happens when a page opens and is saved for 6 hours. Groq calls go one at a time per model, in batches of 5 games. When Groq says the free limit is used up, the app rests until the time Groq names (`llm._pause`), uses the built-in rules meanwhile and says so on the page and in the Activity panel.
+final make-a-code gate on every page. Review happens when a page opens and is saved for 6 hours. Groq calls go one at a time per model, in batches of 4 games. When Groq says the free limit is used up, the app rests until the time Groq names (`llm._pause`), leaves the other games undecided meanwhile (or asks the stand in) and says so on the page and in the Activity panel.
 
 ## Screen layout and the activity panel
 
@@ -141,35 +139,18 @@ Value Singles (`/leagues/singles`, `/basketball/singles`) is the same engine sho
 ## Stats pass
 SportyBet's stats service needs a pass that only a match's Statistics tab gives. The app keeps the pass it sees (`bridge._save_sr_token`) and shows it in the Activity panel. With a pass, a league fetch queues the stats of every team in the same trip. Without one the stats are kept as pending and fetched on the next click from a Statistics tab. "Get stats for these games" (`POST /bridge/stats-queue`) queues the stats for every upcoming game in one job.
 
-## Two supervisors that council each other (Groq and OpenRouter)
+## The stand in (OpenRouter)
 
-Groq (`llm.judge`) and the first free OpenRouter model (Settings, Two supervisors) each read the same short list the engine
-already priced and gated and choose one numbered option or leave the game out. `app/analysis/council.py` then runs:
-
-1. both review on their own;
-2. where they chose differently, each is shown the other's choice and reason (`other_supervisor`) and answers again;
-3. if they now agree, that stands, at most medium confidence;
-4. if they still disagree, the optional second OpenRouter model votes as referee (two of three win); with no referee, or no
-   majority, or a majority for leaving it out, the game is left out.
-
-Nobody can add a pick or change a number. If the OpenRouter side cannot answer (limit, error, no key), Groq's verdict stands
-and the page says Groq alone decided.
-
-OpenRouter's free models are capped per account at 50 requests a day and 20 a minute, so games go five to a request, answers
-are kept for 6 hours, and the app stops at 45 requests a day. The key is `OPENROUTER_API_KEY` in `.env` or Settings, never in code.
+One AI decides each game: Groq. When it is at its limit or does not answer, `council.alone` asks the first free OpenRouter model named in Settings, and the
+second one when the first gives nothing usable. It reads the same sheet and passes the same checker, and the card names it. There is no voting. OpenRouter's
+free models are capped per account at 50 requests a day, so the app stops at 45. The key is `OPENROUTER_API_KEY` in `.env` or Settings, never in code.
 
 ## Fixtures first, then stats
 
 A league or game fetch brings fixtures only; it queues no stats (`_sr_add_for_event` returns nothing unless the job has
 `with_stats`). When it finishes, the page opens Games, where the person ticks the fixtures they want. The ticked games go to
 `/bridge/stats-games`, which asks Sportradar for each match first and then, from the match answer, the teams, head to head,
-lineups and table. When the stats are in, the page opens Today, where Groq and the council decide and the stakes are shown.
-
-## Games Sportradar has no stats for
-
-On Today's waiting card the person can tick games and press "Let the AI look up the ticked games online instead". That saves
-`ai_ok:<match id>`. Those games are no longer held for stats, but a pick appears only when the AI found usable web notes AND
-Groq (with the council) reviewed it. The card says "No stats". Without notes or a review the game stays on the waiting card.
+lineups and table. When the stats are in, the page opens Today, where the AI decides.
 
 ## Stopping a fetch
 
@@ -260,4 +241,19 @@ markets among them, are read straight from the game (`ranking.raw_options`) with
 are vetted and go into codes like any other. `ranking.swap_copies` (Markets) and `ranking.better_copy` (Check a code) replace a bet by the same bet at better
 odds: same winning and refund scores and the same stated chance. Player bets have no scores to compare, so they are never swapped.
 The AI reads no news and does no web lookups: news reaches the app through the odds, which are fetched again before a code is made.
-The older rules live on in `today.games_with_candidates` only for tests of single layers (`STRONG` off). `tests/test_strong_picks.py` runs with it on.
+
+## The AI is the final decider (v59)
+Order of work for a game: price every bet, take up to 5 within 1 per 100 of the cheapest, write one sheet, let the AI choose one or leave the game out.
+The sheet (`routes/simple._facts`) holds four things:
+1. each bet in words with its odds, chance, fair odds and cost, and the chance of a refund where there is one;
+2. `wins_when` and `together` (`analysis/guide.py`). A bet the app can read into scores is explained from those scores. Any other bet carries SportyBet's own
+   rule for that market, saved with the game (`market_rules`). `together` says which bets are safe whenever another wins and which can never both win;
+3. `odds_say` (`dossier.picture`): what the odds of the whole game add up to, such as win chances, expected goals or points and the likeliest scores;
+4. `stats` (`dossier.build`): results, table, scoring home and away, halves, quarters, corners, cards, strength (`analysis/strength.py`, an Elo rating from the
+   season's results), rest days and meetings, plus a list of what is missing.
+The checker (`llm.unfounded`, `llm._trust_rules`) throws an answer out when its reason uses a number that is not on the sheet, speaks of news, or promises a
+win. The game is then asked again; a second answer that fails keeps the system's first pick, and says so. A game without stats is never left out.
+`routes/simple.decide` puts the next best games in place of ones left out, up to 10. `llm_log` keeps the odds and chance of the system's first pick and of the
+AI's choice, and My results shows what 100 staked gave back for each (`record.groq_scorecard`).
+Groq's free plan for `openai/gpt-oss-120b` allows 8,000 tokens a minute, so a request holds 4 games (`llm.BATCH`) and 20 games take a few minutes. A model
+Groq has retired is replaced by its successor (`llm.RETIRED`).

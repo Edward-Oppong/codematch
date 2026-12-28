@@ -1,9 +1,12 @@
-# What the bet labels mean
+# How to read a bet
 
-Home and Away mean the first and second team listed, not where the person is. "1X2" is the result after 90 minutes in
-football: Home, Draw or Away. "Double Chance" covers two of the three results. "Draw No Bet" returns the stake on a draw.
-"Over 2.5" means 3 or more goals, "Under 2.5" means 2 or fewer. A line ending in .5 cannot be a draw, so the bet either
-wins or loses. A line that is a whole number can be returned (a push). "BTTS" means both teams score. "Asian Handicap
--1.5" for Home means Home must win by 2 or more. "+1.5" for Away means Away can lose by one and still win the bet.
-Corners and cards markets say nothing about who wins. In basketball the result includes overtime unless the label says
-otherwise, and totals are points. Handicap and total lines move with news, so a line that moved is a signal.
+"wins_when" is exact: trust it over the name of the bet. Home is the first team, away the second. Football bets count 90 minutes and
+stoppage time, basketball bets count overtime unless the bet says otherwise. "stake_back_pct" is the chance that the bet is refunded.
+
+How bets hang together: a favourite who wins most likely scores, so "home to win" and "home to score" lean the same way. Few goals expected
+goes with a draw, with one team not scoring, and with small wins. A bet on one half needs that half, not the game. Corners and cards say
+little about who wins: judge them by their own numbers. A bet on one player needs him to play. A range such as "2 to 4 goals" loses on both
+sides, a line such as "3 goals or fewer" only on one.
+
+"chance_pct" is the bookmaker's own chance. "fair_odds" is what the bet would pay with no cost. "cost" is what it loses on average for every
+100 played: lower is better, and a difference under 0.5 means nothing.

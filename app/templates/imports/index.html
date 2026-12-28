@@ -40,10 +40,10 @@ happens in your own browser, with your own SportyBet session; the app never cont
 </section>
 
 <section class="card" id="groq">
-  <h2>Groq reviewer</h2>
-  <p class="muted">Groq reads the short list the program has already checked for each game and chooses one, or leaves the game out.
-  It can only choose from what it is sent: team names, odds, chances and the program's own notes. It cannot add a pick or
-  change a number. If it is off, has no key or fails, the built-in rules choose. A free key is at console.groq.com.</p>
+  <h2>The AI: Groq</h2>
+  <p class="muted">This is the AI that makes the final choice. For each game it gets the best priced bets, what each one means, what the odds say about the game
+  and the teams' stats, and it picks one or leaves the game out. It cannot add a bet or change a number, and a reason that is not backed by those facts is
+  thrown out. A free key is at console.groq.com. Groq's free plan is limited per minute and per day, so 20 picks take a few minutes.</p>
   <form method="post" action="{{ url_for('imports.groq_save') }}" class="stack">
     <label>Groq key <input type="password" name="key" autocomplete="off" placeholder="{{ 'saved, ends ' + groq.tail if groq.saved else 'paste your key' }}"></label>
     <label>Model <input name="model" value="{{ groq.model }}"></label>
@@ -64,16 +64,14 @@ happens in your own browser, with your own SportyBet session; the app never cont
 </section>
 
 <section class="card" id="council">
-  <h2>Two supervisors: Groq and OpenRouter</h2>
-  <p class="muted">Groq and the first OpenRouter model below each review every game on their own. Where they chose differently, each
-  reads the other's choice and reason and answers again. If they now agree, that stands. If not, the optional second model acts as
-  referee (two of three win), and with no referee the game is left out. They cannot add a pick or change a number.
-  A free key is at openrouter.ai. Free models are capped at {{ council.cap }} requests a day here (OpenRouter's own cap is 50),
-  so games go five to a request and answers are kept for hours.</p>
+  <h2>Stand in: OpenRouter</h2>
+  <p class="muted">One AI decides every game: Groq. When Groq is at its free limit or does not answer, the first OpenRouter model below decides instead,
+  from the same facts and under the same checks. A second one is used when the first does not answer. A free key is at openrouter.ai. Free models are
+  capped at {{ council.cap }} requests a day here (OpenRouter's own cap is 50).</p>
   <form method="post" action="{{ url_for('imports.council_save') }}" class="stack">
     <label>OpenRouter key <input type="password" name="or_key" autocomplete="off" placeholder="{{ 'saved, ends ' + council.tail if council.saved else 'paste your key' }}"></label>
-    <label>Models: the second supervisor first, then an optional referee (separated by commas) <input name="or_models" value="{{ council.models|join(', ') }}"></label>
-    <label><input type="checkbox" name="council_on" value="1"{{ ' checked' if council.on }}> Use the second supervisor</label>
+    <label>Models, the first is asked first (separated by commas) <input name="or_models" value="{{ council.models|join(', ') }}"></label>
+    <label><input type="checkbox" name="council_on" value="1"{{ ' checked' if council.on }}> Use the stand in</label>
     <p class="muted small">Free requests left today: {{ council.left }} of {{ council.cap }}.
     {% if council.from_env %}A key is set in the OPENROUTER_API_KEY environment variable and is used first.{% endif %}</p>
     <p><button>Save</button>
@@ -83,7 +81,7 @@ happens in your own browser, with your own SportyBet session; the app never cont
   {% if or_list %}
   <h3>Free models right now</h3>
   <table class="plain">{% for mdl in or_list %}<tr><td>{{ mdl.id }}<td class="muted small">{{ mdl.context or '' }}
-    <td><form method="post" action="{{ url_for('imports.council_pick') }}" style="display:inline"><input type="hidden" name="model" value="{{ mdl.id }}"><button class="secondary small">Add as supervisor or referee</button></form>{% endfor %}</table>
+    <td><form method="post" action="{{ url_for('imports.council_pick') }}" style="display:inline"><input type="hidden" name="model" value="{{ mdl.id }}"><button class="secondary small">Add as stand in</button></form>{% endfor %}</table>
   {% endif %}
 </section>
 

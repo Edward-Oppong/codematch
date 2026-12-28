@@ -165,7 +165,8 @@ def data_health(con, now_ms):
 
 def groq_scorecard(con):
     """Groq against the plain rules, on settled games. For every logged decision: what the program's first pick did,
-    and what Groq's choice did. A pass counts as right when the first pick lost, and as a miss when it won."""
+    and what Groq's choice did. A pass counts as right when the first pick lost, and as a miss when it won.
+    back: what came back per 100 staked, the same on every game, from the program's first picks and from Groq's choices."""
     results, periods = store.results(con), store.result_periods(con)
     cache = {}
 
@@ -186,14 +187,22 @@ def groq_scorecard(con):
 
     card = {"agreed_won": 0, "agreed_lost": 0, "pass_right": 0, "pass_missed": 0, "swap_right": 0, "swap_wrong": 0, "swap_same": 0}
     try:
-        rows = con.execute("SELECT DISTINCT event_id, choice_label, first_label FROM llm_log WHERE first_label IS NOT NULL").fetchall()
+        have = {r["name"] for r in con.execute("PRAGMA table_info(llm_log)")}
+        odds = "MAX(first_odds) fo, MAX(choice_odds) co" if "first_odds" in have else "NULL fo, NULL co"
+        rows = con.execute(f"SELECT event_id, choice_label, first_label, {odds} FROM llm_log WHERE first_label IS NOT NULL "
+                           "GROUP BY event_id, choice_label, first_label").fetchall()
     except Exception:
-        return {**card, "n": 0}
+        return {**card, "n": 0, "back": None}
+    sys_back, ai_back = [], []
     for r in rows:
         first = status(r["event_id"], r["first_label"])
         chose = status(r["event_id"], r["choice_label"]) if r["choice_label"] else None
         if first not in ("won", "lost"):
             continue
+        if r["fo"]:
+            sys_back.append(100 * r["fo"] if first == "won" else 0)
+            if r["co"] and chose in ("won", "lost"):
+                ai_back.append(100 * r["co"] if chose == "won" else 0)
         if not r["choice_label"]:
             card["pass_right" if first == "lost" else "pass_missed"] += 1
         elif r["choice_label"] == r["first_label"]:
@@ -204,4 +213,6 @@ def groq_scorecard(con):
             else:
                 card["swap_right" if chose == "won" else "swap_wrong"] += 1
     card["n"] = sum(card.values())
+    mean = lambda x: round(sum(x) / len(x), 1) if x else None
+    card["back"] = {"system": mean(sys_back), "ai": mean(ai_back), "games": len(sys_back), "ai_games": len(ai_back)} if sys_back else None
     return card

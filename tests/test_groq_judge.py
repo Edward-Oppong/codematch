@@ -54,7 +54,7 @@ def test_groq_pass_and_pick_show_on_today(client, app, loaded, monkeypatch):
     monkeypatch.setattr(llm, "_call", veto)
     _save(app, groq_model="other-model")                  # new model, so the cache is not used
     html = client.get("/quick?days=3").get_data(as_text=True)
-    assert "supervisors left out" in html and "Odds moved against it." in html
+    assert "The AI left out" in html and "Odds moved against it." in html
 
 
 def test_failure_falls_back_with_a_note(client, app, loaded, monkeypatch):
@@ -64,7 +64,7 @@ def test_failure_falls_back_with_a_note(client, app, loaded, monkeypatch):
         raise llm.LLMError("Groq's free limit is used up for now")
     monkeypatch.setattr(llm, "_call", boom)
     html = client.get("/quick?days=3").get_data(as_text=True)
-    assert "built-in rules chose" in html
+    assert "could not be decided by the AI" in html
     assert "Arsenal" in html                              # the picks still show
 
 
@@ -80,7 +80,7 @@ def test_settings_save_hides_key_and_tests_connection(client, app, monkeypatch):
 
 def test_prompt_is_built_from_the_agent_files():
     p = llm.system_prompt()
-    for word in ("final reviewer", "Boundaries", "Decision process", "disguise", "Output"):
+    for word in ("final decider", "wins_when", "odds_say", "together", "Output"):
         assert word.lower() in p.lower()
     assert "slip review" in llm.system_prompt("slip").lower()
 
@@ -154,18 +154,18 @@ def test_make_route_keeps_picks_groq_approves_and_notes_when_it_cannot_review(cl
 
 def test_picks_show_groq_or_not_reviewed(client, app, loaded, monkeypatch):
     plain = client.get("/quick").get_data(as_text=True)
-    assert "The AI is off" in plain and "Groq agrees" not in plain      # off by default, and it says so
+    assert "The AI is off" in plain and "The AI agrees" not in plain      # off by default, and it says so
     _save(app, groq_key="test-key", groq_on=True, groq_research=False)
     monkeypatch.setattr(llm, "_call", _verdict_all(1, "Fits the price."))
     html = client.get("/quick").get_data(as_text=True)
-    assert "Groq agrees" in html or "Not reviewed by Groq" in html
+    assert "The AI agrees" in html or "Not reviewed by the AI" in html
 
     def boom(cfg, messages, **kw):
         raise llm.LLMError("Groq could not be reached")
     monkeypatch.setattr(llm, "_call", boom)
     _save(app, groq_model="other2")
     html = client.get("/quick").get_data(as_text=True)
-    assert "could not be reviewed" in html and "Groq could not be reached" in html and '<article class="pick' not in html
+    assert "could not be decided by the AI" in html and "Groq could not be reached" in html and '<article class="pick' not in html
     assert client.get("/quick?sport=bb").status_code == 200
     assert client.get("/codes/fixtures").status_code == 200
 
@@ -177,10 +177,10 @@ def test_check_a_code_audit_is_decided_by_groq(client, app, arsenal, monkeypatch
     _save(app, groq_key="test-key", groq_on=True, groq_research=False)
     monkeypatch.setattr(llm, "_call", _verdict_all(None, "Odds moved against it.", "high"))
     html = client.get("/check/GRQ123").get_data(as_text=True)
-    assert "Groq says leave it out" in html and "Odds moved against it." in html
+    assert "The AI would leave it out" in html and "Odds moved against it." in html
     monkeypatch.setattr(llm, "_call", _verdict_all(1, "Fine as it is."))
     _save(app, groq_model="other3")
-    assert "Groq says keep it" in client.get("/check/GRQ123").get_data(as_text=True)
+    assert "The AI says keep it" in client.get("/check/GRQ123").get_data(as_text=True)
 
 
 # ---- hardening ----
@@ -197,7 +197,7 @@ def test_a_batch_where_groq_leaves_out_most_games_is_not_trusted(app, monkeypatc
     _save(app, groq_key="test-key", groq_on=True)
     con = connect(app.config["DB_PATH"])
     games = [{"id": f"g{i}", "match": f"A{i} v B{i}", "options": [{"say": "x", "odds": 1.5, "our_estimate": .7}], "stats": {"found": True}}
-             for i in range(5)]
+             for i in range(4)]
     monkeypatch.setattr(llm, "_call", lambda cfg, m, **kw: json.dumps({"games": [
         {"id": g["id"], "choice": None, "reason": "A warning.", "confidence": "high"} for g in games]}))
     out, note = llm.judge(con, games, "safe")
@@ -479,7 +479,8 @@ def test_busy_database_does_not_break_pages(client, app, loaded, monkeypatch):
     for path in ("/quick", "/quick?sport=bb", "/build?picks=2"):
         r = client.get(path)
         assert r.status_code == 200, path
-    assert "built-in rules" in client.get("/quick?days=3").get_data(as_text=True)
+    html = client.get("/quick?days=3").get_data(as_text=True)
+    assert "could not be decided by the AI" in html and '<article class="pick' not in html
 
 
 def test_log_failures_do_not_hide_the_verdicts(client, app, loaded, monkeypatch):
@@ -744,7 +745,7 @@ def test_groq_swap_is_applied_not_offered(client, app, loaded, monkeypatch):
                                       for g in data["games"]]})
     monkeypatch.setattr(llm, "_call", two_options)
     html = client.get("/quick?days=3").get_data(as_text=True)
-    assert "Swapped for a better option" in html and "(was " in html
+    assert "Chosen by the AI" in html and "first pick was" in html
     assert "Safer on this game" not in html and "Pays more on this game" not in html
 
 
@@ -934,7 +935,7 @@ def test_leagues_soon_starts_from_top_leagues_when_nothing_is_saved(client):
     assert r.get_json()["n"] >= 1
 
 
-# ---- the council: Groq plus free OpenRouter reviewers ----
+# ---- the stand in: a free OpenRouter model that decides only when Groq cannot ----
 
 def _council_setup(app, models="m1:free,m2:free"):
     from app import store
@@ -955,143 +956,47 @@ def _reply(choices):
                                  for gid, c in choices.items()]})
 
 
-def test_council_majority_rules():
-    from app.analysis import council
-    assert council.decide([0, 0, 1]) == (0, 2, 3, True)
-    assert council.decide([0, 1]) == (None, 1, 2, False)
-    assert council.decide([0, 1, None]) == (None, 1, 3, False)
-    assert council.decide([None, None, 0]) == (None, 2, 3, True)
-    assert council.decide([0]) == (0, 1, 1, True)
-    assert council.decide([]) == (None, 0, 0, False)
+def test_the_stand_in_is_asked_only_when_groq_cannot_answer(app, monkeypatch):
+    from app import store
+    from app.analysis import council, review
+    con = _council_setup(app, "team/m1:free")
+    store.save_settings(con, groq_key="k", groq_on=True)
+    asked = []
+    monkeypatch.setattr(council, "_call", lambda cfg, model, m: asked.append(model) or _reply({"g1": 1}))
+    monkeypatch.setattr(llm, "_call", lambda cfg, m, **k: _reply({"g1": 0}))
+    out, note = review.complete(con, [_cgame()], "safe")
+    assert out["g1"]["choice"] == 0 and "by" not in out["g1"] and not asked and note is None
+
+    def boom(cfg, m, **k):
+        raise llm.LLMError("Groq could not be reached")
+    monkeypatch.setattr(llm, "_call", boom)
+    out, note = review.complete(con, [{**_cgame(), "match": "C v D"}], "safe")
+    assert out["g1"]["choice"] == 1 and out["g1"]["by"] == "m1" and asked == ["team/m1:free"] and note is None
+    row = con.execute("SELECT state, title FROM activity WHERE kind='council' ORDER BY id DESC").fetchone()
+    assert row["state"] == "done" and "Stand in" in row["title"]
 
 
-def _groq_cfg(monkeypatch, reply_for=None):
-    """Groq is on, and its second look answers with reply_for(game id) (an option index or None)."""
-    monkeypatch.setattr(llm, "config", lambda con: {"key": "k", "model": "m", "on": True})
-    seen = []
-
-    def call(cfg, msgs, **k):
-        seen.append(1)
-        return _reply({"g1": reply_for})
-    monkeypatch.setattr(llm, "_call", call)
-    return seen
-
-
-def _fake_or(monkeypatch, first, cross=None, referee=None):
-    """OpenRouter answers: `first` the supervisor's own review, `cross` its second look, `referee` the second model."""
-    from app.analysis import council
-    calls = []
-
-    def call(cfg, model, msgs):
-        crossing = council.CROSS_NOTE in msgs[0]["content"]
-        calls.append((model, crossing))
-        if model.startswith("ref") or model == "m2:free":
-            return _reply({"g1": referee})
-        return _reply({"g1": cross if crossing else first})
-    monkeypatch.setattr(council, "_call", call)
-    return calls
-
-
-GROQ0 = {"g1": {"choice": 0, "reason": "ok", "confidence": "medium"}}
-
-
-def test_two_supervisors_that_agree_need_no_second_look(app, monkeypatch):
-    from app.analysis import council
-    con = _council_setup(app, "m1:free")
-    seen = _groq_cfg(monkeypatch, 0)
-    calls = _fake_or(monkeypatch, first=0)
-    out, note = council.apply(con, [_cgame()], "safe", GROQ0)
-    assert out["g1"]["choice"] == 0 and out["g1"]["reason"].startswith("Groq and m1 agreed")
-    assert calls == [("m1:free", False)] and not seen
-
-
-def test_supervisors_that_differ_read_each_other_and_can_agree(app, monkeypatch):
-    from app.analysis import council
-    con = _council_setup(app, "m1:free")
-    seen = _groq_cfg(monkeypatch, 1)                      # Groq switches to option 2 after reading the other
-    calls = _fake_or(monkeypatch, first=1, cross=1)
-    out, _ = council.apply(con, [_cgame()], "safe", GROQ0)
-    assert out["g1"]["choice"] == 1 and "agreed after reading each other" in out["g1"]["reason"]
-    assert seen and ("m1:free", True) in calls
-
-
-def test_supervisors_that_still_differ_leave_the_game_out_without_a_referee(app, monkeypatch):
-    from app.analysis import council
-    con = _council_setup(app, "m1:free")
-    _groq_cfg(monkeypatch, 0)                             # Groq keeps option 1
-    _fake_or(monkeypatch, first=1, cross=1)               # the other keeps option 2
-    out, _ = council.apply(con, [_cgame()], "safe", GROQ0)
-    assert out["g1"]["choice"] is None and "still disagree" in out["g1"]["reason"]
-
-
-def test_referee_breaks_a_tie_two_of_three(app, monkeypatch):
-    from app.analysis import council
-    con = _council_setup(app, "m1:free,m2:free")
-    _groq_cfg(monkeypatch, 0)
-    calls = _fake_or(monkeypatch, first=1, cross=1, referee=0)
-    out, _ = council.apply(con, [_cgame()], "safe", GROQ0)
-    assert out["g1"]["choice"] == 0 and "2 of 3" in out["g1"]["reason"]
-    assert ("m2:free", False) in calls
-    _groq_cfg(monkeypatch, 0)
-    _fake_or(monkeypatch, first=1, cross=1, referee=None)
-    out, _ = council.apply(_council_setup(app, "m3:free,ref4:free"), [_cgame()], "safe", GROQ0)
-    assert out["g1"]["choice"] is None
-
-
-def test_agreement_after_a_second_look_is_never_high_confidence(app, monkeypatch):
-    from app.analysis import council
-    con = _council_setup(app, "m1:free")
-    monkeypatch.setattr(llm, "config", lambda con: {"key": "k", "model": "m", "on": True})
-    monkeypatch.setattr(llm, "_call", lambda cfg, msgs, **k: json.dumps({"games": [{"id": "g1", "choice": 2, "reason": "x", "confidence": "high"}]}))
-    _fake_or(monkeypatch, first=1, cross=1)
-    out, _ = council.apply(con, [_cgame()], "safe", GROQ0)
-    assert out["g1"]["choice"] == 1 and out["g1"]["confidence"] != "high"
-
-
-def test_council_stops_at_the_daily_cap_and_keeps_groqs_verdict(app, monkeypatch):
+def test_the_stand_in_stops_at_the_daily_cap(app, monkeypatch):
     from app import store
     from app.analysis import council
-    con = _council_setup(app)
+    con, why = _council_setup(app), []
     store.put_blob(con, council._day_key(), "meta", {"n": council.DAILY_CAP})
     calls = []
     monkeypatch.setattr(council, "_call", lambda *a: calls.append(1) or _reply({"g1": 1}))
-    out, note = council.apply(con, [_cgame()], "safe", GROQ0)
-    assert not calls and out == GROQ0 and "limit" in note
+    assert council.alone(con, [_cgame()], "safe", why=why) == {} and not calls and "for today" in why[0]
 
 
-def test_second_supervisor_failure_leaves_groq_alone(app, monkeypatch):
+def test_stand_in_answers_are_kept_so_a_reload_costs_nothing(app, monkeypatch):
     from app.analysis import council
-    con = _council_setup(app, "m1:free")
-
-    def call(cfg, model, msgs):
-        raise council.CouncilError("OpenRouter could not be reached")
-    monkeypatch.setattr(council, "_call", call)
-    out, note = council.apply(con, [_cgame()], "safe", GROQ0)
-    assert out == GROQ0 and "Groq alone" in note
-
-
-def test_supervisor_answers_are_kept_so_a_reload_costs_nothing(app, monkeypatch):
-    from app.analysis import council
-    con = _council_setup(app, "m1:free")
-    _groq_cfg(monkeypatch, 0)
-    calls = _fake_or(monkeypatch, first=0)
-    council.apply(con, [_cgame()], "safe", GROQ0)
-    council.apply(con, [_cgame()], "safe", GROQ0)
-    assert len(calls) == 1
-
-
-def test_council_off_without_key_or_models(app):
-    from app.analysis import council
-    con = connect(app.config["DB_PATH"])
-    llm._ensure(con)
-    groq = {"g1": {"choice": 0, "reason": "ok", "confidence": "medium"}}
-    assert council.apply(con, [_cgame()], "safe", groq) == (groq, None)
+    con, calls = _council_setup(app, "m1:free"), []
+    monkeypatch.setattr(council, "_call", lambda *a: calls.append(1) or _reply({"g1": 0}))
+    assert council.alone(con, [_cgame()], "safe") == council.alone(con, [_cgame()], "safe") and len(calls) == 1
 
 
 def test_council_settings_page_never_shows_the_key(client):
     r = client.post("/import/council", data={"or_key": "or-secret-123456", "or_models": "a:free, b:free, c:free", "council_on": "1"})
     html = r.get_data(as_text=True)
-    assert "Council settings saved" in html and "or-secret-123456" not in html and "ends 3456" in html
+    assert "Stand in settings saved" in html and "or-secret-123456" not in html and "ends 3456" in html
     assert 'value="a:free, b:free"' in html
 
 

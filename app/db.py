@@ -40,6 +40,8 @@ CREATE INDEX IF NOT EXISTS picks_bkey ON picks(bkey, event_id);
 CREATE INDEX IF NOT EXISTS picks_val ON picks(prob_ok, cond, ret, prob);
 CREATE TABLE IF NOT EXISTS market_kinds(event_id TEXT, mid TEXT, name TEXT, grp TEXT, cost REAL, saved_at INTEGER);
 CREATE INDEX IF NOT EXISTS market_kinds_ev ON market_kinds(event_id);
+CREATE TABLE IF NOT EXISTS market_rules(sport TEXT, mid TEXT, rule TEXT, PRIMARY KEY(sport, mid));
+CREATE TABLE IF NOT EXISTS season_strength(season_id TEXT, team_id INTEGER, rating REAL, games INTEGER, fetched_at INTEGER, PRIMARY KEY(season_id, team_id));
 CREATE TABLE IF NOT EXISTS made_codes(code TEXT PRIMARY KEY, made_at INTEGER);
 CREATE TABLE IF NOT EXISTS priced_at(event_id TEXT PRIMARY KEY, saved_at INTEGER, banned INTEGER);
 CREATE TABLE IF NOT EXISTS hub_outcomes(

@@ -1,8 +1,8 @@
-"""Groq as the judge in the Selection layer.
+"""The AI that decides last.
 
-The engine has already priced, checked and gated every pick. For each game it hands Groq a short list of the picks
-that are still in the running, with the numbers and the plain reasons, and Groq says which one to take, or to leave
-the game out. Groq only chooses between what it is given. It cannot add a pick, change a number or see anything the
+The program has priced every bet. For each game it hands the AI one sheet: the best priced bets with what each one means, what the odds
+say about the game, and the stats of both teams. The AI says which one bet to take, or to leave the game out. Its reason is checked against
+the sheet: an answer with a number or a piece of news that is not on it is thrown out and asked for again. The AI only chooses between what it is given. It cannot add a pick, change a number or see anything the
 engine did not send. Any failure (no key, no network, a limit, a bad reply) means the built-in rules decide, as before.
 """
 import functools
@@ -22,11 +22,13 @@ from .. import store
 from . import activity
 
 URL = "https://api.groq.com/openai/v1/chat/completions"
-DEFAULT_MODEL = "llama-3.3-70b-versatile"
+DEFAULT_MODEL = "openai/gpt-oss-120b"
+RETIRED = {"llama-3.3-70b-versatile": DEFAULT_MODEL, "llama-3.1-8b-instant": "openai/gpt-oss-20b"}       # Groq names the successors itself
 CACHE_SECONDS = 6 * 3600       # the same facts get the same answer, so reloading a page costs nothing
-BATCH = 5                      # games per request; small enough for a free account's tokens per minute
-TIMEOUT = 25
-MAX_REASON = 160
+BATCH = 4                      # games per request: a free account has 8,000 tokens a minute and 100 requests a day
+MAX_TOKENS = 2200              # the thinking counts too
+TIMEOUT = 40
+MAX_REASON = 200
 
 AGENT_DIR = pathlib.Path(__file__).resolve().parent.parent / "agent"
 _ORDER_START = ("ROLE.md", "BOUNDARIES.md", "DECISION_PROCESS.md", "MARKETS.md")
@@ -56,12 +58,11 @@ def system_prompt(task="pick", research=False):
     if not text:
         return _FALLBACK
     if task == "slip":
-        text += ("\n\nTask: this is a slip review. Each game has exactly one option, the pick already on the slip. "
-                 "Choose 1 to keep it, or null to flag it, and only for a concrete warning in the data.")
+        text += ("\n\nTask: this is a slip review. Each game has one option, the pick already on the slip. Choose 1 to keep it. Choose null only "
+                 "when a stat on the sheet speaks clearly against it, and name that stat.")
     if task == "audit":
-        text += ("\n\nTask: this is an audit of a pulled booking code. Each game has the pick already in the code as option 1 and, "
-                 "where the program found one, a safer swap as option 2. Choose 1 to keep the pick, 2 to take the swap, or null "
-                 "to leave the game out. Take the swap only when it is clearly more likely to win and still pays a fair price.")
+        text += ("\n\nTask: this is an audit of a booking code. Option 1 is the pick already in the code and option 2, where there is one, is a safer "
+                 "swap. Choose 1 to keep, 2 to swap, or null to leave the game out. Swap only when option 2 is clearly more likely to win.")
     return text
 
 
@@ -121,13 +122,14 @@ def _paused_note(con, key="groq_pause_until"):
     t = _pause_until(con, key)
     if t <= time.time():
         return None
-    return f"Groq's free limit is used up until about {time.strftime('%H:%M', time.localtime(t))}, so the built-in rules chose."
+    return f"Groq's free limit is used up until about {time.strftime('%H:%M', time.localtime(t))}."
 
 
 def config(con):
     s = store.settings(con) or {}
     key = (os.environ.get("GROQ_API_KEY") or s.get("groq_key") or "").strip()
-    return {"key": key, "model": (s.get("groq_model") or DEFAULT_MODEL).strip(),
+    model = (s.get("groq_model") or DEFAULT_MODEL).strip()
+    return {"key": key, "model": RETIRED.get(model, model),
             "on": bool(s.get("groq_on", True)), "from_env": bool(os.environ.get("GROQ_API_KEY")),
             "strict": bool(s.get("groq_strict", True))}
 
@@ -143,7 +145,9 @@ def _ensure(con):
 
 def _call(cfg, messages, timeout=TIMEOUT, json_mode=True, model=None):
     """One request to Groq; the reply text. Raises LLMError with a short reason a person can read."""
-    payload = {"model": model or cfg["model"], "messages": messages, "temperature": 0, "max_tokens": 1800}
+    payload = {"model": model or cfg["model"], "messages": messages, "temperature": 0, "max_tokens": MAX_TOKENS}
+    if "gpt-oss" in payload["model"]:
+        payload["reasoning_effort"] = "low"       # these models think before they answer; more than this does not fit the free limit
     if json_mode:                       # the web search models do not take a JSON mode, so those replies are parsed below
         payload["response_format"] = {"type": "json_object"}
     body = json.dumps(payload).encode()
@@ -210,7 +214,55 @@ SWAP_DOWN = {"cost": 1.0, "safe": 0.05, "pays": 0.10, "value": 1.0}   # how far 
 
 
 def _chance(opt):
+    if opt.get("chance_pct") is not None:
+        return opt["chance_pct"] / 100
     return opt.get("our_estimate", opt.get("bookmaker_chance"))
+
+
+# ---------- the checker ----------
+_NUM = re.compile(r"\d+(?:[.,]\d+)?")
+_NEWS = re.compile(r"\b(injur\w*|suspen\w*|banned|news|rumou?r\w*|transfer\w*|manager|coach|weather|rain|motivat\w*|derby|must.win|revenge|fatigue\w*|line.?up\w*|sidelined)\b", re.I)
+_PROMISE = re.compile(r"\b(guarantee\w*|certain(?:ly)? to|can(?:'|no)t lose|sure (?:bet|win|thing)|banker|lock|will definitely)\b", re.I)
+
+
+def _numbers(x, out):
+    """Every number on the sheet, with the forms it may be quoted in: rounded, and a share as a percentage."""
+    if isinstance(x, dict):
+        for v in x.values():
+            _numbers(v, out)
+    elif isinstance(x, (list, tuple)):
+        for v in x:
+            _numbers(v, out)
+    elif isinstance(x, bool) or x is None:
+        pass
+    elif isinstance(x, (int, float)):
+        out.update({abs(float(x)), abs(float(round(x))), abs(round(float(x), 1)), abs(round(float(x), 2))})
+        if 0 < abs(x) < 1:
+            out.update({float(round(abs(x) * 100)), round(abs(x) * 100, 1)})
+    else:
+        text = str(x)
+        for n in _NUM.findall(text):
+            _numbers(float(n.replace(",", ".")), out)
+        if re.fullmatch(r"[WDL]{1,10}", text):                  # "WWLDW": the wins, draws and losses may be counted
+            out.update({float(text.count(c)) for c in "WDL"} | {float(len(text))})
+    return out
+
+
+def unfounded(reason, game):
+    """What in this reason does not stand on the sheet, or None. A number, a piece of news, or a promise."""
+    m = _PROMISE.search(reason or "")
+    if m:
+        return f'promises something ("{m.group(0)}")'
+    sheet = {k: v for k, v in game.items() if k not in ("id", "kickoff")}
+    m = _NEWS.search(reason or "")
+    if m and m.group(0).lower() not in json.dumps(sheet, ensure_ascii=False).lower():
+        return f'speaks of "{m.group(0)}", which is not on the sheet'
+    names = f"{game.get('match') or ''} {game.get('tournament') or ''}"
+    known = _numbers(sheet, set()) | {1.0, 2.0, 90.0, 100.0}
+    for n in _NUM.findall(re.sub(r"\s+", " ", reason or "")):
+        if float(n.replace(",", ".")) not in known and n not in names:
+            return f"uses the number {n}, which is not on the sheet"
+    return None
 
 
 def _trust_rules(v, game, mode="safe"):
@@ -222,28 +274,52 @@ def _trust_rules(v, game, mode="safe"):
             v = {**v, "choice": 0, "confidence": "low",
                  "reason": "Kept the program's first pick, because the other option had a clearly lower chance."}
     if mode == "value" and v["choice"]:                 # a swap may not give away the price: more than 3 points worse is refused
-        gap = [(_chance(o) or 0) - (o.get("break_even") or 1) for o in opts]
+        gap = [(_chance(o) or 0) - (o.get("break_even") or 1 / (o.get("odds") or 1)) for o in opts]
         if gap[v["choice"]] < gap[0] - 0.03:
             v = {**v, "choice": 0, "confidence": "low", "reason": "Kept the program's first pick, because the other option had a worse price."}
     if v["choice"] is None and (not v["reason"] or v["confidence"] == "low"):
         return None                     # a pass must name a warning and be sure of it; otherwise the rules choose
+    if v["choice"] is None and mode in ("cost", "pays") and game.get("odds_say") and not (game.get("stats") or {}).get("found"):
+        return None                     # no stats on the sheet, so no stat can speak against the game
+    if v["reason"]:
+        why = unfounded(v["reason"], game)
+        if why:
+            logging.getLogger("codematch").info("The AI's answer on %s was thrown out: it %s.", game.get("match"), why)
+            return None
     has_evidence = bool((game.get("stats") or {}).get("found"))
     if not has_evidence and v["confidence"] == "high":
         v = {**v, "confidence": "medium"}   # nothing independent was sent, so nothing can justify high confidence
     return v
 
 
-def _log(con, game, mode, model, v, first, task="pick"):
-    con.execute("CREATE TABLE IF NOT EXISTS llm_log(ts INTEGER, event_id TEXT, mode TEXT, model TEXT, "
-                "choice TEXT, engine_first TEXT, confidence TEXT, reason TEXT, basis TEXT, had_stats INTEGER, had_web INTEGER, "
-                "choice_label TEXT, first_label TEXT, task TEXT)")
+LOG_COLS = {"ts": "INTEGER", "event_id": "TEXT", "mode": "TEXT", "model": "TEXT", "choice": "TEXT", "engine_first": "TEXT", "confidence": "TEXT", "reason": "TEXT",
+            "basis": "TEXT", "had_stats": "INTEGER", "had_web": "INTEGER", "choice_label": "TEXT", "first_label": "TEXT", "task": "TEXT",
+            "choice_odds": "REAL", "first_odds": "REAL", "choice_prob": "REAL", "first_prob": "REAL"}
+
+
+def _log(con, game, mode, model, v, first=None, task="pick"):
+    """Write down what the AI chose beside what the program would have chosen, each with its odds and chance."""
+    con.execute(f"CREATE TABLE IF NOT EXISTS llm_log({', '.join(f'{k} {t}' for k, t in LOG_COLS.items())})")
+    have = {r["name"] for r in con.execute("PRAGMA table_info(llm_log)")}
+    for k, t in LOG_COLS.items():
+        if k not in have:
+            con.execute(f"ALTER TABLE llm_log ADD COLUMN {k} {t}")
     opts = game.get("options") or []
-    pick = opts[v["choice"]]["say"] if v["choice"] is not None else "PASS"
-    chosen = opts[v["choice"]].get("label") if v["choice"] is not None else None
-    con.execute("INSERT INTO llm_log VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (int(time.time()), str(game["id"]).split("#")[0], mode, model, pick, opts[0]["say"] if opts else "",
-                 v["confidence"], v["reason"], game.get("basis"), int(bool((game.get("stats") or {}).get("found"))),
-                 0, chosen, opts[0].get("label") if opts else None, task))
+    top, got = opts[0] if opts else {}, opts[v["choice"]] if v["choice"] is not None else {}
+    say = lambda o: o.get("bet") or o.get("say") or ""
+    row = {"ts": int(time.time()), "event_id": str(game["id"]).split("#")[0], "mode": mode, "model": model, "choice": say(got) if got else "PASS", "engine_first": say(top),
+           "confidence": v["confidence"], "reason": v["reason"], "basis": game.get("basis"), "had_stats": int(bool((game.get("stats") or {}).get("found"))), "had_web": 0,
+           "choice_label": got.get("label"), "first_label": top.get("label"), "task": task, "choice_odds": got.get("odds"), "first_odds": top.get("odds"),
+           "choice_prob": _chance(got) if got else None, "first_prob": _chance(top) if top else None}
+    con.execute(f"INSERT INTO llm_log({', '.join(row)}) VALUES({','.join('?' * len(row))})", list(row.values()))
+
+
+def messages(games, mode, task):
+    """What is sent: the instructions, then the sheets. The bet's internal name stays here."""
+    numbered = [{**{k: v for k, v in g.items() if k != "kickoff"},
+                 "options": [{"option": n + 1, **{k: v for k, v in o.items() if k != "label"}} for n, o in enumerate(g["options"])]} for g in games]
+    return [{"role": "system", "content": system_prompt(task)},
+            {"role": "user", "content": json.dumps({"mode": mode, "games": numbered}, ensure_ascii=False, separators=(",", ":"))}]
 
 
 def _key(game, mode, model, task="pick"):
@@ -261,7 +337,7 @@ def _never_raise(empty):
                 return fn(*a, **k)
             except Exception:
                 logging.getLogger("codematch").exception("Groq layer failed in %s", fn.__name__)
-                return empty(), "Groq could not be used just now, so the built-in rules chose."
+                return empty(), "Groq could not be used just now."
         return wrapper
     return deco
 
@@ -291,39 +367,37 @@ def judge(con, games, mode, task="pick", final=False):
     got_before = len(out)
     for i in range(0, len(todo), BATCH):
         chunk = todo[i:i + BATCH]
-        numbered = [{**g, "options": [{"option": n + 1, **o} for n, o in enumerate(g["options"])]} for g in chunk]
-        msg = [{"role": "system", "content": system_prompt(task)},
-               {"role": "user", "content": json.dumps({"mode": mode, "games": numbered}, ensure_ascii=False)}]
+        msg = messages(chunk, mode, task)
         try:
             reply = json.loads(_call(cfg, msg))
         except LLMError as e:
             if e.wait:
                 _pause(con, e.wait)
-                note = _paused_note(con) or f"{e}, so the built-in rules chose."
+                note = _paused_note(con) or f"{e}."
             else:
-                note = f"{e}, so the built-in rules chose."
+                note = f"{e}."
             break
         except ValueError:
-            note = "Groq's reply could not be read, so the built-in rules chose."
+            note = "Groq's reply could not be read."
             break
         listed = reply.get("games") if isinstance(reply, dict) else reply      # a bare list of verdicts is fine too
         by_id = {str(x.get("id")): x for x in (listed if isinstance(listed, list) else []) if isinstance(x, dict)}
         if not by_id:
-            note = "Groq's reply had no usable answers, so the built-in rules chose."
+            note = "Groq's reply had no usable answers."
             break
         chunk_verdicts = {}
         for g in chunk:
             v = _clean(by_id.get(str(g["id"])), len(g["options"]))
             raw, v = v, _trust_rules(v, g, mode) if v else None
             if v is None and raw is not None and final:
-                v = {"choice": 0, "confidence": "low", "reason": "The supervisor was unsure but named no warning, so the program's pick stands."}
+                v = {"choice": 0, "confidence": "low", "reason": "The AI gave no reason that stands on the facts, so the system's own pick stays."}
             if v is not None:
                 chunk_verdicts[g["id"]] = (g, v)
         passes = [i for i, (g, v) in chunk_verdicts.items() if v["choice"] is None]
         if len(chunk) >= 4 and len(passes) * 2 > len(chunk):
             for i in passes:                       # leaving out most of a batch is not trusted; the rules choose instead
                 del chunk_verdicts[i]
-            note = "Groq left out most of the games in one batch, which is not trusted, so the built-in rules chose for those."
+            note = "Groq left out most of the games in one batch, which is not trusted, so those are asked again."
         for i, (g, v) in chunk_verdicts.items():
             out[i] = v                              # the verdict is used even if saving it fails below
             try:
@@ -340,12 +414,6 @@ def judge(con, games, mode, task="pick", final=False):
         decided = len(out) - got_before
         activity.finish(con, aid, "error" if (note and not decided) else "done",
                         f"{decided} decided" + (f". {note}" if note else ""))
-    try:                                         # the other reviewers vote; any trouble leaves Groq's verdicts as they are
-        from . import council
-        out, cnote = council.apply(con, games, mode, out, task)
-        note = note or cnote
-    except Exception:
-        logging.getLogger("codematch").exception("Council failed")
     return out, note
 
 

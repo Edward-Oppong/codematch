@@ -17,7 +17,7 @@
   <span class="cm-status muted small" aria-live="polite"></span>
 </div>
 {% endif %}
-{% if ai_state == 'error' %}<p class="card warn">Groq could not review this code ({{ ai_note or 'no answer' }}), so no leg is marked as reviewed.</p>
+{% if ai_state == 'error' %}<p class="card warn">The AI could not review this code ({{ ai_note or 'no answer' }}), so no leg is marked as reviewed.</p>
 {% elif ai_note %}<p class="muted small">{{ ai_note }}</p>{% endif %}
 {% if pairs %}
 <section class="card {{ 'warn' if pairs|selectattr('kind', 'equalto', 'opposite')|list else '' }}" aria-label="Overlapping picks">
@@ -36,7 +36,7 @@
       <header><b>{{ r.leg.match }}</b><span class="muted small">{{ r.leg.start_ms|kickoff }}</span></header>
       <p class="say">{{ r.say }}{% if r.weak %} <span class="tag warn">Weakest pick</span>{% endif %}</p>
       <p class="line">Odds {{ '%.2f'|format(r.leg.odds) }} · wins {{ r.leg.prob|pct if r.leg.prob else 'unknown' }}</p>
-      {% if r.ai %}<p class="ai{{ ' flag' if r.ai.flag }}"><b>{% if r.ai.unreviewed %}Not reviewed by Groq{% elif r.ai.flag %}Groq says leave it out{% else %}Groq says {{ r.ai.says }}{% endif %}</b>{% if r.ai.reason %}: {{ r.ai.reason }}{% endif %}</p>{% endif %}
+      {% if r.ai %}<p class="ai{{ ' flag' if r.ai.flag }}"><b>{% if r.ai.unreviewed %}Not reviewed by the AI{% elif r.ai.flag %}The AI would leave it out{% else %}The AI says {{ r.ai.says }}{% endif %}</b>{% if r.ai.reason %}: {{ r.ai.reason }}{% endif %}</p>{% endif %}
       {% if r.say_new %}<p class="why">Safer: <b>{{ r.say_new }}</b> at {{ '%.2f'|format(r.new.odds) }}, wins {{ r.new.prob|pct }}</p>{% endif %}
       {% if r.twin %}<p class="why"><b>Same bet, better odds:</b> SportyBet also sells it as "{{ r.twin.label }}" at {{ '%.2f'|format(r.twin.odds) }} instead of {{ '%.2f'|format(r.twin.was) }}. It wins on exactly the same results, so the new code uses that one.</p>{% endif %}
       {% if r.started %}<p class="watch">This game has started.</p>{% endif %}

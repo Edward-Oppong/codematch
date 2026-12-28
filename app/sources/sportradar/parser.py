@@ -58,6 +58,7 @@ def classify(obj: dict) -> str | None:
             ("stats_season_tables", "standings"),
             ("stats_season_uniqueteamstats", "season_uniqueteamstats"),
             ("stats_season_overunder", "season_overunder"),
+            ("stats_season_fixtures", "season_fixtures"),
             ("stats_season_topgoals", "season_topgoals"),
             ("stats_season_teamdisciplinary", "team_disciplinary"),
             ("stats_season_teamscoringconceding", "team_scoringconceding"),
@@ -85,6 +86,7 @@ def classify(obj: dict) -> str | None:
             ("stats_season_tables", "standings"),
             ("stats_season_uniqueteamstats", "season_uniqueteamstats"),
             ("stats_season_overunder", "season_overunder"),
+            ("stats_season_fixtures", "season_fixtures"),
             ("stats_season_topgoals", "season_topgoals"),
             ("stats_season_teamdisciplinary", "team_disciplinary"),
             ("stats_season_teamscoringconceding", "team_scoringconceding"),
@@ -240,6 +242,35 @@ def _ft_goals(match: dict, is_home: bool) -> tuple[int, int]:
     return (h, a) if is_home else (a, h)
 
 
+def _periods(m: dict, is_home: bool) -> dict:
+    """{'p1': [scored, conceded], ...} of one match from this team's side, halves in football and quarters in basketball."""
+    out = {}
+    for k, v in _d(m.get("periods")).items():
+        h, a = _d(v).get("home"), _d(v).get("away")
+        if re.fullmatch(r"p\d", str(k)) and isinstance(h, int) and isinstance(a, int):
+            out[k] = [h, a] if is_home else [a, h]
+    return out
+
+
+def parse_season_fixtures(obj: dict) -> dict | None:
+    """Every finished match of a season: {season_id, sport_id, matches: [(time, home id, away id, home score, away score)]}."""
+    docs = _docs(obj)
+    data = _d(docs[0].get("data")) if docs else {}
+    got = data.get("matches")
+    got = list(got.values()) if isinstance(got, dict) else got if isinstance(got, list) else []
+    out, sid, sport = [], None, None
+    tail = re.search(r"stats_season_fixtures/(\d+)", str(obj.get("queryUrl") or ""))
+    for m in got:
+        m = _d(m)
+        teams, res = _d(m.get("teams")), _d(m.get("result"))
+        h, a = _team_number(_d(teams.get("home"))), _team_number(_d(teams.get("away")))
+        sid, sport = sid or m.get("_seasonid"), sport or m.get("_sid")
+        if h and a and isinstance(res.get("home"), int) and isinstance(res.get("away"), int):
+            out.append((_d(m.get("time")).get("uts") or 0, h, a, res["home"], res["away"]))
+    sid = tail.group(1) if tail else sid
+    return {"season_id": str(sid), "sport_id": f"sr:sport:{int(sport or 1)}", "matches": out} if sid and out else None
+
+
 def parse_team_lastx(obj: dict) -> dict | None:
     """
     Returns a parsed summary suitable for upsert into `team_form_cache`:
@@ -323,6 +354,7 @@ def parse_team_lastx(obj: dict) -> dict | None:
                 "result": outcome,
                 "tournament": match_tournament,
                 "is_friendly": is_friendly,
+                "periods": _periods(m, is_home),
             })
         except (KeyError, TypeError, ValueError, AttributeError):
             continue

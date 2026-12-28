@@ -346,6 +346,14 @@ def _handle_sportradar_inner(con, obj: dict, sr_kind: str):
                 )
             con.commit()
             return "sportradar_overunder", [(True, f"Sportradar season O/U splits: {len(parsed['teams'])} teams saved")]
+        if sr_kind == "season_fixtures":
+            parsed = sr_parser.parse_season_fixtures(obj)
+            if not parsed:
+                return "sportradar_results", [(False, "Could not parse Sportradar stats_season_fixtures")]
+            from ...analysis import strength
+            n = strength.save(con, parsed["season_id"], parsed["matches"], parsed["sport_id"] == "sr:sport:2")
+            con.commit()
+            return "sportradar_results", [(True, f"Sportradar season results: {len(parsed['matches'])} games, strength of {n} teams saved")]
         if sr_kind == "season_topgoals":
             parsed = sr_parser.parse_season_topgoals(obj)
             if not parsed:

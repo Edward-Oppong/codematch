@@ -54,6 +54,7 @@
 <p>On {{ scorecard.n }} settled decision{{ 's' if scorecard.n != 1 }}: Groq agreed with the program's first pick {{ scorecard.agreed_won + scorecard.agreed_lost }} times
 ({{ scorecard.agreed_won }} won). It left out {{ scorecard.pass_right + scorecard.pass_missed }} games: {{ scorecard.pass_right }} would have lost, {{ scorecard.pass_missed }} would have won.
 It swapped {{ scorecard.swap_right + scorecard.swap_wrong + scorecard.swap_same }} picks: {{ scorecard.swap_right }} swaps turned out better, {{ scorecard.swap_wrong }} worse.</p>
+{% if scorecard.back %}<p>For every 100 staked, the system's first picks gave back <b>{{ scorecard.back.system }}</b> on {{ scorecard.back.games }} games{% if scorecard.back.ai is not none %} and the AI's choices <b>{{ scorecard.back.ai }}</b> on {{ scorecard.back.ai_games }}{% endif %}.</p>{% endif %}
 {% if scorecard.n < 30 %}<p class="muted small">Under 30 settled decisions says little. Keep going before trusting either side.</p>{% endif %}
 {% else %}<p class="muted">Nothing to score yet. Once games Groq reviewed have final scores, this shows whether Groq beats the plain rules.</p>{% endif %}
 <h2>Your money</h2>

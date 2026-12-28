@@ -10,7 +10,7 @@
   const ago = ts => { const s = Math.max(0, Math.round(Date.now() / 1000 - ts)); return s < 60 ? "just now" : s < 3600 ? Math.round(s / 60) + " min ago" : Math.round(s / 3600) + " h ago"; };
   let timer = null;
   function paint(d) {
-    const g = document.getElementById("act-groq"); g.replaceChildren(el("h4", null, "Groq supervisor"));
+    const g = document.getElementById("act-groq"); g.replaceChildren(el("h4", null, "The AI (Groq)"));
     const gs = d.groq.state === "on" ? "On" + (d.groq.strict ? ", strict" : "") : d.groq.state === "paused" ? "Paused" : "No key saved";
     g.append(el("div", null, gs + (d.groq.state === "on" ? " · " + d.groq.model : "")));
     if (d.groq.paused_until) { const t = new Date(d.groq.paused_until * 1000); g.append(el("small", "muted", "Free limit used up. Resting until " + t.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}) + "; the built-in rules choose meanwhile.")); }
