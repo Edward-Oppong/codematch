@@ -50,7 +50,7 @@ def page(games, total):
 def click(client, con, job, answer):
     """Press CodeMatch on SportyBet: every request of the job is answered, those it brings too."""
     k = bridge.key(con)
-    todo = list(client.get(f"/bridge/job?v=8&k={k}", headers=SB).get_json()["requests"])
+    todo = list(client.get(f"/bridge/job?v=9&k={k}", headers=SB).get_json()["requests"])
     asked = []
     while todo:
         q = todo.pop(0)
@@ -125,8 +125,8 @@ def dmy(ms):
     return time.strftime("%d/%m/%Y", time.gmtime(ms / 1000))
 
 
-def fetch(client, tids, start, end=None, sport="fb"):
-    return client.post("/bridge/fetch-leagues", data={"sport": sport, "from": dmy(start), "to": dmy(end or start), "tid": tids}, headers=HERE)
+def fetch(client, tids, start, end=None, sport="fb", ask=False):
+    return client.post("/bridge/fetch-leagues", data={**({} if ask else {"all": "1"}), "sport": sport, "from": dmy(start), "to": dmy(end or start), "tid": tids}, headers=HERE)
 
 
 def info(mid, home, away, **cover):
@@ -159,7 +159,7 @@ def calendar(con, *events, league="sr:tournament:17"):
 def test_ticked_leagues_bring_markets_then_stats_only_for_fair_games(client, con, arsenal):
     ev = future(arsenal, 30)
     calendar(con, listed(ev, 1), listed(ev, 2))
-    client.get(f"/bridge/job?v=8&k={bridge.key(con)}&srt={TOK}&srb=https://widgets.fn.sportradar.com/common/en/Etc:UTC/gismo", headers=SB)
+    client.get(f"/bridge/job?v=9&k={bridge.key(con)}&srt={TOK}&srb=https://widgets.fn.sportradar.com/common/en/Etc:UTC/gismo", headers=SB)
     r = fetch(client, ["sr:tournament:17"], ev["estimateStartTime"]).get_json()
     assert r["n"] == 2 and not r["need_pass"] and r["url"] is None
     games = {"1": {**ev, "eventId": "sr:match:1"}, "2": {**dear(ev), "eventId": "sr:match:2"}}
@@ -181,7 +181,7 @@ def test_ticked_leagues_bring_markets_then_stats_only_for_fair_games(client, con
 def test_what_sportradar_does_not_cover_is_not_asked_for(client, con, arsenal):
     ev = {**future(arsenal, 30), "eventId": "sr:match:1"}
     calendar(con, listed(ev, 1))
-    client.get(f"/bridge/job?v=8&k={bridge.key(con)}&srt={TOK}", headers=SB)
+    client.get(f"/bridge/job?v=9&k={bridge.key(con)}&srt={TOK}", headers=SB)
     r = fetch(client, ["sr:tournament:17"], ev["estimateStartTime"]).get_json()
     no = info(1, 42, 34, headtohead=False, lineups=False, disciplinary=False, leaguetable=True, overunder=False, topgoals=False)
     asked, _ = click(client, con, r["id"], lambda u: {"bizCode": 10000, "data": ev} if "factsCenter" in u else no if "match_info" in u else None)
@@ -193,13 +193,13 @@ def test_what_sportradar_does_not_cover_is_not_asked_for(client, con, arsenal):
 def test_the_pass_is_kept_with_its_address_until_it_runs_out(client, con):
     k, base = bridge.key(con), "https://widgets.fn.sportradar.com/common/en/Etc:UTC/gismo"
     long = f"exp={int(time.time()) + 90000}~hmac=abc"
-    client.get("/bridge/job", query_string={"v": "8", "k": k, "srt": long, "srb": base}, headers=SB)
-    got = client.get(f"/bridge/job?v=8&k={k}", headers=SB).get_json()
+    client.get("/bridge/job", query_string={"v": "9", "k": k, "srt": long, "srb": base}, headers=SB)
+    got = client.get(f"/bridge/job?v=9&k={k}", headers=SB).get_json()
     assert got["sr_token"] == long and got["sr_base"] == base and bridge.stats_pass_until(con) - time.time() > 86400
-    client.get("/bridge/job", query_string={"v": "8", "k": k, "srt": long, "srb": "https://evil.example/gismo"}, headers=SB)
-    assert client.get(f"/bridge/job?v=8&k={k}", headers=SB).get_json()["sr_base"] == base           # only Sportradar's own addresses
+    client.get("/bridge/job", query_string={"v": "9", "k": k, "srt": long, "srb": "https://evil.example/gismo"}, headers=SB)
+    assert client.get(f"/bridge/job?v=9&k={k}", headers=SB).get_json()["sr_base"] == base           # only Sportradar's own addresses
     client.post(f"/bridge/import?badpass=1&k={k}", data="", headers=SB)
-    assert client.get(f"/bridge/job?v=8&k={k}", headers=SB).get_json()["sr_token"] == ""
+    assert client.get(f"/bridge/job?v=9&k={k}", headers=SB).get_json()["sr_token"] == ""
 
 
 def test_without_a_pass_a_match_page_opens_and_the_markets_still_come(client, con, arsenal):
@@ -207,7 +207,7 @@ def test_without_a_pass_a_match_page_opens_and_the_markets_still_come(client, co
     calendar(con, listed(ev, 1, 1300), {**listed(ev, 2, 4), "homeTeamName": "Tiny"})
     r = fetch(client, ["sr:tournament:17"], ev["estimateStartTime"]).get_json()
     assert r["need_pass"] and r["url"].endswith("/Arsenal_vs_Leeds_United/sr:match:1")               # the biggest game, not the first
-    j = client.get(f"/bridge/job?v=8&k={bridge.key(con)}", headers=SB).get_json()
+    j = client.get(f"/bridge/job?v=9&k={bridge.key(con)}", headers=SB).get_json()
     assert j["want_stats"] and len(j["requests"]) == 2
     bridge._save(con, {**bridge._job(con), "status": "waiting"})
     _, s = click(client, con, r["id"], lambda u: {"bizCode": 10000, "data": ev} if u.endswith("A1") else None)
@@ -243,6 +243,7 @@ def test_a_fetch_from_the_basketball_leagues_page_brings_markets_and_stats_too(c
     importer.import_text(con, json.dumps(league))
     html = client.get("/quick?sport=bb&step=2").get_data(as_text=True)
     assert "game ready" not in html and "short list of markets only" in html                         # a list with 100 rows is still only the list
+    store.save_settings(con, pick_all=True)
     r = client.post("/basketball/queue", data={"tid": "sr:tournament:132", "other_opt": "1"}, headers=HERE).get_json()
     assert r["need_pass"] and "/basketball/" in r["url"] and r["url"].endswith(ev["eventId"])
     asked, s = click(client, con, r["id"], lambda u: {"bizCode": 10000, "data": ev} if "factsCenter/event?" in u else league if "pcEvents" in u else None)

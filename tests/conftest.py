@@ -64,6 +64,13 @@ def _prices_only_games_allowed(request):
         con.close()
 
 
+@pytest.fixture(autouse=True)
+def _one_layer_at_a_time(request, monkeypatch):
+    """The strong pick rules sit on top of every layer. Tests of one layer run without them; tests marked strong run the page as the app does."""
+    from app.analysis import today
+    monkeypatch.setattr(today, "STRONG", "strong" in request.keywords)
+
+
 @pytest.fixture
 def client(app):
     return app.test_client()
@@ -78,3 +85,4 @@ def upload(client, text, name="data.json"):
 
 def pytest_configure(config):
     config.addinivalue_line("markers", "stats_required: run with the 'only pick games that have stats' rule on")
+    config.addinivalue_line("markers", "strong: run with the strong pick rules on, as in the app")

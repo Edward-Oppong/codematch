@@ -44,7 +44,8 @@
     <div class="flow-go"><button type="button" data-cm-queue="{{ url_for('bridge.fetch_leagues') }}" data-label="Games of the ticked leagues" id="get-ticked">Fetch with the CodeMatch button</button>
       <span class="muted small" id="flow-count" aria-live="polite"></span>
       <span class="cm-status muted small" aria-live="polite"></span></div>
-    <p class="small muted">One click brings every market of these games. Games with no fair price are set aside, and the stats come for the rest.</p>
+    <p class="small muted">One click brings every market of these games. Games with no fair price are set aside, then you choose which of the rest get their stats.</p>
+    <label class="small"><input type="checkbox" name="all" value="1"{{ ' checked' if pick_all }}> Don't ask me, use all of them</label>
     {% if board.saved %}<details class="small"><summary>Games already in ({{ board.saved }})</summary><ul class="plain flow-list">{% for d in board.days %}{% for l in d.leagues %}{% for g in l.games if g.state != 'listed' %}<li><b>{{ g.name }}</b> <small class="muted">{{ l.category }}{{ ', ' if l.category }}{{ l.name }} · {{ g.start_ms|kickoff('%d/%m/%Y %H:%M') }} · <span class="{{ 'good' if g.state == 'in' }}">{{ g.words }}</span></small></li>{% endfor %}{% endfor %}{% endfor %}</ul></details>{% endif %}
     <details class="small"><summary>A game has no stats?</summary>
     <p><button type="submit" formaction="{{ url_for('simple.ai_lookup') }}" class="secondary">Let the AI look up those games online instead</button></p>
@@ -53,8 +54,30 @@
   {% else %}<p class="muted">Get the games first.</p>{% endif %}
 </details>
 
+{% if listing %}
+<details class="card flow{{ ' now' if step == 'choose' }}{{ ' done' if step != 'choose' }}" id="choose"{{ ' open' if step == 'choose' }}>
+  <summary><span class="n">{{ '3' if step == 'choose' else '✓' }}</span> <b>Choose your games</b>
+    <span class="muted small">{{ listing|length }} game{{ 's' if listing|length != 1 }} with a fair price, {{ n_ticked }} ticked</span></summary>
+  <form class="fetch" id="choose-form" onsubmit="return false">
+    <input type="hidden" name="sport" value="{{ sport }}">
+    <div class="flow-go"><button type="button" id="get-stats" data-cm-queue="{{ url_for('bridge.choose_games') }}" data-label="Stats for the chosen games">Get stats for {{ n_ticked }} game{{ 's' if n_ticked != 1 }}</button>
+      <button type="button" class="secondary small" data-all="1">Tick all</button> <button type="button" class="secondary small" data-all="">Untick all</button>
+      <span class="muted small" id="choose-live" aria-live="polite"></span><span class="cm-status muted small" aria-live="polite"></span></div>
+    <p class="small muted">Cheapest first. Cost is what the bet loses on average for every 100 staked. This is only the best price so far, not the final pick.</p>
+    {% for sys, title in [(true, ''), (false, 'Only for when you choose the market yourself (cost 3 to 5)')] %}{% set part = listing|selectattr('system', 'equalto', sys)|list %}{% if part %}
+    {% if title %}<h4 class="group">{{ title }}</h4>{% endif %}
+    <ul class="plain choose-list">{% for g in part %}<li><label><input type="checkbox" name="eid" value="{{ g.eid }}"{{ ' checked' if g.tick }}>
+      <span class="who"><b>{{ g.name }}</b><small class="muted">{{ g.league }} · {{ g.start_ms|kickoff('%d/%m/%Y %H:%M') }}</small></span>
+      <span class="what">{{ g.say }} <b>{{ '%.2f'|format(g.odds) }}</b></span>
+      <small class="nums">{{ g.prob|pct }} chance · cost {{ '%.1f'|format(g.cost) }} · <span class="{{ 'good' if g.stats == 'Available' }}">stats: {{ g.stats }}</span></small></label></li>{% endfor %}</ul>{% endif %}{% endfor %}
+  </form>
+</details>
+{% endif %}
+
 <section class="card flow{{ ' now' if step == 3 }}">
-  <h3><span class="n">3</span> Your picks</h3>
+  <h3><span class="n">{{ 4 if listing else 3 }}</span> Your picks</h3>
+  {% if strong and n_checked %}<p class="small" id="checked-line"><b>{{ n_checked }} game{{ 's' if n_checked != 1 }} checked, {{ cards|length }} strong pick{{ 's' if cards|length != 1 }}.</b> <span class="muted">A strong pick costs at most {{ '%g'|format(max_cost) }} per 100 staked, and the season stats don't point against it.</span></p>{% endif %}
+  {% if strong and n_nostats %}<p class="small muted">{{ n_nostats }} chosen game{{ 's' if n_nostats != 1 }} still wait{{ 's' if n_nostats == 1 }} for stats. Open Choose your games and get them.</p>{% endif %}
   <form method="get" class="pick-filters" id="pick-filters">
     <input type="hidden" name="f" value="1"><input type="hidden" name="sport" value="{{ sport }}">
     <label>Show first <select name="mode">{% for v, t in modes.items() %}<option value="{{ v }}"{{ ' selected' if v == mode }}>{{ t }}</option>{% endfor %}</select></label>
@@ -128,6 +151,8 @@
   {% elif undecided %}
   {% elif not board.saved and not n_games %}<p class="muted">Your picks appear here after steps 1 and 2.</p>
   {% elif passed %}<p><b>The supervisors left out every pick inside your filters.</b> Their reasons are below. Widen the filters to give them more to choose from.</p>
+  {% elif strong and not n_games %}<p><b>No chosen games in these days.</b> Fetch your leagues in step 2, then choose your games. The picks come from those.</p>
+  {% elif strong and n_checked %}<p><b>No strong pick inside your filters.</b> {% if not f.fam %}Try a wider range of odds, or choose a market: then up to 5 per 100 is allowed.{% else %}Try a wider range of odds or another market.{% endif %} Weaker picks are never used to fill the page.</p>
   {% elif not n_games %}<p><b>No games in the time you chose.</b> Choose more days.</p>
   {% elif not cover_n %}<p><b>These games are still waiting for stats.</b> Get them in step 2, then the picks appear here.</p>
   {% elif refused[0] %}<p><b>Nothing worth showing inside your filters.</b> {{ refused[0] }} price{{ 's' if refused[0] != 1 }} fit, but the safety check refused {{ 'them all' if refused[0] != 1 else 'it' }}{% if refused[1] > 4 %}: even the cheapest costs about {{ '%.0f'|format(refused[1]) }} for every 100 staked{% else %}, because of warnings on the pick or its price{% endif %}. Stats for more games can change that, or try another market or a wider range of odds. <a href="{{ url_for('simple.today_page', sport=sport, mode='value', f=1, days='3') }}">Clear filters</a></p>
@@ -136,6 +161,23 @@
     {% for p in passed %}<p>{{ p.match }}: {{ p.reason or 'no reason given' }}</p>{% endfor %}</details>{% endif %}
   {% if ai_note and not undecided %}<p class="muted small">{{ ai_note }}</p>{% endif %}
 </section>
+<script>
+(function () {
+  const f = document.getElementById("choose-form"); if (!f) return;
+  const btn = document.getElementById("get-stats"), note = document.getElementById("choose-live"), boxes = [...f.querySelectorAll("input[name=eid]")];
+  const draw = () => { const n = boxes.filter(b => b.checked).length; btn.textContent = "Get stats for " + n + " game" + (n === 1 ? "" : "s"); };
+  f.addEventListener("change", draw);
+  f.addEventListener("click", e => { const b = e.target.closest("[data-all]"); if (b) { boxes.forEach(x => { x.checked = !!b.dataset.all; }); draw(); } });
+  const look = async () => {
+    if (btn.disabled) return;                          // the fetch is on: its own messages show from here
+    let s = {}; try { s = await (await fetch("{{ url_for('bridge.status') }}")).json(); } catch (e) {}
+    btn.dataset.live = s.live ? "1" : "";
+    note.textContent = s.live ? "The SportyBet tab is still open and waiting, so no more CodeMatch clicks are needed." : "This opens SportyBet for one more CodeMatch click.";
+    setTimeout(look, 4000);
+  };
+  draw(); look();
+})();
+</script>
 <script>
 (function () {
   const f = document.getElementById("flow-games"); if (!f) return;

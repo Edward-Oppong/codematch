@@ -233,7 +233,6 @@ Value Singles starts from SportyBet's own list of upcoming games (`fixtures.py`,
 counted (`store.FULL_SHARE`) is not called full.
 The league pages use the same path (`bridge.whole_games`): their lists are followed by every market of the games of the next 7 days, the price
 check and the stats. Only a game whose own page was fetched counts as ready. A click with an old bookmark is recorded (`old_button`) and named.
-Still to come: no pick from a game that is not full.
 
 ## Codes and the supervisor (v55)
 A pick a supervisor kept on a page is remembered for 6 hours (`supervisor.remember_approved`), so making a code from it asks nothing again,
@@ -246,3 +245,13 @@ The button finds the pass in the page's own Sportradar requests. On a match page
 with the address it came from (`sr_token.base`; only Sportradar's two addresses are accepted), and the button sends every stats request to
 that address. A refused pass is dropped (`/bridge/import?badpass=1`) and the button gets a new one if it is on a match page.
 `store.save_event` takes the write turn first (`BEGIN IMMEDIATE`): four games are saved at once, and a late write used to fail as "locked".
+
+## Choosing the games, and the strong pick rules (v56)
+The league fetch stops after the odds. `price.worth_a_look` keeps games with an option at 5 per 100 or less (`fair:<match>`), `match_info` says whether
+Sportradar has stats, and `chosen.listing` shows them, cheapest first. Ticked by default: cost 3 or less and stats not "None".
+The button (v9) stays on the SportyBet tab and asks `/bridge/wait` until `POST /bridge/choose-games` answers. Each question is held open for 10 seconds on
+the server, because Chrome slows timers in a hidden tab. A tab not heard from for 20 seconds counts as closed (`_listening`), and stats handed to a tab that
+closed are kept for the next click (`_lost`). "Don't ask me" (`pick_all`) goes straight on with every fairly priced game.
+`today.games_with_candidates` applies the rules (`STRONG`): the game was chosen, every market of it is in, its stats are in (or it was chosen knowing there
+are none), the option costs at most 3 per 100, or 5 when a market filter is set (`price.limit`), and the season stats do not take more than 3 points off the
+price's own return. Only these games reach the supervisors. Tests of single layers run with `STRONG` off; `tests/test_strong_picks.py` runs with it on.

@@ -1,9 +1,10 @@
 """One suggestion per game for the Today and Build pages, chosen the same way on both."""
 import time
 
-from . import calibrate, features, gate, reasoning, settle
-from .. import store
+from . import calibrate, features, gate, price, reasoning, settle
+from .. import chosen, store
 
+STRONG = True     # the strong pick rules below. Older tests that check one layer alone switch them off.
 MODES = {"safe": "Highest chance", "value": "Best value", "pays": "Pays more"}
 BIG_EDGE = 0.08  # an edge above this is more often our own mistake than SportyBet's, so more than this earns no extra rank
 
@@ -62,15 +63,24 @@ def one_of_each_bet(cands):
     return list(best.values())
 
 
-def games_with_candidates(con, sport, start_ms, end_ms, cal_adj=None, limit=80, families=None, tids=None):
+def games_with_candidates(con, sport, start_ms, end_ms, cal_adj=None, limit=80, families=None, tids=None, max_cost=price.SYSTEM_LIMIT):
     """[(game row, [candidate, ...])] for games that haven't started. Picks the engine marks AVOID or CAUTION are
-    left out. 'prob' is SportyBet's own chance; the engine's adjusted figure is kept as 'adjusted'."""
+    left out. 'prob' is SportyBet's own chance; the engine's adjusted figure is kept as 'adjusted'.
+
+    The strong pick rules (STRONG): the person chose the game, every market of it is in, its stats are in (unless it was chosen
+    knowing there are none), the option costs at most max_cost per 100 staked, and the season stats do not point against it.
+    Fitting the filters is checked in choice.py; news and the final yes belong to the supervisors."""
     is_bb = sport == "bb"
     sport_id = "sr:sport:2" if is_bb else "sr:sport:1"
     imported = {l["tournament_id"] for l in store.imported_leagues(con, sport_id=sport_id)}
     wanted = (imported & set(tids)) if tids else imported
     games = store.list_events(con, start_ms, end_ms, sorted(wanted or imported) or None, sport_id=sport_id)
     blocked = store.banned_ids(con) | store.ensure_picks(con, [g["event_id"] for g in games])
+    marks, full = {}, set()
+    if STRONG:
+        marks = {k: m for k, m in chosen.all_marks(con).items() if not m["no"]}
+        full = {r["event_id"] for r in con.execute("SELECT event_id FROM events WHERE full_at IS NOT NULL")}
+        games = [g for g in games if g["event_id"] in full and g["event_id"].split(":")[-1] in marks]
     games = reasoning.dedupe_by_game([g for g in games if g["event_id"] not in blocked])[:limit]
     ids = [g["event_id"] for g in games]
     # only picks a final score can settle, so the track record covers everything suggested
@@ -91,8 +101,12 @@ def games_with_candidates(con, sport, start_ms, end_ms, cal_adj=None, limit=80, 
             cal_adj=cal_adj, event_id=eid, tournament=g.get("tournament"))
         cands, held, refused = [], {}, []
         now = int(time.time() * 1000)
-        ai_only = False
-        if need_stats and not any(r.get("basis") == "prices and stats" for r in mr["by_label"].values()):
+        ai_only, dear, against = False, 0, 0
+        if STRONG and not any(r.get("basis") == "prices and stats" for r in mr["by_label"].values()):
+            if not marks[eid.split(":")[-1]]["nostats"] and stats_state(con, g)[0] != "found" and not ai_allowed(con, eid):
+                out.append(({**g, "held": {}, "waiting_stats": True}, []))
+                continue
+        elif need_stats and not any(r.get("basis") == "prices and stats" for r in mr["by_label"].values()):
             if not ai_allowed(con, eid):
                 out.append(({**g, "held": {}, "waiting_stats": True}, []))   # no stats, so no decision yet
                 continue
@@ -101,6 +115,14 @@ def games_with_candidates(con, sport, start_ms, end_ms, cal_adj=None, limit=80, 
             r = mr["by_label"].get(label)
             if not r or v.get("cond"):
                 continue
+            cost = price.cost(v)
+            if STRONG:
+                if cost is None or cost > max_cost + 1e-9:
+                    dear += 1
+                    continue
+                if r.get("basis") == "prices and stats" and v["ret"] - (1 + r["reasoned_ev"]) > price.STATS_AGAINST:
+                    against += 1
+                    continue
             counted = v.get("family") in ("corners", "bookings")         # counted, not read off the score
             info = None if is_bb or counted else reasoning._mask_obj(label, v)
             readable = is_bb or counted or info is not None
@@ -128,10 +150,10 @@ def games_with_candidates(con, sport, start_ms, end_ms, cal_adj=None, limit=80, 
                 "odesc": v.get("odesc") or "", "adjusted": est, "rank_prob": est, "score": r["reasoned_score"],
                 "kelly": r.get("kelly_frac") or 0.0, "est_error": r.get("est_error") or 0.0,
                 "verdict": r["verdict"], "pros": r["pros"], "cons": r["cons"], "basis": r.get("basis"),
-                "move": steam.get((eid, label)), "costly": bool(why), "_bet": (info["win"], info["push"]) if info else None,
+                "move": steam.get((eid, label)), "cost": cost, "costly": bool(why), "_bet": (info["win"], info["push"]) if info else None,
                 "sel": {"eventId": eid, "marketId": v.get("mid"), "specifier": v.get("spec") or "",
                         "outcomeId": v.get("oid")}})
-        out.append(({**g, "held": held, "refused": refused, "ai_only": ai_only}, one_of_each_bet(cands)))
+        out.append(({**g, "held": held, "refused": refused, "ai_only": ai_only, "dear": dear, "against": against}, one_of_each_bet(cands)))
     return out
 
 
