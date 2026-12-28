@@ -369,9 +369,8 @@ def fetch_leagues():
     markets = list(snippets.events_snippet([(r["event_id"], f"{r['home']} v {r['away']}") for r in rows]).requests)
     job = {"id": secrets.token_hex(6), "label": f"{n} game{'s' if n != 1 else ''} from {len(tids)} league{'s' if len(tids) != 1 else ''}", "requests": markets,
            "created": int(time.time()), "status": "waiting", "received": 0, "failed": 0, "msgs": [], "n_markets": n, "price_first": True, "fair": 0, "dear": 0,
-           "sr_queued": [], "ticked": True, "choose": not request.form.get("all"), "sport": sport,
+           "sr_queued": [], "ticked": True, "sport": sport,
            "redirect_to": url_for("simple.today_page", sport=sport, step=3, date=dates.key(first, last))}
-    store.save_settings(con, pick_all=bool(request.form.get("all")))
     _start(con, job)
     notes = [f"This fetch takes the first {n} games by kick-off. Press the button again after it for the other {left}."] if left > 0 else []
     return jsonify(id=job["id"], n=n, url=page, need_pass=need_pass, notes=notes)
@@ -383,8 +382,7 @@ FOLLOW_DAYS = 7           # a league list holds games weeks ahead; only those th
 def whole_games(con, job, tids=()):
     """A fetch of league lists that goes on to every market of their games, the price check and the stats, like the ticks on Value Singles.
     Returns what the page needs to know: {need_pass, url}, the url being a match page where the button can open the stats."""
-    job.update(league_games=True, price_first=True, fair=0, dear=0, ticked=True, league_import=False,
-               choose=not store.settings(con).get("pick_all"))
+    job.update(league_games=True, price_first=True, fair=0, dear=0, ticked=True, league_import=False)
     job.setdefault("sr_queued", [])
     job.setdefault("redirect_to", url_for("simple.today_page", step=3))
     job.setdefault("sport", "bb" if "sport=bb" in job["redirect_to"] else "fb")
@@ -434,7 +432,6 @@ def _price_first(con, job_id, text):
     j = _job(con)
     if not j or j["id"] != job_id or not j.get("price_first"):
         return None
-    from .. import chosen
     from ..analysis import price
     try:
         ev = (json.loads(text, strict=False) or {}).get("data")
@@ -451,20 +448,23 @@ def _price_first(con, job_id, text):
         store.put_blob(con, f"no_price:{mid}", "meta", {"cost": best and best["cost"], "ts": int(time.time())})
         return False, []
     con.execute("DELETE FROM blobs WHERE key IN (?, ?)", (f"no_price:{mid}", f"sr_none:{mid}"))
-    chosen.set_fair(con, ev["eventId"], best)
-    if j.get("choose"):                              # the person chooses next: only ask whether there are stats at all
-        known, add = store.get_blob(con, f"sr_match:{mid}"), []
-        if not known or not known[0].get("covers"):
-            _q_sr(add, set(j.get("sr_queued") or []), f"match info: {ev.get('homeTeamName')} v {ev.get('awayTeamName')}", f"{GISMO_BASE}/match_info/{mid}")
-        return True, add
-    chosen.mark(con, ev["eventId"])
+    price.save_fair(con, mid, best)
     store.put_blob(con, f"sr_asked:{mid}", "meta", {"ts": int(time.time())})
     add, already, known = [], set(j.get("sr_queued") or []), store.get_blob(con, f"sr_match:{mid}")
     if known and isinstance(known[0], dict) and known[0].get("home"):
         _queue_from_teams(con, known[0], int(time.time()), already, add)          # both teams are known: only what is missing or a day old
     else:
         _q_sr(add, already, f"match info: {ev.get('homeTeamName')} v {ev.get('awayTeamName')}", f"{GISMO_BASE}/match_info/{mid}")
-    return True, add
+    return True, _worth_asking(con, mid, add)
+
+
+def _worth_asking(con, mid, add):
+    """All the stats for a game the system itself can pick from; only the ones that decide a pick for a game that needs a market chosen (cost 3 to 5)."""
+    from ..analysis import price
+    fair = price.fair_games(con).get(str(mid))
+    if fair and fair["cost"] > price.SYSTEM_LIMIT:
+        return [q for q in add if q["url"].split("/gismo/")[-1].split("/")[0] in CORE_STATS]
+    return add
 
 
 @bp.post("/stats-games")
@@ -622,12 +622,10 @@ def job():
     sr_token = srt or _get_sr_token(con)
     base = _sr_base(con)
     j = _job(con)
-    if j and j["status"] == "choose":                    # the odds are in and the first tab is gone: this one waits for the choice instead
-        return jsonify(id=j["id"], requests=[], sr_token=sr_token, sr_base=base, choose=True, want_stats=True)
     if (not j or j["status"] != "waiting" or time.time() - j["created"] > 3600) and sr_token:
         j = _stats_catch_up_job(con)            # stats that were skipped for lack of a pass, now that there is one
         if j:
-            return jsonify(id=j["id"], requests=j["requests"], sr_token=sr_token, sr_base=base, choose=bool(j.get("choose")),
+            return jsonify(id=j["id"], requests=j["requests"], sr_token=sr_token, sr_base=base,
                        want_stats=bool(j.get("price_first") or j.get("sr_queued")))
     if not j or j["status"] != "waiting" or time.time() - j["created"] > 3600:
         return jsonify(requests=[], sr_token=sr_token, sr_base=base,
@@ -637,7 +635,7 @@ def job():
     if outdated:
         j["old_button"] = True
     _save(con, j)
-    return jsonify(id=j["id"], requests=j["requests"], sr_token=sr_token, sr_base=base, choose=bool(j.get("choose")),
+    return jsonify(id=j["id"], requests=j["requests"], sr_token=sr_token, sr_base=base,
                        want_stats=bool(j.get("price_first") or j.get("sr_queued")))
 
 
@@ -882,7 +880,7 @@ def _sr_add_for_event(con, text, j):
             return []
         parsed["covers"] = sr_parser.covers(obj)
         _queue_from_teams(con, parsed, now, already, add)
-        return add
+        return _worth_asking(con, parsed.get("match_id"), add)
 
     # Fixtures come first. Stats are only asked for the games the person ticked (the stats-games route, whose
     # match answers are followed above), so a league or game fetch does not queue stats of its own.
@@ -965,8 +963,6 @@ def import_one():
         if checked:
             j["fair" if checked[0] else "dear"] = j.get("fair" if checked[0] else "dear", 0) + 1
             sr_add = checked[1]
-        elif j.get("choose") and not j.get("chosen"):
-            sr_add = []                          # nothing more until the person has chosen the games
         n_games = sum("/stats_match_stats/" in u for u in (j.get("sr_queued") or []))
         if n_games > BIG_FETCH or j.get("fair", 0) > BIG_LEAGUE_FETCH:                    # many games: the stats that decide a pick for all, not every extra for a few
             sr_add = [q for q in sr_add if q["url"].split("/gismo/")[-1].split("/")[0] in CORE_STATS]
@@ -1004,117 +1000,6 @@ def import_one():
     return jsonify(ok=all(ok for ok, _ in msgs), add=add, sr_token=_get_sr_token(con), sr_base=_sr_base(con))
 
 
-LISTENING = 20            # seconds without a word from the SportyBet tab before it counts as gone
-WAIT_S = 10               # how long one question from the waiting button is held open. Chrome slows timers in a hidden tab, not answers
-
-
-@bp.get("/wait")
-def wait():
-    """The button has the odds and stays on the SportyBet tab until the person has chosen their games (see choose_games)."""
-    con = get_db()
-    _from_button(con)
-    job_id, end = request.args.get("job"), time.time() + (0 if current_app.config.get("TESTING") else WAIT_S)
-
-    def heard(j):
-        go = j.pop("go", None)
-        if go is None:
-            j["status"] = "choose"
-            if fresh:
-                j["heard"] = int(time.time())
-        else:
-            j.pop("lost", None)
-            j.update(status="fetching", given=go, given_at=int(time.time()))
-        return go
-
-    fresh = True                             # only a new question proves the tab is alive, not one that is still held open
-    while True:
-        j, go = _update_job(con, job_id, heard)
-        fresh = False
-        if j is None or j.get("status") == "done":
-            return jsonify(stop=True)
-        if go is not None:
-            return jsonify(requests=go, sr_token=_get_sr_token(con), sr_base=_sr_base(con))
-        if time.time() >= end:
-            return jsonify(again=True)
-        time.sleep(0.5)
-
-
-LOST_S = 40               # the stats were handed over and nothing came back for this long: the tab was closed
-
-
-def _lost(j):
-    """The chosen games' stats went to a SportyBet tab that is gone. They are kept, so the next click of the button gets them."""
-    if not j or not j.get("chosen") or j.get("status") not in ("choose", "fetching") or j.get("sr_received") or j.get("sr_empty"):
-        return False
-    return bool(j.get("lost")) or time.time() - (j.get("given_at") or 0) > LOST_S
-
-
-def _listening(j):
-    return bool(j and j.get("status") == "choose" and time.time() - (j.get("heard") or 0) < LISTENING)
-
-
-@bp.post("/choose-games")
-def choose_games():
-    """The person ticked the games they want. Their stats are asked for now: by the button that is still waiting on the SportyBet tab, or with
-    a new click when that tab is gone. Games listed but left unticked are remembered as such and can be ticked later."""
-    _from_app()
-    from .. import chosen
-    from ..sources.sportybet.parse import match_url
-    con = get_db()
-    bb = request.form.get("sport") == "bb"
-    now, sid = int(time.time()), "sr:sport:2" if bb else "sr:sport:1"
-    games = {g["eid"]: g for g in chosen.listing(con, sid, now * 1000)}
-    want = [e for e in dict.fromkeys(request.form.getlist("eid")) if e in games]
-    if not want:
-        return jsonify(error="Tick at least one game first." if games else "These games have started or their prices are old. Fetch the leagues again."), 400
-    chosen.tidy(con)
-    for e, g in games.items():
-        chosen.mark(con, e, e in want, g["stats"] == "None")
-    add, already = [], set()
-    for e in want:
-        mid = e.split(":")[-1]
-        if games[e]["stats"] == "None":
-            continue
-        store.put_blob(con, f"sr_asked:{mid}", "meta", {"ts": now})
-        known = store.get_blob(con, f"sr_match:{mid}")
-        if known and known[0].get("home"):
-            _queue_from_teams(con, known[0], now, already, add)
-        else:
-            _q_sr(add, already, f"match info: {games[e]['name']}", f"{GISMO_BASE}/match_info/{mid}")
-    if len(want) > BIG_LEAGUE_FETCH:
-        add = [q for q in add if q["url"].split("/gismo/")[-1].split("/")[0] in CORE_STATS]
-    add, n = add[:MAX_STATS_QUEUE], len(want)
-    old = _job(con)
-    back = (old or {}).get("redirect_to") if (old or {}).get("price_first") and (old or {}).get("sport") == request.form.get("sport") else None
-    back = back or url_for("simple.today_page", sport="bb" if bb else "fb", step=3, date=_span_of([games[e]["start_ms"] for e in want]))
-
-    def go(j):
-        if not _listening(j):
-            return False
-        j.update(go=add, given_at=int(time.time()), chosen=n, sr_queued=[r["url"] for r in add], sr_received=0, sr_empty=0, redirect_to=back)
-        return True
-
-    need_pass, page = not stats_pass_until(con), None
-    if need_pass:
-        r = con.execute("SELECT event_id, home, away, category, tournament FROM events WHERE event_id=?", (want[0],)).fetchone()
-        page = match_url({"sport": {"name": "Basketball" if bb else "Football"}}, dict(r))
-    if old and _listening(old) and _update_job(con, old["id"], go)[1]:
-        return jsonify(id=old["id"], n=len(add), live=True, url=page, notes=[])
-    if not add:
-        return jsonify(ready=True, redirect_to=back)
-    job = {"id": secrets.token_hex(6), "label": f"Stats for {n} chosen game{'s' if n != 1 else ''}", "requests": add, "created": now, "status": "waiting",
-           "received": 0, "failed": 0, "msgs": [], "sr_queued": [r["url"] for r in add], "stats_job": True, "redirect_to": back}
-    _start(con, job)
-    return jsonify(id=job["id"], n=len(add), url=page, need_pass=need_pass, notes=[])
-
-
-def _span_of(starts):
-    import datetime
-    from .. import dates
-    days = [datetime.datetime.fromtimestamp(s / 1000, datetime.timezone.utc).date() for s in starts]
-    return dates.key(min(days), max(days))
-
-
 @bp.post("/done")
 def done():
     con = get_db()
@@ -1129,16 +1014,13 @@ def done():
             j["failed"] = int(failed or 0)
         except ValueError:
             pass
-        early = j.get("choose") and not j.get("chosen")         # a button that did not wait: the games can still be chosen, with one more click after
-        j["status"] = "choose" if early else "done"
+        j["status"] = "done"
         j["finished"] = int(time.time())
 
     j, _ = _update_job(con, job_id, finish)
     if j is None:
         return jsonify(summary=STOPPED)
     store.save_settings(con, bridge_used=True)
-    if j["status"] == "choose":
-        return jsonify(summary=summary(j) + " Now choose your games in CodeMatch.")
     if j.get("calendar"):
         from .. import fixtures
         fixtures.finish(con, j["calendar"])
@@ -1178,10 +1060,6 @@ def _league_summary(j):
         out += f", {asked - got} did not arrive"
     if fair + dear:
         out += f". {fair} {'have' if fair != 1 else 'has'} a fair price" + (f", {dear} cost{'s' if dear == 1 else ''} too much and {'were' if dear != 1 else 'was'} set aside" if dear else "")
-    if j.get("choose") and not j.get("chosen"):
-        return out + "."
-    if j.get("chosen"):
-        out += f". {j['chosen']} chosen"
     if j.get("sr_received"):
         out += f". {j['sr_received']} stats answers saved"
     return out + "." + (" " + (OLD_BUTTON if j.get("old_button") else STATS_SKIPPED) if stats_skipped(j) else "")
@@ -1242,10 +1120,6 @@ def status():
     want = request.args.get("job")
     if not j or (want and want not in (j["id"], j.get("after"))):
         return jsonify(status="unknown")
-    if _lost(j) and not j.get("lost"):
-        def back(x):
-            x.update(status="choose", lost=True, go=x.get("go") if x.get("go") is not None else x.get("given") or [], heard=0)
-        j = _update_job(get_db(), j["id"], back)[0] or j
     out = dict(
         status=j["status"],
         received=j.get("sr_received", 0) if j.get("stats_job") else j["received"],
@@ -1253,8 +1127,7 @@ def status():
         sr_received=0 if j.get("stats_job") else j.get("sr_received", 0),
         sr_total=0 if j.get("stats_job") else len(j.get("sr_queued", [])),
         failed=j.get("failed", 0),
-        old_button=bool(j.get("old_button")), live=_listening(j), lost=_lost(j),
-        choose_url=url_for("simple.today_page", sport=j.get("sport") or "fb", step="choose") + "#choose" if j["status"] == "choose" else None,
+        old_button=bool(j.get("old_button")),
         msgs=j["msgs"][-40:],
         summary=summary(j, get_db()),
         ticked=bool(j.get("ticked")), picks_url=j.get("redirect_to") if j.get("ticked") and j.get("received") else None,

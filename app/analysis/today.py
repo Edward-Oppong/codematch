@@ -2,7 +2,7 @@
 import time
 
 from . import calibrate, features, gate, price, reasoning, settle
-from .. import chosen, store
+from .. import store
 
 STRONG = True     # the strong pick rules below. Older tests that check one layer alone switch them off.
 MODES = {"safe": "Highest chance", "value": "Best value", "pays": "Pays more"}
@@ -67,8 +67,7 @@ def games_with_candidates(con, sport, start_ms, end_ms, cal_adj=None, limit=80, 
     """[(game row, [candidate, ...])] for games that haven't started. Picks the engine marks AVOID or CAUTION are
     left out. 'prob' is SportyBet's own chance; the engine's adjusted figure is kept as 'adjusted'.
 
-    The strong pick rules (STRONG): the person chose the game, every market of it is in, its stats are in (unless it was chosen
-    knowing there are none), the option costs at most max_cost per 100 staked, and the season stats do not point against it.
+    The strong pick rules (STRONG): the game passed the price check, every market of it is in, its stats are in, the option costs at most max_cost per 100 staked, and the season stats do not point against it.
     Fitting the filters is checked in choice.py; news and the final yes belong to the supervisors."""
     is_bb = sport == "bb"
     sport_id = "sr:sport:2" if is_bb else "sr:sport:1"
@@ -76,19 +75,22 @@ def games_with_candidates(con, sport, start_ms, end_ms, cal_adj=None, limit=80, 
     wanted = (imported & set(tids)) if tids else imported
     games = store.list_events(con, start_ms, end_ms, sorted(wanted or imported) or None, sport_id=sport_id)
     blocked = store.banned_ids(con) | store.ensure_picks(con, [g["event_id"] for g in games])
-    marks, full = {}, set()
+    out = []
+    games = reasoning.dedupe_by_game([g for g in games if g["event_id"] not in blocked])
     if STRONG:
-        marks = {k: m for k, m in chosen.all_marks(con).items() if not m["no"]}
+        fair = price.fair_games(con)
         full = {r["event_id"] for r in con.execute("SELECT event_id FROM events WHERE full_at IS NOT NULL")}
-        games = [g for g in games if g["event_id"] in full and g["event_id"].split(":")[-1] in marks]
-    games = reasoning.dedupe_by_game([g for g in games if g["event_id"] not in blocked])[:limit]
+        games = [g for g in games if g["event_id"] in full and g["event_id"].split(":")[-1] in fair]
+        cheap = lambda g: fair[g["event_id"].split(":")[-1]]["cost"] <= max_cost + 1     # 1 spare: the odds may have been refreshed since
+        out = [({**g, "held": {}, "refused": [], "dear": 1}, []) for g in games if not cheap(g)]      # checked: no option can be cheap enough
+        games = [g for g in games if cheap(g)]
+    games = games[:limit]
     ids = [g["event_id"] for g in games]
     # only picks a final score can settle, so the track record covers everything suggested
     families = families or (["lines", "totals"] if is_bb else ["goals"])
     priced = store.load_picks(con, ids, families) if ids else {}
     steam = store.steam_map(con, ids)
     consensus = store.consensus_counts(con, ids)
-    out = []
     need_stats = needs_stats(con)
     for g in games:
         eid = g["event_id"]
@@ -103,8 +105,10 @@ def games_with_candidates(con, sport, start_ms, end_ms, cal_adj=None, limit=80, 
         now = int(time.time() * 1000)
         ai_only, dear, against = False, 0, 0
         if STRONG and not any(r.get("basis") == "prices and stats" for r in mr["by_label"].values()):
-            if not marks[eid.split(":")[-1]]["nostats"] and stats_state(con, g)[0] != "found" and not ai_allowed(con, eid):
-                out.append(({**g, "held": {}, "waiting_stats": True}, []))
+            state = stats_state(con, g)[0]
+            ai_only = state != "found"              # no stats: only the AI's own lookup online can stand in for them
+            if ai_only and not ai_allowed(con, eid):
+                out.append(({**g, "held": {}, "waiting_stats": True, "no_stats": state == "none"}, []))
                 continue
         elif need_stats and not any(r.get("basis") == "prices and stats" for r in mr["by_label"].values()):
             if not ai_allowed(con, eid):
@@ -181,6 +185,10 @@ def stats_state(con, g):
         return "found", f"stats saved, fetched {_ago(oldest)} ago"
     mid = str(g.get("event_id") or "").split(":")[-1]
     if store.get_blob(con, f"sr_none:{mid}"):
+        return "none", "Sportradar has no stats for this match"
+    known = store.get_blob(con, f"sr_match:{mid}")
+    covers = (known[0].get("covers") or {}) if known and isinstance(known[0], dict) else {}
+    if covers and not any(covers.values()):
         return "none", "Sportradar has no stats for this match"
     if store.get_blob(con, f"sr_asked:{mid}"):
         return "asked", "asked, nothing came back to save"

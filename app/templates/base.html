@@ -282,8 +282,7 @@
       ? fetch(btn.dataset.cmQueue, { method: "POST", body: new FormData(btn.form) })
       : fetch("{{ url_for('bridge.queue') }}", { method: "POST", headers: { "content-type": "application/json" },
           body: JSON.stringify({ label: btn.dataset.label, requests: JSON.parse(btn.dataset.cmJob) }) });
-    const live = btn.dataset.live === "1";                          // the button is still waiting on the SportyBet tab: leave that tab alone
-    const tab = live ? null : window.open("about:blank", "cm-sportybet");        // opened now, while the click still counts
+    const tab = window.open("about:blank", "cm-sportybet");        // opened now, while the click still counts
     btn.disabled = true;
     let job;
     try {
@@ -296,7 +295,6 @@
       btn.disabled = false;
       return;
     }
-    if (job.ready) { if (tab) tab.close(); location.href = job.redirect_to; return; }      // nothing left to fetch
     const tabBlocked = !tab || tab.closed || typeof tab.closed === "undefined";
     const targetUrl = job.url || btn.dataset.cmUrl || "https://www.sportybet.com/gh/";
     if (tab && !tabBlocked) {
@@ -320,8 +318,7 @@
         ${hint}
       </div>`;
     };
-    if (job.live) out.textContent = "The SportyBet tab is fetching the stats now. Stay here.";
-    else renderWaiting(0);
+    renderWaiting(0);
     const started = Date.now();
     const tick = async () => {
       let s;
@@ -330,16 +327,6 @@
       if (s.status === "unknown" || s.status === "cancelled") {       // reset, replaced by another fetch, or the app was restarted
         out.textContent = "This fetch was stopped. Press the button to start again.";
         btn.disabled = false;
-        return;
-      }
-      if (s.lost) {                                                     // the waiting tab was closed: one more click picks it up
-        out.innerHTML = "<span class='msg err' role='alert' style='display:block'><b>The SportyBet tab was closed.</b> <a href='" + (job.url || "https://www.sportybet.com/gh/") + "' target='cm-sportybet'>Open SportyBet again</a> and click CodeMatch there once. Your choice is kept.</span>";
-        setTimeout(tick, 2000);
-        return;
-      }
-      if (s.status === "choose" && !job.live) {                         // the odds are in: on to choosing the games
-        out.textContent = s.summary + " Now choose your games.";
-        location.href = s.choose_url; if (location.pathname + location.search === s.choose_url.split("#")[0]) location.reload();
         return;
       }
       if (s.status === "waiting") {
@@ -352,7 +339,7 @@
       }
       if (s.status === "done" && s.skipped && !s.check_html) {        // no stats pass: the next click on a Statistics tab gets them
         btn.disabled = false;
-        out.innerHTML = "<span class='msg err' role='alert' style='display:block'><b>" + (s.picks_url ? "The markets are in, but the stats did not come." : "The stats did not come.") + "</b> " + (s.old_button ? "The bookmark you clicked is an old one. <a href='{{ url_for('imports.index') }}#button'>Get the new button in Settings</a>, delete the old one, then fetch again. " : "") + "On SportyBet, open a match, click the small <b>chart icon</b> beside its name (<b>Stats</b> on the phone site), wait for the stats to show, then click <b>CodeMatch</b> again. This page is still watching." + (s.picks_url ? " Or <a href='" + s.picks_url + "'>see your picks without stats</a>." : "") + "</span>";
+        out.innerHTML = "<span class='msg err' role='alert' style='display:block'><b>" + (s.picks_url ? "The markets are in, but the stats did not come." : "The stats did not come.") + "</b> " + (s.old_button ? "The bookmark you clicked is an old one. <a href='{{ url_for('imports.index') }}#button'>Get the new button in Settings</a>, delete the old one, then fetch again. " : "") + "On SportyBet, open a match, click the small <b>chart icon</b> beside its name (<b>Stats</b> on the phone site), wait for the stats to show, then click <b>CodeMatch</b> again. This page is still watching." + (s.picks_url ? " No game gives a pick until its stats are in." : "") + "</span>";
         if (Date.now() - started < 15 * 60 * 1000) setTimeout(tick, 2000);
         return;
       }
