@@ -142,7 +142,7 @@ def _chips(days):
             for g in lg["games"]:
                 n = c["days"].setdefault(datetime.datetime.fromtimestamp(g["start_ms"] / 1000, timezone.utc).date().isoformat(), [0, 0])
                 n[0] += 1
-                n[1] += g["state"] in ("in", "dear")
+                n[1] += g["state"] == "in"
                 c["top"] = max(c["top"], g["n_total"])
     return sorted(out.values(), key=lambda c: (-c["top"], c["category"], c["name"]))
 
@@ -163,7 +163,6 @@ def board(con, sport_id, now_ms, stats_of=None):
             hidden += 1
         else:
             rows[r["event_id"]] = dict(r)
-    dear = {k["key"].split(":")[-1] for k in con.execute("SELECT key FROM blobs WHERE key LIKE 'no_price:%'")}
     today, days, n_ready = datetime.datetime.fromtimestamp(now_ms / 1000, timezone.utc).date(), {}, 0
     for r in rows.values():
         if r["event_id"] in blocked or not str(r["event_id"]).startswith("sr:match:"):
@@ -174,9 +173,7 @@ def board(con, sport_id, now_ms, stats_of=None):
         state, words = "listed", ""
         if ev and full:
             state, words = "in", "markets in"
-            if str(r["event_id"]).split(":")[-1] in dear:
-                state, words = "dear", "checked, every price costs too much"
-            elif stats_of:
+            if stats_of:
                 st, st_words = stats_of(ev)
                 words += ", stats in" if st == "found" else ", no stats yet" if st == "not asked" else ", the stats did not come" if st == "asked" else f", {st_words}"
         elif ev:

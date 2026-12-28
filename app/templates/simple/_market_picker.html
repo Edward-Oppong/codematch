@@ -1,0 +1,37 @@
+{# every kind of market SportyBet offers on the fetched games, in SportyBet's own groups #}
+<section class="card flow{{ ' now' if not f.mids }}">
+  <h3><span class="n">1</span> Tick the markets you like <span class="muted small">{{ n_kind_games }} game{{ 's' if n_kind_games != 1 }} fetched. The system finds the best priced bet in them for each game.</span></h3>
+  {% if kinds %}
+  <form method="get" id="market-form">
+    <input type="hidden" name="f" value="1"><input type="hidden" name="sport" value="{{ sport }}"><input type="hidden" name="days" value="{{ days if days != 'custom' else '3' }}">
+    {% if date_val %}<input type="hidden" name="date" value="{{ date_show }}">{% endif %}
+    <div class="flow-tools"><input type="search" id="find-market" placeholder="Search a market: corners, player shots" aria-label="Search a market">
+      <button type="button" class="secondary small" id="untick-markets">Untick all</button>
+      <button>Find games</button> <span class="muted small" id="market-count" aria-live="polite"></span></div>
+    {% for group, list in kinds %}
+    <details class="market-group" data-group{{ ' open' if loop.first or list|selectattr('mid', 'in', f.mids)|list }}><summary><b>{{ group }}</b> <span class="muted small">{{ list|length }} market{{ 's' if list|length != 1 }}</span></summary>
+      <div class="chips">{% for k in list %}<label class="lg-chip" data-text="{{ k.name|lower }}"><input type="checkbox" name="mids" value="{{ k.mid }}"{{ ' checked' if k.mid in f.mids }}> <span>{{ k.name }} <small>{{ k.games }} game{{ 's' if k.games != 1 }}{% if k.cost is not none %}, cost from {{ '%.1f'|format([k.cost, 0]|max) }}{% endif %}</small></span></label>{% endfor %}</div></details>
+    {% endfor %}
+    <p id="market-none" class="muted" hidden>No market has that name in the fetched games.</p>
+  </form>
+  <script>
+  (function () {
+    const f = document.getElementById("market-form"), q = document.getElementById("find-market"), n = document.getElementById("market-count");
+    const groups = [...f.querySelectorAll("[data-group]")], open = groups.map(g => g.open);
+    const count = () => { const k = f.querySelectorAll("input[name=mids]:checked").length; n.textContent = k ? k + " ticked" : ""; };
+    q.addEventListener("input", () => {
+      const w = q.value.trim().toLowerCase(); let seen = 0;
+      groups.forEach((g, i) => {
+        let here = 0;
+        g.querySelectorAll(".lg-chip").forEach(c => { c.hidden = !!w && !c.dataset.text.includes(w); here += !c.hidden; });
+        g.hidden = !here; g.open = w ? true : open[i]; seen += here;
+      });
+      document.getElementById("market-none").hidden = !!seen;
+    });
+    q.addEventListener("keydown", e => { if (e.key === "Enter") e.preventDefault(); });
+    document.getElementById("untick-markets").addEventListener("click", () => { f.querySelectorAll("input[name=mids]").forEach(b => { b.checked = false; }); count(); });
+    f.addEventListener("change", count); count();
+  })();
+  </script>
+  {% else %}<p>No games fetched for these days yet. <a href="{{ url_for('simple.today_page', sport=sport, step=2) }}">Fetch your leagues</a> first, then come back here.</p>{% endif %}
+</section>

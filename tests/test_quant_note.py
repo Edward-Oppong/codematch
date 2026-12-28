@@ -39,7 +39,8 @@ def test_the_cost_of_a_combination_is_the_margins_multiplied(client, con):
     keep = 1
     for t in ticks:
         if " checked" in t:
-            keep *= 1 + float(re.search(r'<span>Edge</span><b[^>]*>([+-][\d.]+)%', t).group(1)) / 100
+            odds, prob = (float(re.search(rf'data-{k}="([\d.]+)"', t).group(1)) for k in ("odds", "prob"))
+            keep *= odds * prob
     assert m and abs(int(m.group(1)) - 100 * (1 - keep)) <= 1
     assert m.group(2) and int(m.group(2)) < int(m.group(1))
 

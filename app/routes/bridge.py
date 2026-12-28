@@ -445,9 +445,9 @@ def _price_first(con, job_id, text):
     fair, best = price.worth_a_look(ev)
     if not fair:
         con.execute("DELETE FROM blobs WHERE key=?", (f"fair:{mid}",))
-        store.put_blob(con, f"no_price:{mid}", "meta", {"cost": best and best["cost"], "ts": int(time.time())})
-        return False, []
-    con.execute("DELETE FROM blobs WHERE key IN (?, ?)", (f"no_price:{mid}", f"sr_none:{mid}"))
+        con.commit()
+        return False, []                                    # it is ranked by its odds like any other game; only the stats are not asked for
+    con.execute("DELETE FROM blobs WHERE key=?", (f"sr_none:{mid}",))
     price.save_fair(con, mid, best)
     store.put_blob(con, f"sr_asked:{mid}", "meta", {"ts": int(time.time())})
     add, already, known = [], set(j.get("sr_queued") or []), store.get_blob(con, f"sr_match:{mid}")
@@ -1059,7 +1059,7 @@ def _league_summary(j):
     if got < asked:
         out += f", {asked - got} did not arrive"
     if fair + dear:
-        out += f". {fair} {'have' if fair != 1 else 'has'} a fair price" + (f", {dear} cost{'s' if dear == 1 else ''} too much and {'were' if dear != 1 else 'was'} set aside" if dear else "")
+        out += f". Stats asked for the {fair} best priced" if fair != 1 else ". Stats asked for the best priced one"
     if j.get("sr_received"):
         out += f". {j['sr_received']} stats answers saved"
     return out + "." + (" " + (OLD_BUTTON if j.get("old_button") else STATS_SKIPPED) if stats_skipped(j) else "")
@@ -1132,12 +1132,12 @@ def status():
         summary=summary(j, get_db()),
         ticked=bool(j.get("ticked")), picks_url=j.get("redirect_to") if j.get("ticked") and j.get("received") else None,
         empty=bool(j.get("stats_job") and j.get("sr_empty") and not j.get("sr_received")),
-        skipped=bool(j.get("stats_job") or j.get("ticked")) and stats_skipped(j),        # the page keeps watching: the next click on a Statistics tab gets them
+        skipped=bool(j.get("stats_job")) and stats_skipped(j),        # the page keeps watching: the next click on a Statistics tab gets them
     )
     if j["status"] == "done" and j.get("check"):
         from flask import render_template
         out["check_html"] = render_template("_odds_check.html", c=odds_check(get_db(), j))
-    if j["status"] == "done" and j.get("ticked") and j.get("received") and not out["skipped"]:
+    if j["status"] == "done" and j.get("ticked") and j.get("received"):           # with or without stats: the odds are enough for picks
         out["redirect_to"] = j["redirect_to"]
     if j["status"] == "done" and j.get("league_import") and not j.get("check") and (j.get("received") or not j.get("calendar")):
         out["redirect_to"] = j.get("redirect_to") or url_for("simple.today_page", **({"step": 2} if today_needs(get_db()) else {}))        # the fixtures, to tick the ones you want

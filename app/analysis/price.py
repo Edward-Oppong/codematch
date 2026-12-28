@@ -1,21 +1,15 @@
-"""The price rules. Cost is what the bet loses on average for every 100 staked:
+"""Cost: what a bet loses on average for every 100 staked.
     cost = 100 x (1 - what comes back per 1 staked)
-A game where every option costs more than MARKET_LIMIT can never give a pick, so nothing more is asked about it."""
-SYSTEM_LIMIT = 3.0        # the system chooses the market
-MARKET_LIMIT = 5.0        # the person chooses the market
+It decides which games are worth asking stats for. Which bets are shown, and in what order, is ranking.py."""
+SYSTEM_LIMIT = 3.0        # up to this, every stat is asked for
+MARKET_LIMIT = 5.0        # up to this, the main stats; above it, none
 MIN_ODDS = 1.20           # below this a win pays almost nothing
 KEEP_DAYS = 14
-STATS_AGAINST = 0.03      # season stats that take more than this off the price's own return point against the pick
 
 
 def cost(p):
     """What this option loses on average per 100 staked, or None when that is not known."""
     return 100 * (1 - p["ret"]) if p.get("ret") else None
-
-
-def limit(f):
-    """The most a pick may cost under these filters: stricter when the system chooses the market."""
-    return MARKET_LIMIT if (f or {}).get("fam") else SYSTEM_LIMIT
 
 
 def save_fair(con, mid, best):

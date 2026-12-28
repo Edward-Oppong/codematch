@@ -140,6 +140,8 @@ def save_event(con, ev, league=None, saved_at=None, history=True, commit=True, f
          info["away"], info["start_ms"], len(ev["markets"]), ts, json.dumps(ev), sport_id,
          ts if full else (old["full_at"] if old else None)))
     save_picks(con, ev, priced, ts)
+    from .analysis import ranking
+    ranking.save_kinds(con, ev, ts)
     if commit:
         con.commit()
     return msg
@@ -264,12 +266,22 @@ def find_picks(con, sels):
     chance) and when its game was priced, or None when the game isn't saved or the pick isn't on offer in it."""
     out = []
     for s_ in sels:
-        r = con.execute("""SELECT p.label, p.odds, p.prob, p.ret, p.push, p.push_prob, p.family, a.saved_at FROM picks p
+        r = con.execute("""SELECT p.label, p.odds, p.prob, p.ret, p.push, p.push_prob, p.family, p.mid, p.spec, p.oid, p.odesc, a.saved_at FROM picks p
                            JOIN priced_at a ON a.event_id = p.event_id
                            WHERE p.event_id=? AND p.mid=? AND p.spec=? AND p.oid=?""",
                         (s_["eventId"], s_["marketId"], s_.get("specifier") or "", s_["outcomeId"])).fetchone()
-        out.append(dict(r) if r else None)
+        out.append(dict(r) if r else _raw_pick(con, s_))
     return out
+
+
+def _raw_pick(con, s_):
+    """A bet the app has no wording for (a player market, say), read from the game itself, or None."""
+    from .analysis import ranking
+    if not con.execute("SELECT 1 FROM events WHERE event_id=? AND body IS NOT NULL", (s_["eventId"],)).fetchone():
+        return None
+    row = get_event(con, s_["eventId"])
+    v = ranking.raw_options(row[0], {str(s_["marketId"])}).get((str(s_["marketId"]), s_.get("specifier") or "", str(s_["outcomeId"])))
+    return {**v, "push": 1 if v["push_prob"] else 0, "saved_at": row[1]} if v else None
 
 
 def _id_table(con, event_ids, name="sel_ids"):
@@ -424,6 +436,7 @@ def _chunks(xs, n=900):
 def _forget_picks(con, ids):
     con.executemany("DELETE FROM picks WHERE event_id=?", [(i,) for i in ids])
     con.executemany("DELETE FROM priced_at WHERE event_id=?", [(i,) for i in ids])
+    con.executemany("DELETE FROM market_kinds WHERE event_id=?", [(i,) for i in ids])
 
 
 def imported_leagues(con, sport_id=None):

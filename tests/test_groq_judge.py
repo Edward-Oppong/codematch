@@ -99,39 +99,6 @@ def test_trust_rules():
     assert llm._trust_rules({"choice": None, "reason": "key player out", "confidence": "low"}, g) is None
 
 
-def test_web_notes_need_a_source_and_a_known_type():
-    got = llm._clean_notes({"notes": [{"type": "injury", "text": "Striker out", "source": "club site"},
-                                      {"type": "injury", "text": "No source here", "source": ""},
-                                      {"type": "gossip", "text": "Odd type", "source": "news"}, "junk"]})
-    assert [n["type"] for n in got] == ["injury", "other"]
-    assert llm._json_from('Here: {"notes": []} thanks') == {"notes": []}
-
-
-def test_research_runs_without_stats_feeds_the_judge_and_logs(client, app, loaded, monkeypatch):
-    _save(app, groq_key="test-key", groq_on=True, groq_research=True)
-    calls = {"web": 0, "judge": []}
-
-    def fake(cfg, messages, json_mode=True, model=None, **kw):
-        if not json_mode:
-            calls["web"] += 1
-            assert model == llm.RESEARCH_MODEL
-            return 'Found: {"notes": [{"type": "lineup", "text": "Rotation expected", "source": "club site"}]}'
-        data = json.loads(messages[1]["content"])
-        calls["judge"].append(data)
-        return json.dumps({"games": [{"id": g["id"], "choice": 1, "reason": "Plain pick.", "confidence": "high"}
-                                      for g in data["games"]]})
-    monkeypatch.setattr(llm, "_call", fake)
-    html = client.get("/quick?days=3").get_data(as_text=True)
-    assert calls["web"] >= 1
-    sent = calls["judge"][0]["games"][0]
-    assert sent["web_notes"][0]["source"] == "club site" and sent["stats"] == {"found": False}
-    con = connect(app.config["DB_PATH"])
-    row = con.execute("SELECT * FROM llm_log").fetchone()
-    assert row["had_web"] == 1 and row["confidence"] == "high"        # web evidence was present, so high may stand
-    client.get("/quick?days=3")
-    assert calls["web"] == 1                                           # the second load came from the cache
-
-
 def test_research_can_be_switched_off(client, app, loaded, monkeypatch):
     _save(app, groq_key="test-key", groq_on=True, groq_research=False)
     seen = []
@@ -187,7 +154,7 @@ def test_make_route_keeps_picks_groq_approves_and_notes_when_it_cannot_review(cl
 
 def test_picks_show_groq_or_not_reviewed(client, app, loaded, monkeypatch):
     plain = client.get("/quick").get_data(as_text=True)
-    assert "The supervisors are off" in plain and "Groq agrees" not in plain      # off by default, and it says so
+    assert "The AI is off" in plain and "Groq agrees" not in plain      # off by default, and it says so
     _save(app, groq_key="test-key", groq_on=True, groq_research=False)
     monkeypatch.setattr(llm, "_call", _verdict_all(1, "Fits the price."))
     html = client.get("/quick").get_data(as_text=True)
@@ -235,20 +202,6 @@ def test_a_batch_where_groq_leaves_out_most_games_is_not_trusted(app, monkeypatc
         {"id": g["id"], "choice": None, "reason": "A warning.", "confidence": "high"} for g in games]}))
     out, note = llm.judge(con, games, "safe")
     assert out == {} and "not trusted" in note
-
-
-def test_review_every_game_runs_more_rounds(client, app, loaded, monkeypatch):
-    _save(app, groq_key="test-key", groq_on=True, groq_research=True)
-    rounds = []
-    real = llm.research
-    monkeypatch.setattr(llm, "research", lambda con, games, cached_only=False: (rounds.append(1) or ({}, "Web research covered 8 games this time; reload to cover the rest.")))
-    monkeypatch.setattr(llm, "_call", _verdict_all(1))
-    client.get("/quick?review=all&days=3")
-    assert len(rounds) == 6
-    rounds.clear()
-    _save(app, groq_model="x9")
-    client.get("/quick?days=3")
-    assert len(rounds) == 1
 
 
 def test_calibration_table_and_data_health(client, app, loaded):
@@ -336,7 +289,7 @@ def test_today_shows_decision_board_and_card_state(client, app, loaded, monkeypa
     _save(app, groq_key="test-key", groq_on=True, groq_research=False)
     monkeypatch.setattr(llm, "_call", _verdict_all(1, "Fits the price."))
     html = client.get("/quick?days=3").get_data(as_text=True)
-    assert 'class="board"' in html and "<b>1</b> agreed" in html and "swapped for better" in html
+    assert "<b>1</b> kept" in html and "<b>0</b> changed" in html
     assert "st-agree" in html
 
 
@@ -387,9 +340,9 @@ def test_edge_numbers():
     assert edge.numbers({"odds": 1.0, "prob": 0.5, "adjusted": 0.5}) is None
 
 
-def test_cards_show_edge_margin_stake(client, loaded):
+def test_cards_show_odds_chance_and_cost_and_no_stake(client, loaded):
     html = client.get("/quick?days=3").get_data(as_text=True)
-    assert "<span>Edge</span>" in html and "<span>Margin</span>" in html and "<span>Stake</span>" in html
+    assert "<span>Chance</span>" in html and "<span>Cost per 100</span>" in html and "Stake</span>" not in html and "bankroll" not in html.split("<main")[1].split("</main")[0]
 
 
 def test_overlap_finder_kinds(client, arsenal):
@@ -490,10 +443,9 @@ def test_find_working_models_and_use_one(client, app, monkeypatch):
     monkeypatch.setattr(llm, "_call", lambda cfg, messages, **kw: '{"ok": true}')
     html = client.post("/import/groq-model", data={"model": "alpha-chat"}).get_data(as_text=True)
     assert "Saved alpha-chat for reviewing picks" in html and "Groq answered with alpha-chat" in html
-    client.post("/import/groq-model", data={"model": "compound-x", "for": "research"})
     from app import store
     st = store.settings(connect(app.config["DB_PATH"]))
-    assert st["groq_model"] == "alpha-chat" and st["groq_research_model"] == "compound-x"
+    assert st["groq_model"] == "alpha-chat"
 
 
 def test_model_list_errors_are_plain(client, app, monkeypatch):
@@ -1184,51 +1136,6 @@ def test_a_finished_league_fetch_sends_you_to_the_fixtures_and_stats_to_today(cl
 
 
 # ---- let the AI look up games Sportradar has no stats for ----
-
-@pytest.mark.stats_required
-def test_ai_lookup_route_saves_the_choice_and_needs_groq_on(client, app, loaded, monkeypatch):
-    from app import store
-    con = connect(app.config["DB_PATH"])
-    eid = con.execute("SELECT event_id FROM events WHERE event_id LIKE 'sr:match:%' LIMIT 1").fetchone()[0]
-    r = client.post("/ai-lookup", data={"eid": [eid, "junk"]})
-    assert r.status_code == 302 and "ai=off" in r.headers["Location"]          # no Groq key in the test
-    assert store.get_blob(con, f"ai_ok:{eid.split(':')[-1]}") is None
-    store.save_settings(con, groq_key="x" * 20, groq_on=True, groq_research=True)
-    r = client.post("/ai-lookup", data={"eid": [eid, "junk"]})
-    assert "ai=on" in r.headers["Location"] and store.get_blob(con, f"ai_ok:{eid.split(':')[-1]}")
-    assert "ai=none" in client.post("/ai-lookup", data={}).headers["Location"]
-
-
-@pytest.mark.stats_required
-def test_ai_allowed_games_are_no_longer_held_for_stats(client, app, loaded):
-    from app import store
-    from app.analysis import today
-    con = connect(app.config["DB_PATH"])
-    html = client.get("/quick?days=3").get_data(as_text=True)
-    assert "Waiting for stats" in html and "Let the AI look up those games online instead" in html
-    eids = [e[0] for e in con.execute("SELECT event_id FROM events WHERE event_id LIKE 'sr:match:%'")]
-    for e in eids:
-        store.put_blob(con, f"ai_ok:{e.split(':')[-1]}", "meta", {"ts": 1})
-        assert today.ai_allowed(con, e)
-    # with the AI allowed but no Groq reply or web notes, nothing is picked on prices alone
-    html = client.get("/quick?days=3").get_data(as_text=True)
-    assert '<article class="pick' not in html
-    assert "found nothing usable online yet" in html
-
-
-@pytest.mark.stats_required
-def test_ai_only_game_is_picked_when_notes_and_a_review_exist_and_is_labelled(client, app, loaded, monkeypatch):
-    from app import store
-    con = connect(app.config["DB_PATH"])
-    store.save_settings(con, groq_key="x" * 20, groq_on=True, groq_research=True)
-    for e in con.execute("SELECT event_id FROM events WHERE event_id LIKE 'sr:match:%'").fetchall():
-        store.put_blob(con, f"ai_ok:{e[0].split(':')[-1]}", "meta", {"ts": 1})
-    monkeypatch.setattr(llm, "research", lambda con, need, cached_only=False: (
-        {f["id"]: [{"type": "form", "text": "won the last three", "source": "example"}] for f in need}, None))
-    monkeypatch.setattr(llm, "judge", lambda con, facts, mode, task="pick": (
-        {f["id"]: {"choice": 0, "reason": "notes support it", "confidence": "medium"} for f in facts}, None))
-    html = client.get("/quick?days=3").get_data(as_text=True)
-    assert '<article class="pick' in html and "<b>No stats.</b>" in html
 
 
 def test_a_reply_with_no_choice_is_unreadable_not_a_pass():

@@ -114,7 +114,7 @@ The panel reads `GET /activity` every few seconds (faster while something runs, 
 
 1. the Groq supervisor state (on, strict, key saved or not) and how many games on Today have stats,
 2. the booking button fetch in progress (requests received, stats received, failures),
-3. a short log of Groq reviews and web lookups, written by `analysis/activity.py` from `llm.judge`, `llm.research` and the background review.
+3. a short log of Groq reviews, written by `analysis/activity.py` from `llm.judge` and the background review.
 
 `POST /review/start` reviews every upcoming game of one sport in a background thread (`routes/activity.warm`) and saves the answers in the six hour cache, so Today opens already reviewed. The same review starts by itself when a fetch of games finishes (`review_after_fetch`, called from `bridge.done`), for both sports and the next three days, if Groq is on. Today also shows a decision board (picks, Groq agreed, swapped, left out, not reviewed, stats coverage), and each card has a rail colour for what Groq decided.
 
@@ -246,12 +246,18 @@ with the address it came from (`sr_token.base`; only Sportradar's two addresses 
 that address. A refused pass is dropped (`/bridge/import?badpass=1`) and the button gets a new one if it is on a match page.
 `store.save_event` takes the write turn first (`BEGIN IMMEDIATE`): four games are saved at once, and a late write used to fail as "locked".
 
-## The system finds the games, and the strong pick rules (v57)
-The user is not expected to know how to bet, so nothing asks him to judge a price or pick games. He ticks leagues, then ticks picks only for his booking code.
-One click brings the odds, the price check and the stats. `price.worth_a_look` keeps games with an option at 5 per 100 or less (`fair:<match>`). A game the
-system can pick from (3 or less) gets every stat; one that needs a market chosen (3 to 5) gets `CORE_STATS` only (`bridge._worth_asking`).
-`today.games_with_candidates` applies the rules (`STRONG`): the game passed the price check, every market of it is in, its stats are in (or the AI's own lookup
-stands in, `ai_only`), the option costs at most 3 per 100, or 5 when a market filter is set (`price.limit`), and the season stats do not take more than 3 points
-off the price's own return. A game whose cheapest option is over the limit is counted as checked and not worked through. Games still without stats share one
-"Get the missing stats" button; games Sportradar does not cover are counted as left out. Only what passes reaches the supervisors. Tests of single layers run
-with `STRONG` off; `tests/test_strong_picks.py` runs with it on. The button stays v9.
+## Ranked by cost (v58)
+`analysis/ranking.py` finds the picks. A backtest on 27,744 football games and 8,083 NBA games (28 Dec 2026) found that Elo, form and shots add nothing to
+the odds, and that a game's cheapest option loses less the lower its cost. So picks come from the odds alone:
+    cost = 100 x (1 - odds x chance - chance of a refund)
+1. `ranking.games` prices every open bet of every game whose own page was fetched. Nothing waits for stats, stats never move a chance or remove a bet.
+2. `ranking.shortlist` gives the supervisor up to 5 different bets of a game within 1 per 100 of its cheapest. Of one bet sold under several names only the
+   best paid copy is there, because it is the cheapest.
+3. `ranking.plan` puts the best priced games first, 20 at a time. No bet is refused for its cost; the card shows it.
+Stats are still fetched: every stat for games with a bet at 3 or less, `CORE_STATS` up to 5, none above (`bridge._worth_asking`). They are for the supervisor.
+The Markets page (`/markets`) lists every kind of market from `market_kinds`, a table filled when a game is saved. Bets the app has no wording for, player
+markets among them, are read straight from the game (`ranking.raw_options`) with SportyBet's own chance and names; `store.find_picks` knows them too, so they
+are vetted and go into codes like any other. `ranking.swap_copies` (Markets) and `ranking.better_copy` (Check a code) replace a bet by the same bet at better
+odds: same winning and refund scores and the same stated chance. Player bets have no scores to compare, so they are never swapped.
+The AI reads no news and does no web lookups: news reaches the app through the odds, which are fetched again before a code is made.
+The older rules live on in `today.games_with_candidates` only for tests of single layers (`STRONG` off). `tests/test_strong_picks.py` runs with it on.

@@ -49,7 +49,7 @@ def test_a_game_with_one_team_known_waits_and_both_counts_agree(client, app, ars
     assert "Waiting for stats: 1 game" in html and '<article class="pick' not in html
     _seed_sportradar_stats(con)
     html = client.get("/quick?mode=value&days=3").get_data(as_text=True)
-    assert "Stats in for 1 of 1" in html and '<article class="pick' in html and "from 1 game with stats" in html
+    assert "Stats in for 1 of 1" in html and '<article class="pick' in html
 
 
 def test_the_league_table_of_both_teams_is_enough_but_form_can_be_added(client, app, arsenal):
