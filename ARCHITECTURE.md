@@ -180,7 +180,7 @@ Under gunicorn the start does not clear anything, because workers restart by the
 
 ## The way through the app
 
-Value Singles (`simple.today_page`, address `/quick`) is one page with three steps: get the games, choose games and get their stats, picks. The
+Value Singles (`simple.today_page`, address `/quick`) is one page with three steps: get the games, choose the leagues, picks. The
 step to do next is open (`step`, from `_flow`), the others show one line. A games fetch ends on step 2 and a stats fetch on
 step 3 (`redirect_to` in `bridge.status`). `bridge.stats_games` opens the match page of a ticked game when there is no
 stats pass, so one click on its Statistics tab gives the pass and the stats. If that click came too early, the page
@@ -246,12 +246,12 @@ with the address it came from (`sr_token.base`; only Sportradar's two addresses 
 that address. A refused pass is dropped (`/bridge/import?badpass=1`) and the button gets a new one if it is on a match page.
 `store.save_event` takes the write turn first (`BEGIN IMMEDIATE`): four games are saved at once, and a late write used to fail as "locked".
 
-## Choosing the games, and the strong pick rules (v56)
-The league fetch stops after the odds. `price.worth_a_look` keeps games with an option at 5 per 100 or less (`fair:<match>`), `match_info` says whether
-Sportradar has stats, and `chosen.listing` shows them, cheapest first. Ticked by default: cost 3 or less and stats not "None".
-The button (v9) stays on the SportyBet tab and asks `/bridge/wait` until `POST /bridge/choose-games` answers. Each question is held open for 10 seconds on
-the server, because Chrome slows timers in a hidden tab. A tab not heard from for 20 seconds counts as closed (`_listening`), and stats handed to a tab that
-closed are kept for the next click (`_lost`). "Don't ask me" (`pick_all`) goes straight on with every fairly priced game.
-`today.games_with_candidates` applies the rules (`STRONG`): the game was chosen, every market of it is in, its stats are in (or it was chosen knowing there
-are none), the option costs at most 3 per 100, or 5 when a market filter is set (`price.limit`), and the season stats do not take more than 3 points off the
-price's own return. Only these games reach the supervisors. Tests of single layers run with `STRONG` off; `tests/test_strong_picks.py` runs with it on.
+## The system finds the games, and the strong pick rules (v57)
+The user is not expected to know how to bet, so nothing asks him to judge a price or pick games. He ticks leagues, then ticks picks only for his booking code.
+One click brings the odds, the price check and the stats. `price.worth_a_look` keeps games with an option at 5 per 100 or less (`fair:<match>`). A game the
+system can pick from (3 or less) gets every stat; one that needs a market chosen (3 to 5) gets `CORE_STATS` only (`bridge._worth_asking`).
+`today.games_with_candidates` applies the rules (`STRONG`): the game passed the price check, every market of it is in, its stats are in (or the AI's own lookup
+stands in, `ai_only`), the option costs at most 3 per 100, or 5 when a market filter is set (`price.limit`), and the season stats do not take more than 3 points
+off the price's own return. A game whose cheapest option is over the limit is counted as checked and not worked through. Games still without stats share one
+"Get the missing stats" button; games Sportradar does not cover are counted as left out. Only what passes reaches the supervisors. Tests of single layers run
+with `STRONG` off; `tests/test_strong_picks.py` runs with it on. The button stays v9.

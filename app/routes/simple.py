@@ -7,7 +7,7 @@ import time
 
 from flask import Blueprint, current_app, jsonify, redirect, render_template, request, url_for
 
-from .. import chosen as picked, dates, fixtures, store
+from .. import dates, fixtures, store
 from ..analysis import codes as review
 from ..analysis import review as supervise
 from ..analysis import choice, disguise, dossier, edge, features, gate, llm, overlap, price, reasoning, supervisor, record, settle, target, today, words
@@ -181,7 +181,7 @@ def filters_for(con, sport, args=None):
 
 @bp.get("/quick")
 def today_page():
-    """Picks: one page. Get the games, choose which need stats, then every pick inside the person's filters, each one
+    """Picks: one page. Get the games, choose the leagues, then every pick inside the person's filters, each one
     checked by the supervisors, who may swap it for a better option inside the same filters."""
     con = get_db()
     sport, mode, _, date_val = _choices(con)
@@ -258,9 +258,8 @@ def today_page():
     known = {x["eid"]: (x["state"], x["words"]) for x in flow["games"]}       # the next 3 days, judged the way the picks are
     board = fixtures.board(con, "sr:sport:2" if sport == "bb" else "sr:sport:1", now,
                            stats_of=lambda g: known.get(g["event_id"]) or today.stats_state(con, g))
-    listing = picked.listing(con, "sr:sport:2" if sport == "bb" else "sr:sport:1", now) if today.STRONG else []
-    choosing = step == "choose" or (step is None and any(not g["decided"] and g["system"] for g in listing))
-    step = "choose" if choosing and listing else int(step) if step in ("1", "2", "3") else (1 if not board["n"] else 2 if not board["saved"] else 2 if flow["need_stats"] and not (flow["ready"] or cards or passed or undecided) else 3)
+    unstatted = [g["event_id"] for g, _ in games if g.get("waiting_stats") and not g.get("no_stats")] if today.STRONG else []
+    step = int(step) if step in ("1", "2", "3") else (1 if not board["n"] else 2 if not board["saved"] else 2 if flow["need_stats"] and not (flow["ready"] or cards or passed or undecided) else 3)
     if step == 2 and not board["n"]:
         step = 1
     first = datetime.datetime.now(datetime.timezone.utc).date()
@@ -286,9 +285,9 @@ def today_page():
     soon = record.closing_soon(con, now)
     leagues = [l for l in store.imported_leagues(con, sport_id="sr:sport:2" if sport == "bb" else "sr:sport:1") if (l["last"] or 0) >= now]
     return render_template(
-        "simple/picks.html", cards=cards, listing=listing, n_ticked=sum(1 for g in listing if g["tick"]), strong=today.STRONG, max_cost=price.limit(f),
-        n_checked=ready, n_dear=sum(1 for g, c in games if not c and not g.get("waiting_stats")), n_nostats=sum(1 for g, _ in games if g.get("waiting_stats")),
-        pick_all=store.settings(con).get("pick_all"), date_show=dates.show(date_val), from_day=dates.show(span[0].isoformat()), to_day=dates.show(span[1].isoformat()), sport=sport, mode=mode, days=days, date_val=date_val, day_names=DAYS, modes=today.MODES,
+        "simple/picks.html", cards=cards, unstatted=unstatted, strong=today.STRONG, max_cost=price.limit(f),
+        n_checked=ready, n_dear=sum(1 for g, c in games if not c and not g.get("waiting_stats")), n_nostats=sum(1 for g, _ in games if g.get("no_stats")),
+        date_show=dates.show(date_val), from_day=dates.show(span[0].isoformat()), to_day=dates.show(span[1].isoformat()), sport=sport, mode=mode, days=days, date_val=date_val, day_names=DAYS, modes=today.MODES,
         flow=flow, board=board, step=step, f=f, markets=choice.MARKETS[sport], dirs=choice.DIRS, leagues=leagues, combo=combo, more=more,
         cover_n=ready, passed=passed, undecided=undecided, reviewing=reviewing, summary=summary, ai_note=ai_note, ai_on=ai_on, n_games=len(games),
         refused=choice.refused(games, f) if not cards and not passed and not undecided else (0, None), n_empty=ready - len(plan) - more, proof=record.proof(con), closing=snippets.events_snippet(soon) if soon else None, n_closing=len(soon),

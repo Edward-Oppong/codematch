@@ -184,9 +184,3 @@ section.day { width: 100%; margin: 0; }
 .lg-chip input:checked + span { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 650; }
 .lg-chip input:focus-visible + span { outline: 3px solid var(--focus); outline-offset: 2px; }
 .flow-tools label { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
-/* the games to choose after the price check */
-.choose-list { list-style: none; margin: 0; padding: 0; width: 100%; }
-.choose-list li { border-top: 1px solid var(--rule); }
-.choose-list label { display: grid; grid-template-columns: 22px minmax(0, 1.2fr) minmax(0, 1.3fr) auto; gap: 4px 14px; align-items: center; padding: 10px 0; margin: 0; font-weight: 400; cursor: pointer; }
-.choose-list .who small { display: block; }
-@media (max-width: 720px) { .choose-list label { grid-template-columns: 22px minmax(0, 1fr); } .choose-list .what, .choose-list .nums { grid-column: 2; } }

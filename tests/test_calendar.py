@@ -125,8 +125,8 @@ def dmy(ms):
     return time.strftime("%d/%m/%Y", time.gmtime(ms / 1000))
 
 
-def fetch(client, tids, start, end=None, sport="fb", ask=False):
-    return client.post("/bridge/fetch-leagues", data={**({} if ask else {"all": "1"}), "sport": sport, "from": dmy(start), "to": dmy(end or start), "tid": tids}, headers=HERE)
+def fetch(client, tids, start, end=None, sport="fb"):
+    return client.post("/bridge/fetch-leagues", data={"sport": sport, "from": dmy(start), "to": dmy(end or start), "tid": tids}, headers=HERE)
 
 
 def info(mid, home, away, **cover):
@@ -243,7 +243,6 @@ def test_a_fetch_from_the_basketball_leagues_page_brings_markets_and_stats_too(c
     importer.import_text(con, json.dumps(league))
     html = client.get("/quick?sport=bb&step=2").get_data(as_text=True)
     assert "game ready" not in html and "short list of markets only" in html                         # a list with 100 rows is still only the list
-    store.save_settings(con, pick_all=True)
     r = client.post("/basketball/queue", data={"tid": "sr:tournament:132", "other_opt": "1"}, headers=HERE).get_json()
     assert r["need_pass"] and "/basketball/" in r["url"] and r["url"].endswith(ev["eventId"])
     asked, s = click(client, con, r["id"], lambda u: {"bizCode": 10000, "data": ev} if "factsCenter/event?" in u else league if "pcEvents" in u else None)
