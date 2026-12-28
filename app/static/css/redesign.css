@@ -184,3 +184,7 @@ section.day { width: 100%; margin: 0; }
 .lg-chip input:checked + span { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 650; }
 .lg-chip input:focus-visible + span { outline: 3px solid var(--focus); outline-offset: 2px; }
 .flow-tools label { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
+.market-group { border-top: 1px solid var(--rule); padding: 10px 0; width: 100%; }
+.market-group > summary { cursor: pointer; }
+.market-group .chips { margin-top: 10px; }
+.market-group[hidden] { display: none; }

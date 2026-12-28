@@ -74,7 +74,7 @@ def test_a_swap_is_applied_named_and_inside_the_filters(client, con, monkeypatch
     html = client.get("/quick?f=1&lo=1.5&hi=2.2&mode=value").get_data(as_text=True)
     offered = seen[0]["options"]
     assert len(offered) >= 2 and all(1.5 <= o["odds"] <= 2.2 for o in offered)
-    assert "Swapped for a better option" in html and "(was " in html and "<b>1</b> swapped for better" in html
+    assert "Swapped for a better option" in html and "(was " in html and "<b>1</b> changed" in html
     odds = float(re.search(r'data-odds="([\d.]+)"', html).group(1))
     assert abs(odds - offered[1]["odds"]) < 0.01
 
@@ -120,7 +120,7 @@ def test_nonsense_filters_do_no_harm(client, con):
 
 def test_nothing_in_the_filters_is_said_plainly(client, con):
     html = client.get("/quick?f=1&fam=corners&lo=90&hi=100&minp=90").get_data(as_text=True)
-    assert "Nothing fits your filters" in html and "Clear filters" in html
+    assert "No bet fits these options" in html and "Clear them" in html
 
 
 def test_old_value_singles_links_keep_their_filters(client):
@@ -151,31 +151,11 @@ def test_the_background_review_answers_what_the_page_asks(app, client, con, monk
     assert n == 1 and len(seen) == 1 and "Groq agrees" in html        # the page used the saved answer
 
 
-def test_the_page_groups_what_is_worth_a_stake(client, con):
-    html = client.get("/quick").get_data(as_text=True)
-    assert "Worth a stake (1)" in html and "Best on offer" not in html
-    store.save_settings(con, stats_first=False)
-    con.execute("DELETE FROM team_form_cache")
-    con.execute("DELETE FROM league_standings")
-    con.commit()
-    html = client.get("/quick?mode=value").get_data(as_text=True)
-    assert "Best on offer, no stake (1)" in html and "Worth a stake (" not in html
-
-
 def test_total_odds_never_count_a_pick_that_can_give_the_stake_back(con):
     cands = _cands(con)
     f = _f(goal="3", lo="1.3", hi="2.2")
     assert any(c["push"] for c in cands)
     assert all(not c["push"] for c in choice.options(cands, "value", f))
-
-
-def test_refused_prices_are_explained_not_hidden(client, con):
-    store.save_settings(con, stats_first=False)
-    con.execute("DELETE FROM team_form_cache")
-    con.execute("DELETE FROM league_standings")
-    con.commit()
-    html = client.get("/quick?f=1&fam=corners&lo=2.1&hi=2.2&minp=40").get_data(as_text=True)
-    assert "the safety check refused them all: even the cheapest costs about" in html and '<article class="pick' not in html
 
 
 def test_today_is_gone_and_value_singles_is_the_page(client, con):

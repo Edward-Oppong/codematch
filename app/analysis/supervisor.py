@@ -41,21 +41,16 @@ def unit(con, uid, ev, options, cache=None):
             "stats": cache[eid], "options": options}
 
 
-def run(con, units, mode, task="pick", max_units=MAX_UNITS, cached_only=False):
+def run(con, units, mode, task="pick", max_units=MAX_UNITS):
     """({unit id: verdict}, page note or None, state). state is 'off', 'reviewed' or 'error'."""
     if not units:
         return {}, None, "reviewed" if active(con) else "off"
     if not active(con):
         return {}, None, "off"
     units = units[:max_units]
-    need = [u for u in units if not (u.get("stats") or {}).get("found")]
-    notes, web_note = llm.research(con, need, cached_only=cached_only) if need else ({}, None)
-    for u in units:
-        if notes.get(u["id"]):
-            u["web_notes"] = notes[u["id"]]
     verdicts, note = llm.judge(con, units, mode, task)
     state = "error" if (note and not verdicts) else "reviewed"
-    return verdicts, note or web_note, state
+    return verdicts, note, state
 
 
 def _event(con, eid):
@@ -116,7 +111,7 @@ def _ask(con, sels, mode):
             continue
         bb = str(ev.get("sport_id") or "") == "sr:sport:2"
         units.append(unit(con, f"{s['eventId']}#{i}", ev, [option(p["label"], ev.get("home"), ev.get("away"), bb, p["odds"], p["prob"], p.get("push_prob"))], cache))
-    verdicts, note, state = run(con, units, mode, task="slip", max_units=80, cached_only=True)
+    verdicts, note, state = run(con, units, mode, task="slip", max_units=80)
     strict = llm.config(con)["strict"]
     if state == "error":
         if strict:

@@ -5,7 +5,7 @@ import time
 import pytest
 
 from app import store
-from app.analysis import price, today
+from app.analysis import choice, price, ranking, today
 from app.db import connect
 from app.routes import bridge
 from app.sources.sportybet import importer
@@ -34,16 +34,16 @@ def cards(html):
     return html.count('<article class="pick')
 
 
-def put(con, ev, fair=True):
+def put(con, ev, full=True):
     importer.import_text(con, json.dumps({"bizCode": 10000, "data": ev}))
-    if fair:
-        price.save_fair(con, ev["eventId"].split(":")[-1], price.cheapest(ev))
+    if not full:
+        con.execute("UPDATE events SET full_at=NULL")
+        con.commit()
 
 
-@pytest.fixture
-def stats_in(monkeypatch):
-    """Every game has its stats."""
-    monkeypatch.setattr(today, "stats_state", lambda con, g: ("found", "stats saved"))
+def found(con, sport="fb", **k):
+    now = int(time.time() * 1000)
+    return today.games_with_candidates(con, sport, now, now + 5 * DAY, **k)
 
 
 def test_one_click_brings_odds_and_stats_and_asks_nothing(client, con, arsenal):
@@ -54,13 +54,13 @@ def test_one_click_brings_odds_and_stats_and_asks_nothing(client, con, arsenal):
     assert len(client.get(f"/bridge/job?v=9&k={k}&srt={TOK}", headers=SB).get_json()["requests"]) == 3
     send = lambda obj: [q["url"].split("/gismo/")[1] for q in client.post(f"/bridge/import?job={r['id']}&k={k}", data=json.dumps(obj), headers=SB).get_json()["add"]]
     asked = [u for e in (game(ev, 1), game(dear(ev), 2), game(ev, 3)) for u in send({"bizCode": 10000, "data": e})]
-    assert asked == ["match_info/1", "match_info/3"]                       # nothing for the game that costs too much
+    assert asked == ["match_info/1", "match_info/3"]                       # no stats for the game that costs too much
     assert "stats_team_lastx/42" in send(info(1, 42, 34, leaguetable=True, headtohead=True))
     client.post(f"/bridge/done?job={r['id']}&k={k}&failed=0", headers=SB)
     s = client.get(f"/bridge/status?job={r['id']}").get_json()
-    assert s["status"] == "done" and "2 have a fair price, 1 costs too much" in s["summary"]
+    assert s["status"] == "done" and "Stats asked for the 2 best priced" in s["summary"] and s["redirect_to"]      # none came: on to the picks anyway
     html = page(client, "?sport=fb&step=3")
-    assert "Choose your games" not in html and "Don't ask me" not in html and 'type="checkbox" name="eid"' not in html
+    assert "Choose your games" not in html and 'type="checkbox" name="eid"' not in html and cards(html) >= 1
 
 
 def test_a_game_only_a_chosen_market_can_use_gets_the_deciding_stats_only(con, arsenal):
@@ -71,85 +71,129 @@ def test_a_game_only_a_chosen_market_can_use_gets_the_deciding_stats_only(con, a
     assert len(bridge._worth_asking(con, 99, add)) == 2                    # a game asked for on its own
 
 
-def test_only_fair_and_complete_games_give_picks(client, con, arsenal, stats_in):
-    ev = future(arsenal, 30)
-    put(con, ev, fair=False)
-    assert cards(page(client, "?sport=fb&step=3")) == 0
+def test_no_stats_no_wait_and_the_cheapest_bet_comes_first(client, con, arsenal):
+    put(con, future(arsenal, 30))
+    g, bets = found(con)[0]
+    assert [c["cost"] for c in bets] == sorted(c["cost"] for c in bets) and bets[0]["cost"] == pytest.approx(100 * (1 - bets[0]["odds"] * bets[0]["prob"] - bets[0]["push"]))
+    html = page(client, "?sport=fb&step=3")
+    assert cards(html) == 1 and "1 game checked." in html and "odds only, no team stats" in html and "Cost per 100" in html
+    assert "Stake" not in html.split("<main")[1].split("</main")[0] and "still wait" not in html
+
+
+def test_a_page_is_never_empty_because_bets_are_dear(client, con, arsenal):
+    ev = dear(future(arsenal, 30))
     put(con, ev)
     html = page(client, "?sport=fb&step=3")
-    assert cards(html) == 1 and "1 game checked, 1 strong pick." in html
-    con.execute("UPDATE events SET full_at=NULL")
-    con.commit()
-    assert cards(page(client, "?sport=fb&step=3")) == 0                    # only the short list: no pick
+    cost = float(html.split("Cost per 100</span><b>")[1].split("<")[0])
+    assert cards(html) == 1 and cost > 5                                  # shown, with its real cost
 
 
-def test_a_game_too_dear_for_the_system_is_counted_but_never_shown(client, con, arsenal, stats_in):
-    put(con, future(arsenal, 30))
-    price.save_fair(con, MID, {"cost": 4.6})
-    html = page(client, "?sport=fb&step=3")
-    assert cards(html) == 0 and "1 game checked, 0 strong picks." in html and "Get the missing stats" not in html
-
-
-def test_missing_stats_are_one_button_and_no_stats_is_said(client, con, arsenal):
-    put(con, future(arsenal, 30))
-    html = page(client, "?sport=fb&step=3")
-    assert cards(html) == 0 and "1 game with a fair price still needs stats" in html and f'type="hidden" name="eid" value="{EID}"' in html
-    r = client.post("/bridge/stats-games", data={"eid": EID}, headers=HERE).get_json()
-    assert r["id"] and "/stats_match_stats/" in bridge._job(con)["requests"][0]["url"]
-    store.put_blob(con, f"sr_none:{MID}", "meta", {"ts": 1})
-    con.commit()
-    html = page(client, "?sport=fb&step=3")
-    assert "1 game left out: Sportradar has no stats for it." in html and "Get the missing stats" not in html and cards(html) == 0
-    con.execute("DELETE FROM blobs WHERE key LIKE 'sr_%'")
-    store.put_blob(con, f"sr_match:{MID}", "meta", {"covers": {"leaguetable": False, "headtohead": False}})
-    con.commit()
-    html = page(client, "?sport=fb&step=3")                                 # known, but nothing covered: asking again would never help
-    assert "1 game left out" in html and "Get the missing stats" not in html and "None of these games has stats" in html
-    con.execute("DELETE FROM blobs WHERE key LIKE 'sr_%'")
-    _seed_sportradar_stats(con)
-    assert "still needs stats" not in page(client, "?sport=fb&step=3")
-
-
-def test_a_game_the_ai_looks_up_is_no_pick_until_it_finds_something(client, con, arsenal):
-    put(con, future(arsenal, 30))
-    store.put_blob(con, f"ai_ok:{MID}", "meta", {"ts": 1})
-    con.commit()
-    now = int(time.time() * 1000)
-    assert today.games_with_candidates(con, "fb", now, now + 5 * DAY, families=["goals"])[0][0]["ai_only"]
+def test_a_short_list_of_markets_gives_no_pick(client, con, arsenal):
+    put(con, future(arsenal, 30), full=False)
     assert cards(page(client, "?sport=fb&step=3")) == 0
 
 
-def test_the_limit_is_3_and_5_when_you_choose_the_market(con, arsenal, stats_in):
+def test_stats_never_move_a_chance_or_remove_a_bet(con, arsenal):
     put(con, future(arsenal, 30))
-    now = int(time.time() * 1000)
-    costs = lambda m: [c["cost"] for _, cs in today.games_with_candidates(con, "fb", now, now + 5 * DAY, families=["goals", "corners"], max_cost=m) for c in cs]
-    three, five = costs(3.0), costs(5.0)
-    assert three and max(three) <= 3 and max(five) > 3 and max(five) <= 5 and len(five) > len(three)
-    assert price.limit({"fam": ""}) == 3 and price.limit({"fam": "corners"}) == 5 and price.limit(None) == 3
+    before = [(c["label"], c["adjusted"]) for c in found(con)[0][1]]
+    _seed_sportradar_stats(con)
+    g, bets = found(con)[0]
+    assert [(c["label"], c["adjusted"]) for c in bets] == before and g["stats"] == "found" and bets[0]["basis"] == "prices and stats"
 
 
-def test_stats_that_point_against_a_pick_take_it_out(con, arsenal, monkeypatch, stats_in):
-    from app.analysis import reasoning
+def test_the_ai_chooses_among_different_bets_close_to_the_cheapest(con, arsenal):
     put(con, future(arsenal, 30))
-    now, real = int(time.time() * 1000), reasoning.reason_match
-
-    def shifted(by):
-        def run(priced, **k):
-            out = real(priced, **k)
-            for label, r in out["by_label"].items():
-                r.update(basis="prices and stats", reasoned_ev=priced[label]["ret"] - 1 - by, verdict="PASS")
-            return out
-        monkeypatch.setattr(reasoning, "reason_match", run)
-        g, cs = today.games_with_candidates(con, "fb", now, now + 5 * DAY, families=["goals"])[0]
-        return len(cs), g["against"]
-    assert shifted(0.01)[0] > 0 and shifted(0.01)[1] == 0
-    assert shifted(0.05)[0] == 0 and shifted(0.05)[1] > 0
+    f = choice.parse({}, None)
+    (g, bets), = choice.plan(found(con, families=choice.FAMILIES["fb"]), "cost", f)[0]
+    assert 2 <= len(bets) <= ranking.K and bets[0]["cost"] == min(b["cost"] for b in bets) and max(b["cost"] for b in bets) <= bets[0]["cost"] + ranking.CLOSE + 1e-6
+    same = [ranking._bet(b["label"], b) for b in bets]
+    assert len({(m, b["family"]) for m, b in zip(same, bets)}) == len(bets)
 
 
-def test_basketball_goes_by_the_same_rules(client, con, stats_in):
+def test_best_priced_games_lead_and_the_rest_is_one_press_away(client, con, arsenal):
+    ev = future(arsenal, 30)
+    for i in range(1, 24):
+        put(con, {**(dear(ev) if i < 6 else ev), "eventId": f"sr:match:{i}", "homeTeamName": f"H{i}", "awayTeamName": f"A{i}"})
+    html = page(client, "?sport=fb&step=3")
+    costs = [float(x.split("<")[0]) for x in html.split("Cost per 100</span><b>")[1:]]
+    assert cards(html) == 20 and costs == sorted(costs) and "3 more games have a pick, at a higher cost" in html
+    assert cards(page(client, "?sport=fb&step=3&show=40")) == 23
+
+
+def test_basketball_goes_by_the_same_rules(client, con):
     from test_calendar import nba
     put(con, nba())
-    now = int(time.time() * 1000)
-    games = today.games_with_candidates(con, "bb", now, now + 5 * DAY, families=["lines", "totals", "halves", "quarters"])
-    assert games[0][1] and all(c["cost"] <= 3 for c in games[0][1])
-    assert "Memphis" in page(client, "?sport=bb&step=3")
+    bets = found(con, "bb", families=["lines", "totals", "halves", "quarters"])[0][1]
+    assert bets and bets[0]["cost"] <= 3 and "Memphis" in page(client, "?sport=bb&step=3")
+
+
+def test_team_stats_can_be_asked_for_the_shown_picks(client, con, arsenal):
+    put(con, future(arsenal, 30))
+    html = page(client, "?sport=fb&step=3")
+    assert "Get their team stats" in html and f'type="hidden" name="eid" value="{EID}"' in html
+    r = client.post("/bridge/stats-games", data={"eid": EID}, headers=HERE).get_json()
+    assert r["id"] and "/stats_match_stats/" in bridge._job(con)["requests"][0]["url"]
+    store.put_blob(con, f"sr_match:{MID}", "meta", {"covers": {"leaguetable": False, "headtohead": False}})
+    con.commit()
+    assert "Get their team stats" not in page(client, "?sport=fb&step=3")                      # known to have none: asking again would never help
+
+
+# ---------- the Markets page ----------
+def markets(client, q=""):
+    return client.get("/markets" + q).get_data(as_text=True)
+
+
+def test_every_market_sportybet_offers_can_be_ticked(client, con, arsenal):
+    ev = future(arsenal, 30)
+    put(con, ev)
+    html = markets(client)
+    ids = {m["id"] for m in ev["markets"] if any(o["isActive"] == 1 and 0 < float(o["probability"]) < 1 for o in m["outcomes"])}
+    assert html.count('name="mids"') == len(ids) > 300 and "Player shots" in html and "Anytime Goalscorer" in html and "Tick at least one market" in html
+
+
+def test_a_player_market_gives_a_pick_that_can_go_into_a_code(client, con, arsenal):
+    put(con, future(arsenal, 30))
+    html = markets(client, "?f=1&mids=40")
+    assert cards(html) == 1 and "Anytime Goalscorer: Gyokeres, Viktor" in html and "6.2" in html
+    sel = json.loads(html.split("name=\"sel\" value='")[1].split("'")[0].replace("&#34;", '"'))
+    p = store.find_picks(con, [sel])[0]
+    assert p["raw"] and p["odds"] == 2.4 and client.post("/weigh", data={"sel": json.dumps(sel)}).get_json()["kept"] == 1
+    assert "Anytime Goalscorer" in markets(client)                          # the ticks are remembered
+    assert "Anytime Goalscorer: " not in page(client, "?sport=fb&step=3")   # and do not leak into Value Singles
+
+
+def test_a_worse_paid_name_is_swapped_for_the_same_bet_at_better_odds(client, con, arsenal):
+    put(con, future(arsenal, 30))
+    sel = {"eventId": EID, "marketId": "548", "specifier": "", "outcomeId": store.load_picks(con, [EID], ["goals"])[EID]["Multigoals: 3-4"]["oid"]}
+    b = ranking.better_copy(con, sel)
+    assert (b["label"], b["odds"], b["was"]) == ("Goal Bounds: 3-4", 2.4, 1.83)
+    assert ranking.better_copy(con, b["sel"]) is None
+    html = markets(client, "?f=1&mids=548")
+    assert cards(html) == 1 and "Same bet, better odds" in html
+
+
+def test_a_checked_code_takes_the_better_paid_copy(client, con, arsenal):
+    from conftest import make_code
+    ev = future(arsenal, 30)
+    put(con, ev)
+    oid = store.load_picks(con, [EID], ["goals"])[EID]["Multigoals: 3-4"]["oid"]
+    importer.import_text(con, json.dumps(make_code("TWIN01", ev, [("548", "", oid)])))
+    html = client.get("/check/TWIN01").get_data(as_text=True)
+    assert "Same bet, better odds" in html and "at 2.40 instead of 1.83" in html and "450001" in html
+
+
+def test_a_refund_counts_in_the_cost_of_a_market(con, arsenal):
+    ev = future(arsenal, 30)
+    put(con, ev)
+    cost = {r["name"]: r["cost"] for r in con.execute("SELECT name, cost FROM market_kinds")}
+    known = min(100 * (1 - v["ret"]) for k, v in store.load_picks(con, [EID], ["goals"])[EID].items() if k.startswith("Draw No Bet") and v["odds"] >= 1.2)
+    assert cost["Draw No Bet"] == pytest.approx(known) and "Asian Handicap" in cost and "Handicap" not in cost
+    line = lambda spec, a, b: ranking._refund({"specifier": spec, "outcomes": [{"probability": a}, {"probability": b}]})
+    assert line("total=10", ".45", ".43") == pytest.approx(0.12) and line("total=10.5", ".45", ".43") == 0 and line("goalnr=1", ".45", ".43") == 0
+
+
+def test_games_from_an_older_version_list_their_markets_too(client, con, arsenal):
+    put(con, future(arsenal, 30))
+    con.execute("DELETE FROM market_kinds")
+    con.commit()
+    assert markets(client).count('name="mids"') > 300

@@ -6,7 +6,7 @@ import time
 from flask import Blueprint, current_app, jsonify, redirect, request, url_for
 
 from .. import store
-from ..analysis import activity, choice, council, llm, price, review, today
+from ..analysis import activity, council, llm, review, today
 from ..db import connect, get_db
 
 bp = Blueprint("activity", __name__)
@@ -73,7 +73,7 @@ def feed():
     return jsonify(
         job=_fetch_job(con), items=activity.recent(con),
         groq={"state": "off" if not cfg["key"] else ("paused" if not cfg["on"] else "on"), "strict": cfg["strict"],
-              "research": cfg["research"], "model": cfg["model"],
+              "model": cfg["model"],
               "paused_until": int(llm.paused_until(con)) or None},
         cover=st.get("last_cover"), now=int(time.time()), stats_pass=_stats_pass(con))
 
@@ -88,11 +88,8 @@ def warm(db_path, sport, mode, start_ms, end_ms, f=None, wait=False, progress=No
     aid = activity.start(con, "groq", "Reviewing every game", f"{'Basketball' if sport == 'bb' else 'Football'}")
     try:
         f = f or simple.filters_for(con, sport)
-        games = today.games_with_candidates(con, sport, start_ms, end_ms, today.settled_calibration(con),
-                                            families=choice.FAMILIES[sport], tids=f["tid"], max_cost=price.limit(f))
-        plan, _ = choice.plan(games, mode, f)
+        plan = simple.find(con, sport, mode, start_ms, end_ms, f)[1]
         facts = [simple._facts(con, g, short, sport == "bb") for g, short in plan]
-        simple._with_research(con, facts, rounds=6)
         verdicts, note = review.complete(con, facts, mode, wait=wait, progress=progress)
         left = sum(1 for v in verdicts.values() if v["choice"] is None)
         undecided = len(facts) - len(verdicts)
@@ -165,7 +162,7 @@ def review_after_fetch(app, con):
     from . import now_ms, simple
     if not llm.active(con):
         return False
-    mode = store.settings(con).get("order", "safe")
+    mode = store.settings(con).get(*(("rank_order", "cost") if today.STRONG else ("order", "safe")))
     start_ms, end_ms = simple._window("3", "")
     jobs = [{"sport": sp, "mode": mode, "start": max(start_ms, now_ms()), "end": end_ms, "f": simple.filters_for(con, sp)} for sp in ("fb", "bb")]
     if app.config.get("TESTING"):

@@ -15,7 +15,6 @@ import pathlib
 import re
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
 import urllib.error
 import urllib.request
 
@@ -24,20 +23,14 @@ from . import activity
 
 URL = "https://api.groq.com/openai/v1/chat/completions"
 DEFAULT_MODEL = "llama-3.3-70b-versatile"
-RESEARCH_MODEL = "groq/compound-mini"      # Groq's model with built in web search
 CACHE_SECONDS = 6 * 3600       # the same facts get the same answer, so reloading a page costs nothing
 BATCH = 5                      # games per request; small enough for a free account's tokens per minute
 TIMEOUT = 25
-RESEARCH_TIMEOUT = 45
-RESEARCH_BUDGET_S = 50          # most time one page load may spend on web research
-RESEARCH_MAX = 8                # most games researched per page load; the rest wait for the next load
-RESEARCH_SECONDS = 12 * 3600
-NOTE_TYPES = {"injury", "suspension", "lineup", "rotation", "form", "motivation", "weather", "other"}
 MAX_REASON = 160
 
 AGENT_DIR = pathlib.Path(__file__).resolve().parent.parent / "agent"
 _ORDER_START = ("ROLE.md", "BOUNDARIES.md", "DECISION_PROCESS.md", "MARKETS.md")
-_ORDER_END = ("RESEARCH.md", "OUTPUT.md")
+_ORDER_END = ("OUTPUT.md",)
 _FALLBACK = ("You review sports picks. Choose one numbered option per game or none, using only the facts sent. "
              'Reply with JSON only: {"games": [{"id": "<id>", "choice": <number or null>, "reason": "<one sentence>", '
              '"confidence": "high" | "medium" | "low"}]}')
@@ -136,9 +129,7 @@ def config(con):
     key = (os.environ.get("GROQ_API_KEY") or s.get("groq_key") or "").strip()
     return {"key": key, "model": (s.get("groq_model") or DEFAULT_MODEL).strip(),
             "on": bool(s.get("groq_on", True)), "from_env": bool(os.environ.get("GROQ_API_KEY")),
-            "research": bool(s.get("groq_research", True)),
-            "strict": bool(s.get("groq_strict", True)),
-            "research_model": (s.get("groq_research_model") or RESEARCH_MODEL).strip()}
+            "strict": bool(s.get("groq_strict", True))}
 
 
 def active(con):
@@ -215,7 +206,7 @@ def _agent_stamp():
         return ""
 
 
-SWAP_DOWN = {"safe": 0.05, "pays": 0.10, "value": 1.0}   # how far below the best option's chance Groq's choice may sit
+SWAP_DOWN = {"cost": 1.0, "safe": 0.05, "pays": 0.10, "value": 1.0}   # how far below the best option's chance Groq's choice may sit
 
 
 def _chance(opt):
@@ -236,7 +227,7 @@ def _trust_rules(v, game, mode="safe"):
             v = {**v, "choice": 0, "confidence": "low", "reason": "Kept the program's first pick, because the other option had a worse price."}
     if v["choice"] is None and (not v["reason"] or v["confidence"] == "low"):
         return None                     # a pass must name a warning and be sure of it; otherwise the rules choose
-    has_evidence = bool((game.get("stats") or {}).get("found")) or bool(game.get("web_notes"))
+    has_evidence = bool((game.get("stats") or {}).get("found"))
     if not has_evidence and v["confidence"] == "high":
         v = {**v, "confidence": "medium"}   # nothing independent was sent, so nothing can justify high confidence
     return v
@@ -252,7 +243,7 @@ def _log(con, game, mode, model, v, first, task="pick"):
     con.execute("INSERT INTO llm_log VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (int(time.time()), str(game["id"]).split("#")[0], mode, model, pick, opts[0]["say"] if opts else "",
                  v["confidence"], v["reason"], game.get("basis"), int(bool((game.get("stats") or {}).get("found"))),
-                 int(bool(game.get("web_notes"))), chosen, opts[0].get("label") if opts else None, task))
+                 0, chosen, opts[0].get("label") if opts else None, task))
 
 
 def _key(game, mode, model, task="pick"):
@@ -410,88 +401,3 @@ def _json_from(text):
         if not m:
             raise ValueError("no json")
         return json.loads(m.group(0))
-
-
-def _clean_notes(reply):
-    """Notes that name a source and use a known type, trimmed. Anything else is dropped."""
-    out = []
-    for n in (reply.get("notes") or [])[:5] if isinstance(reply, dict) else []:
-        if not isinstance(n, dict):
-            continue
-        text = " ".join(str(n.get("text") or "").split())[:200]
-        src = " ".join(str(n.get("source") or "").split())[:80]
-        kind = str(n.get("type") or "other").lower()
-        if text and src:
-            out.append({"type": kind if kind in NOTE_TYPES else "other", "text": text, "source": src})
-    return out
-
-
-@_never_raise(dict)
-def research(con, games, cached_only=False):
-    """Look up the games that have no stats, on the web, with Groq's search model.
-    games: [{id, match, tournament, kickoff, ...}]. Returns ({id: [notes]}, note). Notes are unverified and
-    are only ever used to lower trust, never to raise it. Failures give no notes and one line for the page."""
-    cfg = config(con)
-    if not (cfg["key"] and cfg["on"] and cfg["research"]) or not games:
-        return {}, None
-    _ensure(con)
-    now = int(time.time())
-    out, todo = {}, []
-    for g in games:
-        k = "web:" + hashlib.sha256(json.dumps([g["match"], g.get("kickoff"), cfg["research_model"]]).encode()).hexdigest()
-        row = con.execute("SELECT body, saved_at FROM llm_cache WHERE key = ?", (k,)).fetchone()
-        if row and now - (row["saved_at"] or 0) < RESEARCH_SECONDS:
-            out[g["id"]] = json.loads(row["body"])
-        else:
-            todo.append((g, k))
-    note = None
-    if cached_only:
-        return out, None
-    if todo and _paused_note(con, "groq_pause_research"):
-        return out, _paused_note(con, "groq_pause_research")
-    if len(todo) > RESEARCH_MAX:
-        note = f"Web research covered {RESEARCH_MAX} games this time; reload to cover the rest."
-        todo = todo[:RESEARCH_MAX]
-
-    aid = activity.start(con, "web", f"Looking up {len(todo)} game{'s' if len(todo) != 1 else ''} online") if todo else None
-
-    def one(item):
-        g, _k = item
-        ask = {"match": g["match"], "competition": g.get("tournament"), "kickoff": g.get("kickoff")}
-        msg = [{"role": "system", "content": _read("RESEARCH.md") + '\nReply with JSON only: {"notes": [{"type": "injury|suspension|lineup|rotation|form|motivation|weather|other", "text": "...", "source": "..."}]}'},
-               {"role": "user", "content": json.dumps(ask, ensure_ascii=False)}]
-        try:
-            return item, _clean_notes(_json_from(_call(cfg, msg, timeout=RESEARCH_TIMEOUT, json_mode=False, model=cfg["research_model"]))), None
-        except LLMError as e:
-            if e.wait:
-                waits.append(e.wait)            # saved below, in the main thread, because the database stays there
-            return item, None, str(e)
-        except ValueError:
-            return item, [], None           # an unreadable reply counts as nothing found, and is not kept
-
-    started = time.time()
-    waits = []
-    with ThreadPoolExecutor(max_workers=3) as pool:          # the web calls run in threads, the database stays here
-        futures = [pool.submit(one, it) for it in todo]
-        for f in futures:
-            left = max(1, RESEARCH_BUDGET_S - (time.time() - started))
-            try:
-                (g, k), notes, err = f.result(timeout=left)
-            except Exception:
-                note = note or "Web research took too long for some games, so they went without it."
-                continue
-            if err:
-                note = f"Web research stopped: {err}."
-                if waits:
-                    _pause(con, max(waits), "groq_pause_research")
-                continue
-            out[g["id"]] = notes
-            if notes is not None:
-                con.execute("INSERT OR REPLACE INTO llm_cache VALUES(?,?,?)", (k, now, json.dumps(notes)))
-                con.commit()                     # a write is never left open while the next web answer is awaited
-    con.commit()
-    if aid is not None:
-        found = sum(1 for g, _k in todo if out.get(g["id"]))
-        activity.finish(con, aid, "error" if (note and "stopped" in note) else "done",
-                        f"Notes found for {found} of {len(todo)}" + (f". {note}" if note else ""))
-    return out, note

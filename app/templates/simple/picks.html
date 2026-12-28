@@ -1,19 +1,15 @@
 {% extends "base.html" %}
 {% import "_macros.html" as m with context %}
 {% import "simple/_parts.html" as s with context %}
-{% block title %}Value Singles · CodeMatch{% endblock %}
+{% block title %}{{ 'Markets' if markets_page else 'Value Singles' }} · CodeMatch{% endblock %}
 {% block body %}
-<h1>Value Singles</h1>
+<h1>{{ 'Markets' if markets_page else 'Value Singles' }}</h1>
 {% set keep = {'sport': sport, 'mode': mode} %}
 <div class="switches">
   {{ s.switch('sport', [('fb', 'Football'), ('bb', 'Basketball')], sport, keep) }}
 </div>
 {% if button_outdated %}<p class="msg err" role="alert"><b>Your CodeMatch bookmark is an old one, so it can't bring the stats.</b> Open <a href="{{ url_for('imports.index') }}#button">Settings</a>, drag the new button to your bookmarks bar and delete the old one.</p>{% endif %}
-{% set aiq = request.args.get('ai') %}
-{% if aiq == 'on' %}<p class="msg">The AI will look up those games online. Picks appear below when it finds something usable.</p>
-{% elif aiq == 'off' %}<p class="msg err">Turn Groq on with a key, and allow web lookup, in Settings first.</p>
-{% elif aiq == 'none' %}<p class="msg err">Tick at least one game first.</p>{% endif %}
-
+{% if markets_page %}{% include "simple/_market_picker.html" %}{% else %}
 <details class="card flow{{ ' now' if step == 1 }}{{ ' done' if board.n }}"{{ ' open' if step == 1 }}>
   <summary><span class="n">{{ '✓' if board.n else '1' }}</span> <b>Get the games</b>
     <span class="muted small">{% if board.n %}{{ board.n }} upcoming game{{ 's' if board.n != 1 }} in {{ board.leagues }} league{{ 's' if board.leagues != 1 }}{% if board.cal_at %}, listed {{ board.cal_at|ago }}{% endif %}{% else %}No upcoming games yet{% endif %}</span></summary>
@@ -44,57 +40,44 @@
     <div class="flow-go"><button type="button" data-cm-queue="{{ url_for('bridge.fetch_leagues') }}" data-label="Games of the ticked leagues" id="get-ticked">Fetch with the CodeMatch button</button>
       <span class="muted small" id="flow-count" aria-live="polite"></span>
       <span class="cm-status muted small" aria-live="polite"></span></div>
-    <p class="small muted">One click brings every market of these games. CodeMatch then checks the prices, gets the stats and gives you the picks.</p>
+    <p class="small muted">One click brings every market of these games. CodeMatch then prices every bet and shows you the best ones.</p>
     {% if board.saved %}<details class="small"><summary>Games already in ({{ board.saved }})</summary><ul class="plain flow-list">{% for d in board.days %}{% for l in d.leagues %}{% for g in l.games if g.state != 'listed' %}<li><b>{{ g.name }}</b> <small class="muted">{{ l.category }}{{ ', ' if l.category }}{{ l.name }} · {{ g.start_ms|kickoff('%d/%m/%Y %H:%M') }} · <span class="{{ 'good' if g.state == 'in' }}">{{ g.words }}</span></small></li>{% endfor %}{% endfor %}{% endfor %}</ul></details>{% endif %}
-    <details class="small"><summary>A game has no stats?</summary>
-    <p><button type="submit" formaction="{{ url_for('simple.ai_lookup') }}" class="secondary">Let the AI look up those games online instead</button></p>
-    <p class="muted">For the games of the ticked leagues that came without stats. The AI reads what it can find online and decides from that and the prices. Those picks are marked "No stats", and a game with nothing usable found stays out.</p></details>
   </form>
   {% else %}<p class="muted">Get the games first.</p>{% endif %}
 </details>
 
-<section class="card flow{{ ' now' if step == 3 }}">
-  <h3><span class="n">3</span> Your picks</h3>
-  {% if strong and n_checked %}<p class="small" id="checked-line"><b>{{ n_checked }} game{{ 's' if n_checked != 1 }} checked, {{ cards|length }} strong pick{{ 's' if cards|length != 1 }}.</b> <span class="muted">A strong pick costs at most {{ '%g'|format(max_cost) }} per 100 staked, and the season stats don't point against it.</span></p>{% endif %}
-  {% if strong and n_nostats %}<p class="small muted">{{ n_nostats }} game{{ 's' if n_nostats != 1 }} left out: Sportradar has no stats for {{ 'them' if n_nostats != 1 else 'it' }}.</p>{% endif %}
-  {% if strong and unstatted %}<form class="fetch" id="missing-stats" onsubmit="return false">{% for e in unstatted %}<input type="hidden" name="eid" value="{{ e }}">{% endfor %}
-    <span class="small"><b>{{ unstatted|length }} game{{ 's' if unstatted|length != 1 }} with a fair price still need{{ 's' if unstatted|length == 1 }} stats</b>, so {{ 'they are' if unstatted|length != 1 else 'it is' }} not used yet.</span>
-    <button type="button" class="secondary small" data-cm-queue="{{ url_for('bridge.stats_games') }}" data-label="Missing stats">Get the missing stats</button>
+{% endif %}
+<section class="card flow{{ ' now' if step == 3 or markets_page }}" id="picks">
+  <h3><span class="n">{{ 2 if markets_page else 3 }}</span> Your picks</h3>
+  {% if cards %}<p class="small" id="checked-line"><b>{{ n_checked }} game{{ 's' if n_checked != 1 }} checked.</b> The {{ cards|length }} best priced pick{{ 's are' if cards|length != 1 else ' is' }} below{% if mode == 'cost' %}, cheapest first{% endif %}. <span class="muted">Cost is what a bet loses on average for every 100 played. The lower, the better.</span></p>{% endif %}
+  {% if unstatted %}<form class="fetch" id="missing-stats" onsubmit="return false">{% for e in unstatted %}<input type="hidden" name="eid" value="{{ e }}">{% endfor %}
+    <span class="small muted">{{ unstatted|length }} of these picks come{{ 's' if unstatted|length == 1 }} from the odds only.</span>
+    <button type="button" class="secondary small" data-cm-queue="{{ url_for('bridge.stats_games') }}" data-label="Team stats">Get their team stats</button>
     <span class="cm-status muted small" aria-live="polite"></span></form>{% endif %}
   <form method="get" class="pick-filters" id="pick-filters">
     <input type="hidden" name="f" value="1"><input type="hidden" name="sport" value="{{ sport }}">
-    <label>Show first <select name="mode">{% for v, t in modes.items() %}<option value="{{ v }}"{{ ' selected' if v == mode }}>{{ t }}</option>{% endfor %}</select></label>
-    <label>Market <select name="fam">{% for v, t in markets %}<option value="{{ v }}"{{ ' selected' if v == f.fam }}>{{ t }}</option>{% endfor %}</select></label>
-    <label>Odds <select name="zone"><option value="">My range</option>{% for v, t in [('low', '1.10 to 1.49'), ('medium', '1.50 to 1.99'), ('high', '2.00 and up')] %}<option value="{{ v }}"{{ ' selected' if v == f.zone }}>{{ t }}</option>{% endfor %}</select></label>
-    <label class="range"{% if f.zone %} hidden{% endif %}>From <input name="lo" value="{{ '%g'|format(f.lo) }}" inputmode="decimal" size="4"> to <input name="hi" value="{{ '%g'|format(f.hi) }}" inputmode="decimal" size="4"></label>
     <label>When <select name="days">{% for v, t in [('today', 'Today'), ('tomorrow', 'Tomorrow'), ('weekend', 'Weekend'), ('3', 'Next 3 days'), ('7', 'Next 7 days')] %}<option value="{{ v }}"{{ ' selected' if v == days }}>{{ t }}</option>{% endfor %}</select></label>
     <label>Total odds I want <input name="goal" value="{{ '%g'|format(f.goal) if f.goal else '' }}" inputmode="decimal" size="5" placeholder="any"></label>
-    <details class="small"{% if f.tid or f.dir != 'all' or f.minp != 30 or date_val %} open{% endif %}><summary>More filters</summary>
+    {% for v in f.mids %}<input type="hidden" name="mids" value="{{ v }}">{% endfor %}
+    <details class="small"{% if f.tid or f.fam or f.zone or f.dir != 'all' or date_val %} open{% endif %}><summary>More options</summary>
       <div class="more">
+        <label>Show first <select name="mode">{% for v, t in modes.items() %}<option value="{{ v }}"{{ ' selected' if v == mode }}>{{ t }}</option>{% endfor %}</select></label>
+        {% if not markets_page %}<label>Market <select name="fam">{% for v, t in markets %}<option value="{{ v }}"{{ ' selected' if v == f.fam }}>{{ t }}</option>{% endfor %}</select></label>{% endif %}
+        <label>Odds <select name="zone"><option value="">My range</option>{% for v, t in [('low', '1.10 to 1.49'), ('medium', '1.50 to 1.99'), ('high', '2.00 and up')] %}<option value="{{ v }}"{{ ' selected' if v == f.zone }}>{{ t }}</option>{% endfor %}</select></label>
+        <label class="range"{% if f.zone %} hidden{% endif %}>From <input name="lo" value="{{ '%g'|format(f.lo) }}" inputmode="decimal" size="4"> to <input name="hi" value="{{ '%g'|format(f.hi) }}" inputmode="decimal" size="4"></label>
         <label>Wins at least <input name="minp" value="{{ '%g'|format(f.minp) }}" inputmode="decimal" size="3"> %</label>
         <label>Overs and unders <select name="dir">{% for v, t in dirs %}<option value="{{ v }}"{{ ' selected' if v == f.dir }}>{{ t }}</option>{% endfor %}</select></label>
         <label>Dates <input name="date" value="{{ date_show }}" size="24" placeholder="27/12/2026 to 31/12/2026"></label>
         {% if leagues %}<fieldset><legend>Leagues (none ticked means all)</legend>{% for l in leagues %}<label class="chip"><input type="checkbox" name="tid" value="{{ l.tournament_id }}"{{ ' checked' if l.tournament_id in f.tid }}> {{ l.category or '' }} {{ l.tournament }}</label>{% endfor %}</fieldset>{% endif %}
       </div></details>
-    <div class="go"><button>Show picks</button> <a class="small" href="{{ url_for('simple.today_page', sport=sport, mode='value', f=1, days='3') }}">Clear filters</a></div>
+    <div class="go"><button>Show picks</button> <a class="small" href="{{ url_for(request.endpoint, sport=sport, f=1, days='3', mids=f.mids) }}">Clear filters</a></div>
   </form>
 
-  {% if cards %}
-  <section class="board" aria-label="Decision summary">
-    <div class="board-top"><span class="n">{{ summary.picks }}</span><span>pick{{ 's' if summary.picks != 1 }} inside your filters, from {{ cover_n }} game{{ 's' if cover_n != 1 }}{{ ' with stats' if flow.need_stats }}</span>
-      <span class="muted small"><b>{{ summary.worth }}</b> worth a stake</span></div>
-    {% if ai_on %}<div class="board-chips">
-      <span class="chip agree"><b>{{ summary.agreed }}</b> agreed</span>
-      <span class="chip swap"><b>{{ summary.swapped }}</b> swapped for better</span>
-      <span class="chip out"><b>{{ summary.left_out }}</b> left out</span>
-    </div>
-    <p class="small muted">Every pick below was decided by a supervisor: {{ summary.both }} by both, {{ summary.reviewed - summary.both }} by one.</p>
-    {% else %}<p class="small">The supervisors are off, so these are the program's own picks. Add a Groq key in <a href="{{ url_for('imports.index') }}#groq">Settings</a> to have every pick checked.</p>{% endif %}
-  </section>
-  {% endif %}
+  {% if cards and not ai_on %}<p class="small muted">The AI is off, so these are the system's own picks. Add a Groq key in <a href="{{ url_for('imports.index') }}#groq">Settings</a> to have it decide.</p>
+  {% elif cards %}<p class="small muted">Every pick below was decided by the AI, from the best priced bets of its game: <b>{{ summary.agreed }}</b> kept, <b>{{ summary.swapped }}</b> changed{% if summary.left_out %}, <b>{{ summary.left_out }}</b> left out{% endif %}.</p>{% endif %}
   {% if undecided %}
   <section class="msg{{ ' err' if not reviewing }}" id="undecided"{% if reviewing %} data-review="{{ url_for('activity.review_status') }}"{% endif %}>
-    {% if reviewing %}<b>The supervisors are reviewing {{ undecided|length }} more game{{ 's' if undecided|length != 1 }}.</b> <span id="review-count" aria-live="polite"></span> They appear here when decided.
+    {% if reviewing %}<b>The AI is looking at {{ undecided|length }} more game{{ 's' if undecided|length != 1 }}.</b> <span id="review-count" aria-live="polite"></span> They appear here when decided.
     {% else %}<b>{{ undecided|length }} game{{ 's' if undecided|length != 1 }} could not be reviewed, so {{ 'they are' if undecided|length != 1 else 'it is' }} not shown as {{ 'picks' if undecided|length != 1 else 'a pick' }}.</b> {{ ai_note or '' }}
     <form method="post" action="{{ url_for('activity.review_start', sport=sport, mode=mode, date=date_val or None) }}"><button class="secondary small">Review them again</button></form>{% endif %}
     <details class="small"><summary>Which games?</summary><p>{{ undecided|join(', ') }}</p></details>
@@ -119,27 +102,21 @@
     {% elif f.goal and reviewing %}<p class="msg">Your picks for total odds of {{ '%g'|format(f.goal) }} are chosen when the reviews are done.</p>
     {% elif f.goal %}<p class="msg">These picks can't reach total odds of {{ '%g'|format(f.goal) }}. Ask for less, or widen the filters.</p>{% endif %}
     {{ s.tickbar() }}
-    {% for worth, title in [(true, 'Worth a stake'), (false, 'Highest chance inside your filters' if mode == 'safe' else 'Best on offer, no stake')] %}{% set group = cards|selectattr('worth', 'equalto', worth)|list %}{% if group %}
-    <h4 class="group">{{ title }} ({{ group|length }})</h4>
-    <p class="muted small">{% if worth %}Our estimate beats the price by more than our own possible error. {% if not proof.ok %}It is not proven yet, so a stake is never more than 1% of your bankroll. Proof means doing better than luck could over {{ proof.min_closes }} closing prices ({{ proof.closes }} so far) or {{ proof.min_results }} finished strong picks ({{ proof.results }} so far). {% endif %}Bet these as singles.{% elif mode == 'safe' %}The likeliest pick in each game, highest chance first, from SportyBet's odds with their margin taken out. A high chance is not a profit: the Edge shows what each one costs on average. -3% means about 3 lost for every 100 staked over time.{% else %}These fit your filters but don't beat the price by enough to trust. An Edge below zero is what the bet costs on average: -3% means about 3 lost for every 100 staked over time.{% endif %}</p>
-    <div class="picks">{% for c in group %}
+    <div class="picks">{% for c in cards %}
       <div>{{ s.pick_card(c, c.ticked) }}
       </div>
-    {% endfor %}</div>{% endif %}{% endfor %}
-    {% if more %}<p class="muted small">{{ more }} more games have a pick inside your filters. Narrow the filters to see them.</p>{% endif %}
-    {% if n_empty > 0 %}<p class="muted small">{{ n_empty }} game{{ 's' if n_empty != 1 }} with stats {{ 'have' if n_empty != 1 else 'has' }} nothing inside your filters.</p>{% endif %}
+    {% endfor %}</div>
+    {% if more %}<p class="small">{{ more }} more game{{ 's have' if more != 1 else ' has' }} a pick, at a higher cost. {% if more_show > (f.show or 20) %}<a href="{{ url_for(request.endpoint, sport=sport, show=more_show, date=date_val or None, step=None if markets_page else 3) }}#picks">Show more</a>{% endif %}</p>{% endif %}
     {% if held %}<p class="muted small">Held back before showing: {{ held }}.</p>{% endif %}
     {{ m.make_bar() }}
   </form>
   {% elif undecided %}
+  {% elif markets_page and not f.mids %}<p class="muted">Tick at least one market above.</p>
   {% elif not board.saved and not n_games %}<p class="muted">Your picks appear here after steps 1 and 2.</p>
-  {% elif passed %}<p><b>The supervisors left out every pick inside your filters.</b> Their reasons are below. Widen the filters to give them more to choose from.</p>
-  {% elif strong and not n_games %}<p><b>No game with a fair price in these days.</b> Fetch your leagues in step 2, or try more leagues or days.</p>
-  {% elif strong and n_checked %}<p><b>No strong pick inside your filters.</b> {% if not f.fam %}Try a wider range of odds, or choose a market: then up to 5 per 100 is allowed.{% else %}Try a wider range of odds or another market.{% endif %} Weaker picks are never used to fill the page.</p>
-  {% elif not n_games %}<p><b>No games in the time you chose.</b> Choose more days.</p>
-  {% elif not cover_n %}<p>{% if strong and not unstatted %}<b>None of these games has stats, so there is no pick.</b> Try more leagues or days.{% elif strong %}<b>No picks yet.</b> Press Get the missing stats above, then they appear here.{% else %}<b>These games are still waiting for stats.</b> Get them in step 2, then the picks appear here.{% endif %}</p>
-  {% elif refused[0] %}<p><b>Nothing worth showing inside your filters.</b> {{ refused[0] }} price{{ 's' if refused[0] != 1 }} fit, but the safety check refused {{ 'them all' if refused[0] != 1 else 'it' }}{% if refused[1] > 4 %}: even the cheapest costs about {{ '%.0f'|format(refused[1]) }} for every 100 staked{% else %}, because of warnings on the pick or its price{% endif %}. Stats for more games can change that, or try another market or a wider range of odds. <a href="{{ url_for('simple.today_page', sport=sport, mode='value', f=1, days='3') }}">Clear filters</a></p>
-  {% else %}<p><b>Nothing fits your filters.</b> {{ cover_n }} game{{ 's' if cover_n != 1 }} with stats {{ 'were' if cover_n != 1 else 'was' }} checked. Widen the odds, choose all markets, or lower the chance. <a href="{{ url_for('simple.today_page', sport=sport, mode='value', f=1, days='3') }}">Clear filters</a></p>{% endif %}
+  {% elif passed %}<p><b>The AI left out every game on this list.</b> Its reasons are below.{% if more %} <a href="{{ url_for(request.endpoint, sport=sport, show=more_show, date=date_val or None) }}">Look at the next ones</a>.{% endif %}</p>
+  {% elif not n_games %}<p><b>No games with these {{ 'markets' if markets_page else 'days' }}.</b> {% if markets_page %}Tick other markets, or choose more days.{% else %}Choose more days, or fetch more leagues in step 2.{% endif %}</p>
+  {% elif held %}<p><b>The odds need a refresh.</b> {{ n_games }} game{{ 's' if n_games != 1 }} found, but: {{ held }}. Fetch your leagues again.</p>
+  {% else %}<p><b>No bet fits these options.</b> {{ n_games }} game{{ 's were' if n_games != 1 else ' was' }} checked. <a href="{{ url_for(request.endpoint, sport=sport, f=1, days='3', mids=f.mids) }}">Clear them</a> to see the best picks.</p>{% endif %}
   {% if passed %}<details class="muted small"><summary>The supervisors left out {{ passed|length }} game{{ 's' if passed|length != 1 }}</summary>
     {% for p in passed %}<p>{{ p.match }}: {{ p.reason or 'no reason given' }}</p>{% endfor %}</details>{% endif %}
   {% if ai_note and not undecided %}<p class="muted small">{{ ai_note }}</p>{% endif %}

@@ -172,10 +172,10 @@ def test_ticked_leagues_bring_markets_then_stats_only_for_fair_games(client, con
     assert "/match_info/1" in " ".join(asked) and "/match_info/2" not in " ".join(asked)          # no stats for a game with no fair price
     for tail in ("stats_team_lastx/42", "stats_team_lastx/34", "stats_team_versusrecent/42/34", "stats_season_tables/7", "stats_season_uniqueteamstats/7"):
         assert any(u.endswith("/" + tail) for u in asked), tail
-    assert "2 games in with every market. 1 has a fair price, 1 costs too much and was set aside" in s["summary"]
+    assert "2 games in with every market. Stats asked for the best priced one" in s["summary"]
     assert not s["skipped"] and "step=3" in s["redirect_to"] and "date=" in s["redirect_to"]
     html = client.get(s["redirect_to"]).get_data(as_text=True)
-    assert "checked, every price costs too much" in html and dmy(ev["estimateStartTime"]) in html
+    assert "2 games ready" in html and dmy(ev["estimateStartTime"]) in html
 
 
 def test_what_sportradar_does_not_cover_is_not_asked_for(client, con, arsenal):
@@ -211,7 +211,7 @@ def test_without_a_pass_a_match_page_opens_and_the_markets_still_come(client, co
     assert j["want_stats"] and len(j["requests"]) == 2
     bridge._save(con, {**bridge._job(con), "status": "waiting"})
     _, s = click(client, con, r["id"], lambda u: {"bizCode": 10000, "data": ev} if u.endswith("A1") else None)
-    assert s["skipped"] and "Team stats were NOT fetched" in s["summary"] and s["picks_url"].startswith("/quick?")
+    assert not s["skipped"] and "Team stats were NOT fetched" in s["summary"] and s["redirect_to"].startswith("/quick?")      # on to the picks all the same
 
 
 def test_a_basketball_league_goes_the_same_way(client, con):
@@ -225,7 +225,7 @@ def test_a_basketball_league_goes_the_same_way(client, con):
     assert fetch(client, ["sr:tournament:132"], ev["estimateStartTime"]).status_code == 400          # not a football league
     r = fetch(client, ["sr:tournament:132"], ev["estimateStartTime"], sport="bb").get_json()
     asked, s = click(client, con, r["id"], lambda u: {"bizCode": 10000, "data": ev} if "factsCenter" in u else None)
-    assert asked[-1].endswith(f"/match_info/{mid}") and "1 has a fair price" in s["summary"]
+    assert asked[-1].endswith(f"/match_info/{mid}") and "best priced one" in s["summary"]
     assert con.execute("SELECT full_at FROM events").fetchone()["full_at"]                            # 319 of the 341 listed is the whole game
 
 
@@ -247,7 +247,7 @@ def test_a_fetch_from_the_basketball_leagues_page_brings_markets_and_stats_too(c
     assert r["need_pass"] and "/basketball/" in r["url"] and r["url"].endswith(ev["eventId"])
     asked, s = click(client, con, r["id"], lambda u: {"bizCode": 10000, "data": ev} if "factsCenter/event?" in u else league if "pcEvents" in u else None)
     assert asked[-1].endswith(f"/match_info/{mid}") and not any("A5" in u or u.endswith("/5") for u in asked)      # not the game three weeks away
-    assert "1 game in with every market. 1 has a fair price" in s["summary"] and s["skipped"]
+    assert "1 game in with every market. Stats asked for the best priced one" in s["summary"] and s["redirect_to"]
     assert "1 game ready" in client.get("/quick?sport=bb&step=2").get_data(as_text=True)
 
 
@@ -261,7 +261,7 @@ def test_an_old_bookmark_is_named_as_the_reason(client, con):
     client.post(f"/bridge/import?job={r['id']}&k={k}", data=json.dumps({"bizCode": 10000, "data": ev}), headers=SB)
     client.post(f"/bridge/done?job={r['id']}&failed=0&k={k}", headers=SB)
     s = client.get(f"/bridge/status?job={r['id']}").get_json()
-    assert s["skipped"] and s["old_button"] and "is an old one" in s["summary"]
+    assert s["old_button"] and "is an old one" in s["summary"]
     assert "bookmark is an old one" in client.get("/quick?sport=bb").get_data(as_text=True)
 
 

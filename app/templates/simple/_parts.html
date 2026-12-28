@@ -12,32 +12,20 @@
     data-odds="{{ c.odds }}" data-prob="{{ c.prob }}" data-game="{{ c.event_id }}" aria-label="Select {{ c.match }}: {{ c.say }}"></label>
   <div class="body">
   <header><b>{{ c.match }}</b><span class="muted small">{{ c.start_ms|kickoff }}</span></header>
-  <p class="say">{{ c.say }}{% if c.verdict == 'STRONG' %} <span class="tag">Strong pick</span>{% endif %}</p>
-  {% set e = edge_of(c) %}
+  <p class="say">{{ c.say }}</p>
   <div class="pick-strip">
     <div><span>Odds</span><b>{{ '%.2f'|format(c.odds) }}</b></div>
-    <div><span>Break-even</span><b>{{ e.break_even|pct(1) if e else '-' }}</b></div>
-    <div><span>Est. / Book</span><b>{{ c.adjusted|pct(1) }} / {{ c.prob|pct(1) }}</b></div>
+    <div><span>Chance</span><b>{{ c.prob|pct }}</b></div>
+    {% if c.cost is defined and c.cost is not none %}<div><span>Cost per 100</span><b>{{ '%.1f'|format([c.cost, 0]|max) }}</b></div>{% endif %}
   </div>
-  {% if e %}
-  <div class="pick-strip money">
-    <div><span>Edge</span><b class="{{ 'good' if e.ev > 0.005 else 'muted' }}">{{ '%+.1f'|format(e.ev * 100) }}%</b></div>
-    <div><span>Margin</span><b>{{ '%.1f'|format(e.margin * 100) }}%</b></div>
-    <div><span>Stake</span><b>{% if e.cash %}{{ '%.2f'|format(e.cash) }}{% elif e.share %}{{ '%.1f'|format(e.share * 100) }}% of bankroll{% else %}none{% endif %}</b></div>
-  </div>
-  {% if e.note %}<p class="muted small">{{ e.note }}</p>{% endif %}{% endif %}
-  <p class="line">Wins <b>{{ c.in_ten }}</b>{% if c.push %} · stake back {{ in_ten(c.push) }}{% endif %}
+  <p class="line">Wins <b>{{ c.in_ten }}</b>{% if c.push %} · stake back {{ in_ten(c.push) }}{% endif %}{% if c.nostats %} · <span class="muted">odds only, no team stats</span>{% endif %}
     {% if c.move and c.move <= -1 %}<span class="muted" title="Odds have fallen since first seen"> · ▼ {{ '%.0f'|format(-c.move) }}%</span>
     {% elif c.move and c.move >= 1 %}<span class="muted" title="Odds have risen since first seen"> · ▲ {{ '%.0f'|format(c.move) }}%</span>{% endif %}</p>
+  {% if c.copy_of %}<p class="why"><b>Same bet, better odds:</b> SportyBet also sells it as "{{ c.copy_of }}" at {{ '%.2f'|format(c.copy_odds) }}. This one wins on exactly the same results.</p>{% endif %}
   {% if c.ai %}<p class="ai{{ ' flag' if c.ai.flag }}"><b>{{ 'Not reviewed by Groq' if c.ai.unreviewed else ('Groq says leave it out' if c.ai.flag else (((c.ai.by ~ (' agree' if ' and ' in c.ai.by else ' agrees')) if c.ai.by else 'Groq agrees') if c.ai.agrees else 'Swapped for a better option')) }}</b>{% if c.ai.was %} (was {{ c.ai.was }}){% endif %}{% if c.ai.reason %}: {{ c.ai.reason }}{% endif %}</p>{% endif %}
-  {% if c.nostats %}<p class="watch"><b>No stats.</b> Sportradar had none for this game, so it was decided from the prices and what the AI found online.</p>{% endif %}
   {% if c.why %}<p class="why">Why: {{ c.why|join('. ') }}</p>{% endif %}
   {% if c.watch %}<p class="watch">Watch out: {{ c.watch|join('. ') }}</p>{% endif %}
-  <details><summary>More detail</summary>
-    <p class="small">SportyBet's chance {{ c.prob|pct(1) }}. Our adjusted estimate {{ c.adjusted|pct(1) }}
-    (not yet tested against enough results). Market name: {{ c.label }}.</p>
-    {% for n in c.pros + c.cons %}<p class="small muted">{{ n }}</p>{% endfor %}
-  </details>
+  <p class="muted small">SportyBet's name for it: {{ c.label }}</p>
   </div>
 </article>
 {% endmacro %}

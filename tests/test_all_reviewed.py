@@ -145,7 +145,7 @@ def test_the_real_app_opens_at_once_and_finishes_in_the_background(app, client, 
     activity._STATE["last"].clear()
     t = time.time()
     html = client.get("/quick").get_data(as_text=True)
-    assert time.time() - t < 10 and "The supervisors are reviewing 2 more games" in html and '<article class="pick' not in html
+    assert time.time() - t < 10 and "The AI is looking at 2 more games" in html and '<article class="pick' not in html
     assert 'data-review="/review/status"' in html and client.get("/review/status").get_json()["running"]
     gate.set()
     for _ in range(100):
@@ -155,7 +155,7 @@ def test_the_real_app_opens_at_once_and_finishes_in_the_background(app, client, 
         time.sleep(0.1)
     assert not s["running"] and (s["done"], s["total"]) == (2, 2)
     html = client.get("/quick").get_data(as_text=True)
-    assert html.count('<article class="pick') == 2 and 'data-review="' not in html and "Every pick below was decided by a supervisor" in html
+    assert html.count('<article class="pick') == 2 and 'data-review="' not in html and "Every pick below was decided by the AI" in html
 
 
 def test_a_review_that_cannot_finish_does_not_start_over_and_over(app, client, con, arsenal, monkeypatch):

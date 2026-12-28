@@ -38,6 +38,8 @@ CREATE TABLE IF NOT EXISTS picks(
 CREATE INDEX IF NOT EXISTS picks_ev ON picks(event_id, family);
 CREATE INDEX IF NOT EXISTS picks_bkey ON picks(bkey, event_id);
 CREATE INDEX IF NOT EXISTS picks_val ON picks(prob_ok, cond, ret, prob);
+CREATE TABLE IF NOT EXISTS market_kinds(event_id TEXT, mid TEXT, name TEXT, grp TEXT, cost REAL, saved_at INTEGER);
+CREATE INDEX IF NOT EXISTS market_kinds_ev ON market_kinds(event_id);
 CREATE TABLE IF NOT EXISTS made_codes(code TEXT PRIMARY KEY, made_at INTEGER);
 CREATE TABLE IF NOT EXISTS priced_at(event_id TEXT PRIMARY KEY, saved_at INTEGER, banned INTEGER);
 CREATE TABLE IF NOT EXISTS hub_outcomes(

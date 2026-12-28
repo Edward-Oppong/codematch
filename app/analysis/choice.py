@@ -14,7 +14,8 @@ MARKETS = {"fb": [("", "All markets"), ("winner", "Winner and double chance"), (
                   ("team_totals", "Team points"), ("halves", "Halves"), ("quarters", "Quarters")]}
 ZONES = {"low": (1.10, 1.50), "medium": (1.50, 2.00), "high": (2.00, 10.0)}
 DIRS = [("all", "Overs and unders"), ("no_unders", "No unders"), ("over", "Overs only"), ("under", "Unders only")]
-DEFAULTS = {"fam": "", "zone": "", "lo": 1.20, "hi": 10.0, "minp": 30.0, "dir": "all", "tid": [], "goal": None, "days": "3"}
+DEFAULTS = {"fam": "", "zone": "", "lo": 1.20, "hi": 10.0, "minp": 30.0, "dir": "all", "tid": [], "goal": None, "days": "3", "mids": [], "show": 0}
+MARKET_DEFAULTS = {"lo": 1.20, "hi": 50.0, "minp": 10.0}     # the Markets page: a player to score is a fair wish at 30%, so the net is wider
 MAX_GAMES = 80              # games given to the supervisors, all of them reviewed
 CLOSE = 0.03                # options this near the best price are worth the supervisors' look
 _HALF = re.compile(r"\b(1H|2H|1st half|2nd half|halves|half|HT)\b", re.I)
@@ -28,18 +29,20 @@ def _number(v, lo, hi, default):
         return default
 
 
-def parse(args, saved=None, sport="fb"):
+def parse(args, saved=None, sport="fb", base=None):
     """The filters from the address, or the ones used last time when the address names none."""
-    if not any(k in args for k in (*DEFAULTS, "f") if k != "days"):
-        got = {**DEFAULTS, **{k: v for k, v in (saved or {}).items() if k in DEFAULTS}}
+    base = {**DEFAULTS, **(base or {})}
+    if not any(k in args for k in (*DEFAULTS, "f") if k not in ("days", "show")):
+        got = {**base, **{k: v for k, v in (saved or {}).items() if k in DEFAULTS}}
     else:
-        lo, hi = _number(args.get("lo"), 1.01, 1000, DEFAULTS["lo"]), _number(args.get("hi"), 1.01, 1000, DEFAULTS["hi"])
-        got = {**DEFAULTS, "fam": args.get("fam") or "", "zone": args.get("zone") or "", "lo": min(lo, hi), "hi": max(lo, hi),
-               "minp": _number(args.get("minp"), 1, 99, DEFAULTS["minp"]), "dir": args.get("dir") or "all",
+        lo, hi = _number(args.get("lo"), 1.01, 1000, base["lo"]), _number(args.get("hi"), 1.01, 1000, base["hi"])
+        got = {**base, "mids": [m for m in args.getlist("mids") if re.fullmatch(r"\w{1,20}", m)][:400], "fam": args.get("fam") or "", "zone": args.get("zone") or "", "lo": min(lo, hi), "hi": max(lo, hi),
+               "minp": _number(args.get("minp"), 1, 99, base["minp"]), "dir": args.get("dir") or "all",
                "tid": [t for t in args.getlist("tid") if t][:200], "goal": _number(args.get("goal"), 1.01, 1000, None)}
         got["days"] = (saved or {}).get("days") or DEFAULTS["days"]
     if args.get("days"):
         got["days"] = args["days"]
+    got["show"] = int(_number(args.get("show"), 0, 100, 0))
     if got["fam"] not in [k for k, _ in MARKETS[sport]]:
         got["fam"] = ""
     if got["dir"] not in [k for k, _ in DIRS]:
@@ -131,6 +134,9 @@ def refused(games, f):
 def plan(games, mode, f):
     """([(game, options)], games left over): the best priced games first, at most MAX_GAMES. Games still waiting for
     stats have no options and are not in it."""
+    if today.STRONG:
+        from . import ranking
+        return ranking.plan(games, mode if mode in ranking.MODES else "cost", f)
     aim = {}
     if f["goal"]:                               # the likeliest way to the total odds, over every option of every game
         got = target.best_for_odds([within(cands, f) for _, cands in games], f["goal"]) or []

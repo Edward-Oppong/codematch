@@ -22,7 +22,7 @@ def _page(msgs=(), models=None, or_list=None):
     from ..analysis import record
     from . import now_ms
     health = record.data_health(con, now_ms())
-    groq = {"saved": bool(cfg["key"]), "tail": cfg["key"][-4:], "model": cfg["model"], "on": cfg["on"], "research": cfg["research"], "strict": cfg["strict"], "research_model": cfg["research_model"], "from_env": cfg["from_env"]}
+    groq = {"saved": bool(cfg["key"]), "tail": cfg["key"][-4:], "model": cfg["model"], "on": cfg["on"], "strict": cfg["strict"], "from_env": cfg["from_env"]}
     cc = council.config(con)
     cncl = {"saved": bool(cc["key"]), "tail": cc["key"][-4:], "models": cc["models"], "on": cc["on"], "from_env": cc["from_env"],
             "left": council.left_today(con), "cap": council.DAILY_CAP}
@@ -55,9 +55,7 @@ def _groq_store():
     key = (request.form.get("key") or "").strip()
     values = {"groq_model": (request.form.get("model") or llm.DEFAULT_MODEL).strip() or llm.DEFAULT_MODEL,
               "groq_on": bool(request.form.get("on")),
-              "groq_research": bool(request.form.get("research")),
-              "groq_strict": bool(request.form.get("strict")),
-              "groq_research_model": (request.form.get("research_model") or llm.RESEARCH_MODEL).strip() or llm.RESEARCH_MODEL}
+              "groq_strict": bool(request.form.get("strict"))}
     if key:
         values["groq_key"] = key
     store.save_settings(con, **values)
@@ -83,15 +81,14 @@ def groq_models():
 
 @bp.post("/groq-model")
 def groq_model():
-    """Use one of the models Groq listed, for the review or for the web lookup, then test it."""
+    """Use one of the models Groq listed, for the review, then test it."""
     con = get_db()
     name = " ".join((request.form.get("model") or "").split())
-    which = "groq_research_model" if request.form.get("for") == "research" else "groq_model"
     if not name or len(name) > 120:
         return _page([(False, "Pick a model from the list.")])
-    store.save_settings(con, **{which: name})
+    store.save_settings(con, groq_model=name)
     ok, msg = llm.test_connection(con)
-    return _page([(True, f"Saved {name} for {'web lookup' if which == 'groq_research_model' else 'reviewing picks'}."), (ok, msg)])
+    return _page([(True, f"Saved {name} for reviewing picks."), (ok, msg)])
 
 
 @bp.post("/stats-age")

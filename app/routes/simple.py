@@ -1,4 +1,4 @@
-"""The four everyday pages: Today, Check a code, Build a slip and My results."""
+"""The everyday pages: Value Singles, Markets, Check a code, Build a slip and My results."""
 import datetime
 import json
 import math
@@ -10,7 +10,7 @@ from flask import Blueprint, current_app, jsonify, redirect, render_template, re
 from .. import dates, fixtures, store
 from ..analysis import codes as review
 from ..analysis import review as supervise
-from ..analysis import choice, disguise, dossier, edge, features, gate, llm, overlap, price, reasoning, supervisor, record, settle, target, today, words
+from ..analysis import choice, disguise, dossier, features, gate, llm, overlap, ranking, reasoning, supervisor, record, settle, target, today, words
 from ..db import get_db
 from ..sources.sportybet import snippets
 from . import now_ms, num, weekend_bounds
@@ -50,10 +50,11 @@ def _choices(con):
     a = request.args
     sport = "bb" if a.get("sport") == "bb" else "fb"
     mode = a.get("mode")
-    if mode in today.MODES:
-        store.save_settings(con, order=mode)
+    modes, key, first = (ranking.MODES, "rank_order", "cost") if today.STRONG else (today.MODES, "order", "safe")
+    if mode in modes:
+        store.save_settings(con, **{key: mode})
     else:
-        mode = store.settings(con).get("order", "safe")
+        mode = store.settings(con).get(key, first)
     span = dates.span(a.get("date"))
     date_val = dates.key(*span) if span else ""
     days = "custom" if date_val else (a.get("days") if a.get("days") in DAYS else "3")
@@ -87,42 +88,6 @@ def _facts(con, g, short, basketball):
     stats = dossier.build(con, g["home"], g["away"], "sr:sport:2" if basketball else "sr:sport:1", g["event_id"])
     return {"id": g["event_id"], "match": f'{g["home"]} v {g["away"]}', "tournament": g.get("tournament"),
             "kickoff": g.get("start_ms"), "basis": first.get("basis") or "prices only", "stats": stats, "options": options}
-
-
-def _with_research(con, facts, rounds=1, cached_only=False):
-    """Add web notes to the games the app has no stats for. Returns the page note, if any.
-    One round looks up at most a few games; 'review every game' asks for several rounds, and answers are saved,
-    so each round moves on to the games not yet covered."""
-    need = [f for f in facts if not (f.get("stats") or {}).get("found")]
-    page_note = None
-    for _ in range(max(1, rounds) if need else 0):
-        notes, page_note = llm.research(con, need, cached_only=cached_only)
-        for f in facts:
-            if notes.get(f["id"]):
-                f["web_notes"] = notes[f["id"]]
-        if not page_note or "stopped" in page_note:
-            break
-    return page_note
-
-
-@bp.post("/ai-lookup")
-def ai_lookup():
-    """Let the AI look up the ticked games online and decide them without Sportradar stats. Shown on the card as such."""
-    con = get_db()
-    eids = [e for e in dict.fromkeys(request.form.getlist("eid")) if e.startswith("sr:match:") and e.split(":")[-1].isdigit()][:40]
-    span = [dates.day(request.form.get(k)) for k in ("from", "to")]
-    if not eids and all(span) and span[0] <= span[1]:           # the ticked leagues: their fetched games that have no stats
-        sid = "sr:sport:2" if request.form.get("sport") == "bb" else "sr:sport:1"
-        rows = fixtures.in_leagues(con, sid, request.form.getlist("tid"), *dates.window(*span))
-        have = {r["event_id"] for r in store.list_events(con, now_ms(), None, sport_id=sid)}
-        eids = [r["event_id"] for r in rows if r["event_id"] in have and today.stats_state(con, r)[0] != "found"][:40]
-    if not eids:
-        return redirect(url_for("simple.today_page", ai="none"))
-    if not (llm.active(con) and llm.config(con)["research"]):
-        return redirect(url_for("simple.today_page", ai="off"))
-    for e in eids:
-        store.put_blob(con, f"ai_ok:{e.split(':')[-1]}", "meta", {"ts": int(time.time())})
-    return redirect(url_for("simple.today_page", ai="on"))
 
 
 MAX_LISTED = 200
@@ -179,36 +144,52 @@ def filters_for(con, sport, args=None):
     return choice.parse(args if args is not None else MultiDict(), choice.saved(store.settings(con), sport), sport)
 
 
+def find(con, sport, mode, start_ms, end_ms, f):
+    """(every game with its bets, [(game, the bets a supervisor may choose from)], games left over) for one set of filters."""
+    games = today.games_with_candidates(con, sport, start_ms, end_ms, None if today.STRONG else today.settled_calibration(con),
+                                        families=choice.FAMILIES[sport], tids=f["tid"], mids=f["mids"])
+    if f["mids"]:
+        games = ranking.swap_copies(con, games, f)
+    plan, more = choice.plan(games, mode, f)
+    return games, plan, more
+
+
+@bp.get("/markets")
+def markets_page():
+    """Every kind of market SportyBet offers on the fetched games. Tick some, and the system finds the best priced bet in them for each game."""
+    return today_page(markets=True)
+
+
 @bp.get("/quick")
-def today_page():
+def today_page(markets=False):
     """Picks: one page. Get the games, choose the leagues, then every pick inside the person's filters, each one
     checked by the supervisors, who may swap it for a better option inside the same filters."""
     con = get_db()
     sport, mode, _, date_val = _choices(con)
-    f = filters_for(con, sport, request.args)
+    slot = f"{sport}_markets" if markets else sport            # the Markets page remembers its own filters
+    f = choice.parse(request.args, choice.saved(store.settings(con), slot), sport, choice.MARKET_DEFAULTS if markets else None)
+    f = {**f, "fam": ""} if markets else {**f, "mids": []}
     if f["days"] not in DAYS:
         f["days"] = "3"
     if "f" in request.args:                       # the form was sent: remember it for next time
         kept = dict(store.settings(con).get("picks_filters") or {})
-        kept[sport] = f
+        kept[slot] = {**f, "show": 0}
         store.save_settings(con, picks_filters=kept)
     days = "custom" if date_val else f["days"]
     start_ms, end_ms = _window(days, date_val)
     now = now_ms()
-    games = today.games_with_candidates(con, sport, max(start_ms, now), end_ms, today.settled_calibration(con),
-                                        families=choice.FAMILIES[sport], tids=f["tid"], max_cost=price.limit(f))
+    kinds, n_kind_games = ranking.kinds(con, sport, max(start_ms, now), end_ms, f["tid"]) if markets else ([], 0)
+    games, plan, more = find(con, sport, mode, max(start_ms, now), end_ms, f) if not markets or f["mids"] else ([], [], 0)
     flow = _flow(con, sport, now)
-    held, waiting_games = {}, []
+    held = {}
     for g, _ in games:
         for k, n in (g.get("held") or {}).items():
             held[k] = held.get(k, 0) + n
-    plan, more = choice.plan(games, mode, f)
     ready = sum(1 for g, _ in games if not g.get("waiting_stats"))
     facts = [_facts(con, g, opts, sport == "bb") for g, opts in plan]
     ai_on, verdicts, ai_note, reviewing = llm.active(con), {}, None, False
     if plan and ai_on:
         here = bool(current_app.config.get("TESTING"))          # tests review inside the page; the app does it in the background
-        web_note = _with_research(con, facts, rounds=6 if request.args.get("review") == "all" else 1, cached_only=not here)
         if here:
             verdicts, ai_note = supervise.complete(con, facts, mode)
         else:
@@ -218,21 +199,15 @@ def today_page():
                 job = {"sport": sport, "mode": mode, "start": max(start_ms, now), "end": end_ms, "f": f}
                 reviewing = reviews.request_review(current_app._get_current_object(), [job])
                 ai_note = None if reviewing else reviews.why_undecided(job)
-        ai_note = ai_note or web_note
     try:
         store.save_settings(con, last_cover=[sum(1 for x in facts if (x.get("stats") or {}).get("found")), len(facts)])
     except Exception:
         pass                                     # only feeds the Activity panel
-    web_by_id = {x["id"]: x.get("web_notes") for x in facts}
     cards, chosen, approved, saved, passed, undecided = [], [], [], [], [], []
     for g, opts in plan:
         ai, first = verdicts.get(g["event_id"]), opts[0]
         if ai_on and not ai:                      # no supervisor has decided this game, so it is not a pick
             undecided.append(f'{g["home"]} v {g["away"]}')
-            continue
-        if g.get("ai_only") and (not ai or not web_by_id.get(g["event_id"])):
-            # no stats, so the AI's online lookup is the only evidence: without notes and a review there is no pick
-            waiting_games.append(g["event_id"])
             continue
         if ai and ai["choice"] is None:
             passed.append({"match": f'{g["home"]} v {g["away"]}', "reason": ai["reason"]})
@@ -248,17 +223,14 @@ def today_page():
             approved.append((best.get("sel"), best["odds"]))
         saved.append(g.get("saved_at") or 0)
         cards.append({**_card(best, sport == "bb", flow["need_stats"]), "tournament": g.get("tournament"), "ai": note, "n_options": len(opts),
-                      "nostats": bool(g.get("ai_only")), "worth": (best.get("kelly") or 0) > 0})
+                      "nostats": g.get("stats") not in (None, "found"), "worth": (best.get("kelly") or 0) > 0})
     if approved:
         supervisor.remember_approved(con, approved)
-    for x in flow["games"]:                       # what this page found out about a game says more than its saved state
-        if x["eid"] in waiting_games:
-            x.update(state="ai", words="the AI found nothing usable online yet, or has not reviewed it")
     step = request.args.get("step")
     known = {x["eid"]: (x["state"], x["words"]) for x in flow["games"]}       # the next 3 days, judged the way the picks are
     board = fixtures.board(con, "sr:sport:2" if sport == "bb" else "sr:sport:1", now,
                            stats_of=lambda g: known.get(g["event_id"]) or today.stats_state(con, g))
-    unstatted = [g["event_id"] for g, _ in games if g.get("waiting_stats") and not g.get("no_stats")] if today.STRONG else []
+    unstatted = [c["event_id"] for c in cards if c["nostats"] and today.stats_state(con, c)[0] != "none"][:30] if today.STRONG else []
     step = int(step) if step in ("1", "2", "3") else (1 if not board["n"] else 2 if not board["saved"] else 2 if flow["need_stats"] and not (flow["ready"] or cards or passed or undecided) else 3)
     if step == 2 and not board["n"]:
         step = 1
@@ -285,9 +257,9 @@ def today_page():
     soon = record.closing_soon(con, now)
     leagues = [l for l in store.imported_leagues(con, sport_id="sr:sport:2" if sport == "bb" else "sr:sport:1") if (l["last"] or 0) >= now]
     return render_template(
-        "simple/picks.html", cards=cards, unstatted=unstatted, strong=today.STRONG, max_cost=price.limit(f),
-        n_checked=ready, n_dear=sum(1 for g, c in games if not c and not g.get("waiting_stats")), n_nostats=sum(1 for g, _ in games if g.get("no_stats")),
-        date_show=dates.show(date_val), from_day=dates.show(span[0].isoformat()), to_day=dates.show(span[1].isoformat()), sport=sport, mode=mode, days=days, date_val=date_val, day_names=DAYS, modes=today.MODES,
+        "simple/picks.html", cards=cards, unstatted=unstatted, strong=today.STRONG, markets_page=markets, kinds=kinds, n_kind_games=n_kind_games,
+        n_checked=ready, more_show=min(ranking.MAX_SHOWN, (f["show"] or ranking.SHOWN) + ranking.SHOWN),
+        date_show=dates.show(date_val), from_day=dates.show(span[0].isoformat()), to_day=dates.show(span[1].isoformat()), sport=sport, mode=mode, days=days, date_val=date_val, day_names=DAYS, modes=ranking.MODES if today.STRONG else today.MODES,
         flow=flow, board=board, step=step, f=f, markets=choice.MARKETS[sport], dirs=choice.DIRS, leagues=leagues, combo=combo, more=more,
         cover_n=ready, passed=passed, undecided=undecided, reviewing=reviewing, summary=summary, ai_note=ai_note, ai_on=ai_on, n_games=len(games),
         refused=choice.refused(games, f) if not cards and not passed and not undecided else (0, None), n_empty=ready - len(plan) - more, proof=record.proof(con), closing=snippets.events_snippet(soon) if soon else None, n_closing=len(soon),
@@ -302,7 +274,7 @@ MAX_PICKS = 8
 def build():
     con = get_db()
     _, mode, days, date_val = _choices(con)
-    mode = "safe" if mode == "value" else mode          # a slip of several picks is built by chance or by odds
+    mode = "safe" if mode in ("value", "cost") else mode          # a slip of several picks is built by chance or by odds
     sport = request.args.get("sport") if request.args.get("sport") in ("fb", "bb") else "both"
     by = request.args.get("by") if request.args.get("by") in ("chance", "odds") else ("odds" if request.args.get("odds") else "chance")
     goal = num(request.args, "odds", None) if by == "odds" else None
@@ -335,9 +307,7 @@ def build():
         total = target.totals(picked)
         legs = [_card(c, sport_of[c["event_id"]] == "bb") for c in sorted(picked, key=lambda c: c["start_ms"] or 0)]
         facts = [_facts(con, c, [c], sport_of[c["event_id"]] == "bb") for c in picked]
-        web_note = _with_research(con, facts) if llm.active(con) else None
         verdicts, ai_note = llm.judge(con, facts, mode, task="slip")
-        ai_note = ai_note or web_note
         for leg in legs:
             v = verdicts.get(leg["event_id"])
             if v:
@@ -349,7 +319,7 @@ def build():
                 leg["ai"] = {"unreviewed": True, "reason": "", "confidence": "", "agrees": False, "flag": False}
     return render_template("simple/build.html", legs=legs, total=total, goal=goal, sport=sport, mode=mode, by=by,
                            want=want, minp=minp, floors=CHANCE_FLOORS, ladder=ladder, short=short,
-                           asked=asked, days=days, date_val=date_val, day_names=DAYS, modes={k: v for k, v in today.MODES.items() if k != "value"}, n_games=n_games,
+                           asked=asked, days=days, date_val=date_val, day_names=DAYS, modes={k: v for k, v in today.MODES.items() if k in ("safe", "pays")}, n_games=n_games,
                            ai_note=ai_note, ai_on=llm.active(con))
 
 
@@ -557,6 +527,15 @@ def check_code(code):
                      "started": (l.get("start_ms") or 0) < now,
                      "sel": sel if sel["marketId"] and sel["outcomeId"] else None})
     ai_note, ai_state = _groq_audit(con, rows, legs, safer, now)
+    for r in rows:                                # the same bet under another name that pays more: nothing to decide, so it is simply taken
+        swapped = r["new"]["changed"] and (r.get("ai") or {}).get("says") == "take the safer swap"
+        b = ranking.better_copy(con, r["sel"] if swapped else _sel_of(r["leg"]) or r["sel"]) if r["sel"] and not r["started"] else None
+        if b:
+            if not swapped:
+                r["say_new"] = None               # his own bet stays, better paid
+            home, _, away = (r["leg"].get("match") or "").partition(" v ")
+            r["sel"], r["twin"] = b["sel"], b
+            r["use"] = {**(r.get("use") or r["new"]), "odds": b["odds"], "prob": b["prob"]}
     pairs = overlap.find(legs)
     missing = list(dict.fromkeys((l["event_id"], l["match"]) for l, c in zip(stored, contexts)
                                  if c.get("why") == "game not imported"))

@@ -2,7 +2,8 @@
 
 Work through each game in this order and stop at the first step that settles it.
 
-1. Read the mode. "safe" means the pick most likely to win. The odds already
+1. Read the mode. "cost" means the best priced bet: the options are already the cheapest ones in the game and cost nearly the same,
+   so take the one that reads the game best, and keep the first when nothing sets them apart. "safe" means the pick most likely to win. The odds already
    carry form, injuries and results, so a game without a stats dossier is normal and never a reason to pass or to doubt it. "pays" means a better price that still has a fair chance.
    "value" means the best price for the chance: the biggest gap between our_estimate and break_even that you believe.
    Every option already fits the filters the person chose. If another option is better than the first, choose it.
