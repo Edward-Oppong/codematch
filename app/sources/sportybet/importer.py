@@ -352,6 +352,8 @@ def _handle_sportradar_inner(con, obj: dict, sr_kind: str):
                 return "sportradar_results", [(False, "Could not parse Sportradar stats_season_fixtures")]
             from ...analysis import strength
             n = strength.save(con, parsed["season_id"], parsed["matches"], parsed["sport_id"] == "sr:sport:2")
+            from ...analysis import goal_log
+            goal_log.save(con, parsed)
             con.commit()
             return "sportradar_results", [(True, f"Sportradar season results: {len(parsed['matches'])} games, strength of {n} teams saved")]
         if sr_kind == "season_topgoals":

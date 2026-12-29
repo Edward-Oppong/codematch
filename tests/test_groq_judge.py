@@ -394,7 +394,8 @@ def test_shipped_env_template_is_blank():
     for name in (".env", ".env.example"):
         t = pathlib.Path(__file__).resolve().parents[1] / name
         if t.exists():
-            assert "GROQ_API_KEY=\n" in t.read_text() or t.read_text().rstrip().endswith("GROQ_API_KEY=")
+            for key in ("GROQ_API_KEY", "OPENROUTER_API_KEY", "ODDS_API_KEY"):
+                assert [l for l in t.read_text().splitlines() if l.startswith(key)] == [f"{key}="]
 
 
 # ---- merged menu ----

@@ -206,3 +206,10 @@ section.day { width: 100%; margin: 0; }
 #make-code { margin-top: 12px; padding-bottom: 70px; }
 #make-code [hidden] { display: none !important; }
 .change-leagues .chips { margin-top: 10px; }
+
+.pick .outside { margin: 6px 0; font-size: 13.5px; font-weight: 600; }
+.pick .outside.r0 { color: var(--low); }
+.pick .outside.r1 { color: var(--ink-2); font-weight: 400; }
+.pick .outside.r2 { color: var(--accent); }
+.keys .k { display: inline-block; width: 5px; height: 14px; border-radius: 3px; vertical-align: -2px; margin: 0 4px 0 0; background: var(--low); }
+.keys .k.y { background: var(--orange); margin-left: 10px; }

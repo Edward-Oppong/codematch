@@ -135,7 +135,8 @@ def games(con, sport, start_ms, end_ms, families=None, tids=None, mids=None, typ
         for c in cands:
             c["basis"] = "prices and stats" if state == "found" else "prices only"
         out.append(({**g, "held": held, "refused": [], "stats": state}, cands))
-    return out
+    from . import outside
+    return outside.apply(con, out, is_bb)
 
 
 def shortlist(inside, mode="cost", k=K):
@@ -168,16 +169,17 @@ DEARER = 2.0            # a bet that costs this much more per 100 than the game'
 def one_of_each_type(inside):
     """The best priced bet of every type of bet in a game, cheapest first: what the AI chooses from. With fewer than three types, other bets
     close to the cheapest fill the list. A type that is too dear (bet_types.CEILING) sits out, unless the whole game is."""
-    from . import bet_types
+    from . import bet_types, outside
+    best = lambda c: (outside.rank(c), c["cost"], -c["prob"])      # a bet the outside price backs goes before one that only looks cheap on SportyBet's own numbers
     out, seen = [], set()
     inside = [c for c in inside if c["cost"] <= bet_types.CEILING] or inside
-    for c in sorted(inside, key=lambda c: (c["cost"], -c["prob"])):
+    for c in sorted(inside, key=best):
         if c["type"] not in seen:
             seen.add(c["type"])
             out.append(c)
     if len(out) < 3:
         out += [c for c in shortlist(inside) if all(c["label"] != o["label"] for o in out)][:3 - len(out)]
-    return sorted(out, key=lambda c: (c["cost"], -c["prob"]))
+    return sorted(out, key=best)
 
 
 def plan(rows, mode, f):

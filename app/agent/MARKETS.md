@@ -10,3 +10,7 @@ sides, a line such as "3 goals or fewer" only on one.
 
 "chance_pct" is the bookmaker's own chance. "cost" is what it loses on average for every
 100 played: lower is better, and a difference under 0.5 means nothing.
+
+"outside_pays_pct" compares this price with the sharpest other bookmaker: 0 is a fair price, -5 means it pays 5% too little. Prefer options at -2 or
+better. This is the strongest fact on the sheet: a well told story does not make up for a bad price. Options without it have no outside price.
+"player" is what the goal log says about the player of that bet. "next_game" is the team's next match when it comes soon: a bigger match may rest players.

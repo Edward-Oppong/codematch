@@ -165,14 +165,17 @@ def data_health(con, now_ms):
 
 def by_type(con):
     """What the best bet of each type of bet did, over every fetched game, shown or not: [{name, n, won, promised, back, waiting}], most settled
-    first. Only what a saved score can settle counts; corners, cards, team stats and players wait for their own results."""
-    from . import bet_types
+    first. The score settles goals, winners, halves and points; corners and cards come from counts.py. Team stats and players wait."""
+    from . import bet_types, counts
+    counted = {r["event_id"]: dict(r) for r in con.execute("SELECT * FROM match_counts")}
     results, periods, out = store.results(con), store.result_periods(con), {}
     for r in con.execute("SELECT t.*, e.home, e.away, e.sport_id FROM type_log t JOIN events e ON e.event_id=t.event_id WHERE e.start_ms<?", (int(time.time() * 1000),)):
         d = out.setdefault(r["type"], {"name": bet_types.NAMES.get(r["type"], r["type"]), "n": 0, "won": 0, "promised": 0.0, "back": 0.0, "waiting": 0})
         leg = {"match": f'{r["home"]} v {r["away"]}', "market_id": r["mid"], "specifier": r["spec"], "pick": r["odesc"], "market": r["label"].split(": ", 1)[0],
                "sport_id": r["sport_id"] or "sr:sport:1"}
         st = settle.leg_status(leg, results.get(r["event_id"]), periods=periods.get(r["event_id"]))
+        if r["type"] in ("corners", "cards"):
+            st = counts.status(leg, counted.get(r["event_id"]))
         if st not in ("won", "lost", "void"):
             d["waiting"] += 1
             continue

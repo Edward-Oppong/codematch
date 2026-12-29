@@ -258,7 +258,7 @@ def parse_season_fixtures(obj: dict) -> dict | None:
     data = _d(docs[0].get("data")) if docs else {}
     got = data.get("matches")
     got = list(got.values()) if isinstance(got, dict) else got if isinstance(got, list) else []
-    out, sid, sport = [], None, None
+    out, log, sid, sport = [], [], None, None
     tail = re.search(r"stats_season_fixtures/(\d+)", str(obj.get("queryUrl") or ""))
     for m in got:
         m = _d(m)
@@ -266,9 +266,15 @@ def parse_season_fixtures(obj: dict) -> dict | None:
         h, a = _team_number(_d(teams.get("home"))), _team_number(_d(teams.get("away")))
         sid, sport = sid or m.get("_seasonid"), sport or m.get("_sid")
         if h and a and isinstance(res.get("home"), int) and isinstance(res.get("away"), int):
-            out.append((_d(m.get("time")).get("uts") or 0, h, a, res["home"], res["away"]))
+            at, p1 = _d(m.get("time")).get("uts") or 0, _d(_d(m.get("periods")).get("p1"))
+            out.append((at, h, a, res["home"], res["away"]))
+            half = (p1["home"], p1["away"]) if isinstance(p1.get("home"), int) and isinstance(p1.get("away"), int) else None
+            ft = _d(_d(m.get("periods")).get("ft"))              # after extra time the result is not the score bets are settled on
+            if sport == 1 and str(m.get("_id") or "").isdigit():
+                score = (ft["home"], ft["away"]) if isinstance(ft.get("home"), int) and isinstance(ft.get("away"), int) else (res["home"], res["away"])
+                log.append({"id": int(m["_id"]), "at": at, "home": h, "away": a, "score": score, "half": half, "comment": m.get("comment") or ""})
     sid = tail.group(1) if tail else sid
-    return {"season_id": str(sid), "sport_id": f"sr:sport:{int(sport or 1)}", "matches": out} if sid and out else None
+    return {"season_id": str(sid), "sport_id": f"sr:sport:{int(sport or 1)}", "matches": out, "log": log} if sid and out else None
 
 
 def parse_team_lastx(obj: dict) -> dict | None:

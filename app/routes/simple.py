@@ -1,8 +1,10 @@
 """The everyday pages: Value Singles, Markets, Check a code, Build a slip and My results."""
 import datetime
 import json
+import logging
 import math
 import re
+import threading
 import time
 
 from flask import Blueprint, current_app, jsonify, redirect, render_template, request, url_for
@@ -10,7 +12,7 @@ from flask import Blueprint, current_app, jsonify, redirect, render_template, re
 from .. import dates, fixtures, store
 from ..analysis import codes as review
 from ..analysis import review as supervise
-from ..analysis import bet_types, choice, disguise, dossier, features, gate, guide, llm, overlap, ranking, reasoning, supervisor, record, settle, target, today, words
+from ..analysis import bet_types, choice, disguise, dossier, features, gate, goal_log, guide, llm, outside, overlap, ranking, reasoning, supervisor, record, settle, target, today, words
 from ..db import get_db
 from ..sources.sportybet import snippets
 from . import now_ms, num, weekend_bounds
@@ -121,9 +123,26 @@ def _topics(options):
     out = set()
     for c in options:
         text = f'{c.get("family")} {c["label"]}'.lower()
+        out |= {"players"} if c.get("type") == "players" else set()
         out |= {k for k, words_ in (("corners", ("corner",)), ("bookings", ("booking", "card")), ("shots", ("shot",)), ("quarters", ("quarter", "1q", "2q", "3q", "4q")),
                                     ("halves", ("halves", "1h ", "2h ", "half"))) if any(w in text for w in words_)}
     return out
+
+
+def _player_facts(con, g, c):
+    """What the goal log says about the player of this bet."""
+    who = re.search(r"([^:]+?)\s*\(([^)]+)\)\s*$", c.get("odesc") or "") or re.search(r"([^:]+?)\s*\(([^)]+)\)", c["label"].split(": ", 1)[-1])
+    if not who:
+        return None
+    from ..analysis import names
+    side = max(("home", "away"), key=lambda s: names.alike(who.group(2), g[s]))
+    if names.alike(who.group(2), g[side]) < 0.6:
+        return None
+    try:
+        t = (features.sportradar_match_context(con, g["home"], g["away"], sport_id="sr:sport:1", event_id=g["event_id"]) or {}).get(side) or {}
+    except Exception:
+        return None
+    return goal_log.about(con, t["team_id"], t.get("top_scorers"), who.group(1)) if t.get("team_id") else None
 
 
 def _facts(con, g, short, basketball):
@@ -136,6 +155,12 @@ def _facts(con, g, short, basketball):
              "cost": round(100 * (1 - c["odds"] * c["prob"] - back), 1)}
         if c.get("type"):
             o["type"] = bet_types.NAMES[c["type"]]
+        if c.get("outside"):
+            o["outside_pays_pct"] = c["outside"]["gap"]
+        if c.get("type") == "players" and not basketball:
+            about = _player_facts(con, g, c)
+            if about:
+                o["player"] = about
         when = guide.wins_when(con, c, c["home"], c["away"], basketball)[0]
         if when and when != o["bet"]:
             o["wins_when"] = when
@@ -297,6 +322,7 @@ def today_page(markets=False):
     except Exception:
         pass                                     # only feeds the Activity panel
     cards, chosen, approved, saved, passed, undecided = [], [], [], [], [], []
+    outside_on = outside.active(con)
     spread_out = _varied(plan, verdicts, ai_on)
     for g, opts in plan:
         ai, first = verdicts.get(g["event_id"]), opts[0]
@@ -321,6 +347,7 @@ def today_page(markets=False):
         saved.append(g.get("saved_at") or 0)
         meaning, own = guide.wins_when(con, best, best["home"], best["away"], sport == "bb")
         cards.append({**_card(best, sport == "bb", flow["need_stats"]), "means": None if own else meaning, "tournament": g.get("tournament"), "ai": note, "n_options": len(opts), "type_name": bet_types.NAMES.get(best.get("type")),
+                      "outside_says": outside.in_words(best.get("outside")) if outside_on and today.STRONG else None, "outside_rank": outside.rank(best),
                       "nostats": g.get("stats") not in (None, "found"), "worth": (best.get("kelly") or 0) > 0})
     if approved:
         supervisor.remember_approved(con, approved)
@@ -344,8 +371,8 @@ def today_page(markets=False):
             keeps = math.prod(c["adjusted"] * c["odds"] for c in got)
             combo.update(prob=math.prod(c["adjusted"] for c in got), cost=100 * (1 - keeps),
                          single=100 * (1 - sum(c["adjusted"] * c["odds"] for c in got) / len(got)))
-    if mode == "safe" or today.STRONG and mode == "cost":            # the chance leads; the cost has already done its work in choosing
-        cards.sort(key=lambda c: -(c["adjusted"] or c["prob"]))
+    if mode == "safe" or today.STRONG and mode == "cost":            # the chance leads, after the outside price: a bet that pays too little goes last
+        cards.sort(key=lambda c: (c["outside_rank"] if outside_on else 0, -(c["adjusted"] or c["prob"])))
     summary = {"picks": len(cards), "worth": sum(c["worth"] for c in cards), "left_out": len(passed),
                "agreed": sum(1 for c in cards if c["ai"] and c["ai"].get("agrees")),
                "swapped": sum(1 for c in cards if c["ai"] and c["ai"].get("was")),
@@ -358,7 +385,7 @@ def today_page(markets=False):
     names = {r["tournament_id"]: f'{r["category"] or ""} {r["tournament"] or ""}'.strip() for t in ("events", "fixtures") for r in con.execute(
         f"SELECT DISTINCT tournament_id, tournament, category FROM {t} WHERE tournament_id IN ({','.join('?' * len(mine))})", mine)} if mine else {}
     return render_template(
-        "simple/picks.html", mine=mine, mine_names=[names[t] for t in mine if t in names], setup=_setup(con), key_said=request.args.get("key"), cards=cards, unstatted=unstatted, strong=today.STRONG, markets_page=markets, kinds=kinds, n_kind_games=n_kind_games,
+        "simple/picks.html", outside_on=outside_on, backed=sum(1 for c in cards if c["outside_rank"] == 0), mine=mine, mine_names=[names[t] for t in mine if t in names], setup=_setup(con), key_said=request.args.get("key"), cards=cards, unstatted=unstatted, strong=today.STRONG, markets_page=markets, kinds=kinds, n_kind_games=n_kind_games,
         n_checked=ready, more_show=min(ranking.MAX_SHOWN, (f["show"] or ranking.SHOWN) + ranking.SHOWN),
         date_show=dates.show(date_val), from_day=dates.show(span[0].isoformat()), to_day=dates.show(span[1].isoformat()), sport=sport, mode=mode, days=days, date_val=date_val, 
         flow=flow, board=board, step=step, f=f, wins=list(choice.WINS), f_base=choice.parse({}, None, sport, choice.MARKET_DEFAULTS if markets else None), combo=combo, more=more,
@@ -609,9 +636,29 @@ def _amount(v):
         return None
 
 
+def _fill_counts(con):
+    """Corners and cards of finished games, fetched in the background when a kept bet waits for them."""
+    from ..analysis import counts
+    if current_app.config.get("TESTING") or not counts.wanted(con):
+        return
+    path = current_app.config["DB_PATH"]
+
+    def work():
+        from ..db import connect
+        own = connect(path)
+        try:
+            counts.refresh(own)
+        except Exception:
+            logging.getLogger("codematch").exception("Corners and cards could not be fetched")
+        finally:
+            own.close()
+    threading.Thread(target=work, daemon=True).start()
+
+
 @bp.get("/my-results")
 def my_results(msgs=()):
     con = get_db()
+    _fill_counts(con)
     groups, waiting = record.summary(con)
     res, manual, periods = store.results(con), store.manual_results(con), store.result_periods(con)
     legs_by_code = store.load_all_legs(con)
@@ -633,7 +680,7 @@ def my_results(msgs=()):
     shown_clv = record.clv_summary(con)
     return render_template(
         "simple/results.html", groups=groups, money=money["total"], month=money["this_month"], bets=money["rows"],
-        shown_clv=shown_clv, bands=record.calibration(con), scorecard=record.groq_scorecard(con), by_type=record.by_type(con),
+        shown_clv=shown_clv, bands=record.calibration(con), scorecard=record.groq_scorecard(con), by_type=record.by_type(con), gaps=outside.summary(con), outside_on=outside.active(con),
         codes=[c["code"] for c in store.codes(con)], limit=store.settings(con).get("monthly_limit"), msgs=msgs,
         scores=snippets.events_snippet(sorted(waiting.items())[:40]) if waiting else None, n_waiting=len(waiting))
 

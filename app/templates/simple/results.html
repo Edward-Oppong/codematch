@@ -53,8 +53,13 @@
 {% if by_type|sum(attribute='n') %}
 <table class="plain"><tr><th>Type<th>Settled<th>Won<th>Promised<th>Back per 100</tr>
 {% for t in by_type if t.n %}<tr><td>{{ t.name }}<td>{{ t.n }}<td>{{ (t.won / t.n * 100)|round|int }}%<td>{{ (t.promised * 100)|round|int }}%<td>{{ '%.0f'|format(t.back) }}{% if t.n < 100 %} <span class="muted small">too few to judge</span>{% endif %}</tr>{% endfor %}</table>
-<p class="muted small">The best priced bet of each type in every game you fetched, shown to you or not. Corners, cards, team stats and players can't be settled from the score yet.</p>
+<p class="muted small">The best priced bet of each type in every game you fetched, shown to you or not. Corners and cards follow a day or two after the game, for the big European leagues. Team stats and players can't be settled yet.</p>
 {% else %}<p class="muted">CodeMatch keeps the best bet of each type for every game you fetch. When scores come in, this shows which types give back more.</p>{% endif %}
+{% if gaps %}<h2>Where does SportyBet pay best?</h2>
+<table class="plain"><tr><th>League<th>Type<th>Games<th>Pays against the outside price<th>Bets paid about fair</tr>
+{% for g in gaps %}<tr><td>{{ g.league }}<td>{{ g.type }}<td>{{ g.games }}<td>{{ '%+.1f'|format(g.gap) }}%<td>{{ (g.fair * 100)|round|int }}%{% if g.games < 20 %} <span class="muted small">few games</span>{% endif %}</tr>{% endfor %}</table>
+<p class="muted small">All bets both sell, in the games you fetched. Closer to zero is better: that is what a bet loses on average for every 100 played.</p>
+{% elif outside_on %}<h2>Where does SportyBet pay best?</h2><p class="muted">After your next fetch this compares SportyBet's odds with other bookmakers, league by league.</p>{% endif %}
 <h2>Groq against the plain rules</h2>
 {% if scorecard.n %}
 <p>On {{ scorecard.n }} settled decision{{ 's' if scorecard.n != 1 }}: Groq agreed with the program's first pick {{ scorecard.agreed_won + scorecard.agreed_lost }} times
