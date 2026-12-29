@@ -49,6 +49,12 @@
 {% for b in bands if b.n %}<tr><td>{{ b.band }}<td>{{ b.n }}<td>{{ b.won }}<td>{{ (b.promised * 100)|round|int }}%<td>{{ (b.rate * 100)|round|int }}%{% if not b.enough %} <span class="muted small">too few to judge</span>{% endif %}</tr>{% endfor %}</table>
 <p class="muted small">If a band wins clearly less often than it promised, treat picks in that band with care.</p>
 {% else %}<p class="muted">No suggestion has a final score yet. When scores come in, this table shows whether the chances we show are honest.</p>{% endif %}
+<h2>Which types of bet pay back more?</h2>
+{% if by_type|sum(attribute='n') %}
+<table class="plain"><tr><th>Type<th>Settled<th>Won<th>Promised<th>Back per 100</tr>
+{% for t in by_type if t.n %}<tr><td>{{ t.name }}<td>{{ t.n }}<td>{{ (t.won / t.n * 100)|round|int }}%<td>{{ (t.promised * 100)|round|int }}%<td>{{ '%.0f'|format(t.back) }}{% if t.n < 100 %} <span class="muted small">too few to judge</span>{% endif %}</tr>{% endfor %}</table>
+<p class="muted small">The best priced bet of each type in every game you fetched, shown to you or not. Corners, cards, team stats and players can't be settled from the score yet.</p>
+{% else %}<p class="muted">CodeMatch keeps the best bet of each type for every game you fetch. When scores come in, this shows which types give back more.</p>{% endif %}
 <h2>Groq against the plain rules</h2>
 {% if scorecard.n %}
 <p>On {{ scorecard.n }} settled decision{{ 's' if scorecard.n != 1 }}: Groq agreed with the program's first pick {{ scorecard.agreed_won + scorecard.agreed_lost }} times

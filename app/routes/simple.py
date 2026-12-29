@@ -10,7 +10,7 @@ from flask import Blueprint, current_app, jsonify, redirect, render_template, re
 from .. import dates, fixtures, store
 from ..analysis import codes as review
 from ..analysis import review as supervise
-from ..analysis import choice, disguise, dossier, features, gate, guide, llm, overlap, ranking, reasoning, supervisor, record, settle, target, today, words
+from ..analysis import bet_types, choice, disguise, dossier, features, gate, guide, llm, overlap, ranking, reasoning, supervisor, record, settle, target, today, words
 from ..db import get_db
 from ..sources.sportybet import snippets
 from . import now_ms, num, weekend_bounds
@@ -133,7 +133,9 @@ def _facts(con, g, short, basketball):
     for c in short:
         back = c.get("push") or 0
         o = {"bet": words.say(c["label"], c["home"], c["away"], c, basketball), "label": c["label"], "odds": round(c["odds"], 2), "chance_pct": round(100 * c["prob"], 1),
-             "fair_odds": round((1 - back) / c["prob"], 2) if c["prob"] else None, "cost": round(100 * (1 - c["odds"] * c["prob"] - back), 1)}
+             "cost": round(100 * (1 - c["odds"] * c["prob"] - back), 1)}
+        if c.get("type"):
+            o["type"] = bet_types.NAMES[c["type"]]
         when = guide.wins_when(con, c, c["home"], c["away"], basketball)[0]
         if when and when != o["bet"]:
             o["wins_when"] = when
@@ -147,6 +149,22 @@ def _facts(con, g, short, basketball):
              "odds_say": dossier.picture(con, g["event_id"], sid), "stats": stats, "options": options,
              "together": guide.relations(short) if not basketball and len(short) > 1 else None}
     return {k: v for k, v in sheet.items() if v}
+
+
+def _varied(plan, verdicts, ai_on):
+    """The bet each decided game shows, in the order of the plan, after the page was made varied (bet_types.spread). Undecided games and ones left
+    out are not in it."""
+    pairs = []
+    for g, opts in plan:
+        ai = verdicts.get(g["event_id"])
+        if ai_on and not ai or ai and ai["choice"] is None:
+            continue
+        near = lambda c: c["cost"] <= opts[0]["cost"] + ranking.DEARER
+        if ai:
+            pairs.append((opts[ai["choice"]], [opts[ai["second"]]] if ai.get("second") is not None and near(opts[ai["second"]]) else []))
+        else:
+            pairs.append((opts[0], [c for c in opts[1:] if near(c)]))
+    return bet_types.spread(pairs, len(plan))
 
 
 def decide(con, sport, mode, games, f, ask):
@@ -227,7 +245,7 @@ def filters_for(con, sport, args=None):
 def find(con, sport, start_ms, end_ms, f):
     """Every game with its priced bets for one set of filters. In a Markets search each bet is already the best paid copy of itself."""
     games = today.games_with_candidates(con, sport, start_ms, end_ms, None if today.STRONG else today.settled_calibration(con),
-                                        families=choice.FAMILIES[sport], tids=f["tid"], mids=f["mids"])
+                                        families=choice.FAMILIES[sport], tids=f["tid"], mids=f["mids"], types=today.STRONG and not f["mids"])
     return ranking.swap_copies(con, games, f) if f["mids"] else games
 
 
@@ -279,6 +297,7 @@ def today_page(markets=False):
     except Exception:
         pass                                     # only feeds the Activity panel
     cards, chosen, approved, saved, passed, undecided = [], [], [], [], [], []
+    spread_out = _varied(plan, verdicts, ai_on)
     for g, opts in plan:
         ai, first = verdicts.get(g["event_id"]), opts[0]
         if ai_on and not ai:                      # no supervisor has decided this game, so it is not a pick
@@ -287,18 +306,21 @@ def today_page(markets=False):
         if ai and ai["choice"] is None:
             passed.append({"match": f'{g["home"]} v {g["away"]}', "reason": ai["reason"]})
             continue
-        best = opts[ai["choice"]] if ai else first
+        best = spread_out.pop(0)
         note = None
         if ai:
-            note = {"reason": ai["reason"], "confidence": ai["confidence"], "agrees": best is first, "by": ai.get("by") or "Groq"}
-            if best is not first:
+            note = {"reason": ai["reason"], "confidence": ai["confidence"], "agrees": best["label"] == first["label"], "by": ai.get("by") or "Groq"}
+            if best.get("second"):
+                note["reason"] = "The AI's second choice for this game, because the page already holds enough bets of the same type."
+                note["agrees"] = best["label"] == first["label"]
+            if best["label"] != first["label"]:
                 note["was"] = f'{words.say(first["label"], first["home"], first["away"], first, sport == "bb")} at {first["odds"]:.2f}'
         chosen.append(best)
         if ai:
             approved.append((best.get("sel"), best["odds"]))
         saved.append(g.get("saved_at") or 0)
         meaning, own = guide.wins_when(con, best, best["home"], best["away"], sport == "bb")
-        cards.append({**_card(best, sport == "bb", flow["need_stats"]), "means": None if own else meaning, "tournament": g.get("tournament"), "ai": note, "n_options": len(opts),
+        cards.append({**_card(best, sport == "bb", flow["need_stats"]), "means": None if own else meaning, "tournament": g.get("tournament"), "ai": note, "n_options": len(opts), "type_name": bet_types.NAMES.get(best.get("type")),
                       "nostats": g.get("stats") not in (None, "found"), "worth": (best.get("kelly") or 0) > 0})
     if approved:
         supervisor.remember_approved(con, approved)
@@ -322,7 +344,7 @@ def today_page(markets=False):
             keeps = math.prod(c["adjusted"] * c["odds"] for c in got)
             combo.update(prob=math.prod(c["adjusted"] for c in got), cost=100 * (1 - keeps),
                          single=100 * (1 - sum(c["adjusted"] * c["odds"] for c in got) / len(got)))
-    if mode == "safe":
+    if mode == "safe" or today.STRONG and mode == "cost":            # the chance leads; the cost has already done its work in choosing
         cards.sort(key=lambda c: -(c["adjusted"] or c["prob"]))
     summary = {"picks": len(cards), "worth": sum(c["worth"] for c in cards), "left_out": len(passed),
                "agreed": sum(1 for c in cards if c["ai"] and c["ai"].get("agrees")),
@@ -339,7 +361,7 @@ def today_page(markets=False):
         "simple/picks.html", mine=mine, mine_names=[names[t] for t in mine if t in names], setup=_setup(con), key_said=request.args.get("key"), cards=cards, unstatted=unstatted, strong=today.STRONG, markets_page=markets, kinds=kinds, n_kind_games=n_kind_games,
         n_checked=ready, more_show=min(ranking.MAX_SHOWN, (f["show"] or ranking.SHOWN) + ranking.SHOWN),
         date_show=dates.show(date_val), from_day=dates.show(span[0].isoformat()), to_day=dates.show(span[1].isoformat()), sport=sport, mode=mode, days=days, date_val=date_val, 
-        flow=flow, board=board, step=step, f=f, wins=[w for w in choice.WINS if markets or w >= 30], f_base={**choice.DEFAULTS, **(choice.MARKET_DEFAULTS if markets else {})}, combo=combo, more=more,
+        flow=flow, board=board, step=step, f=f, wins=list(choice.WINS), f_base=choice.parse({}, None, sport, choice.MARKET_DEFAULTS if markets else None), combo=combo, more=more,
         cover_n=ready, passed=passed, undecided=undecided, reviewing=reviewing, summary=summary, ai_note=ai_note, ai_on=ai_on, n_games=len(games),
         refused=choice.refused(games, f) if not cards and not passed and not undecided else (0, None), n_empty=ready - len(plan) - more, proof=record.proof(con), closing=snippets.events_snippet(soon) if soon else None, n_closing=len(soon),
         oldest=min(saved) if saved else None, held=gate.held_text(held), refresh=snippets.events_snippet(shown) if shown else None)
@@ -611,7 +633,7 @@ def my_results(msgs=()):
     shown_clv = record.clv_summary(con)
     return render_template(
         "simple/results.html", groups=groups, money=money["total"], month=money["this_month"], bets=money["rows"],
-        shown_clv=shown_clv, bands=record.calibration(con), scorecard=record.groq_scorecard(con),
+        shown_clv=shown_clv, bands=record.calibration(con), scorecard=record.groq_scorecard(con), by_type=record.by_type(con),
         codes=[c["code"] for c in store.codes(con)], limit=store.settings(con).get("monthly_limit"), msgs=msgs,
         scores=snippets.events_snippet(sorted(waiting.items())[:40]) if waiting else None, n_waiting=len(waiting))
 

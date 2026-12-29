@@ -120,7 +120,7 @@ def test_nonsense_filters_do_no_harm(client, con):
 
 def test_nothing_in_the_filters_is_said_plainly(client, con):
     html = client.get("/quick?f=1&fam=corners&lo=90&hi=100&minp=90").get_data(as_text=True)
-    assert "No bet fits these options" in html and "Clear them" in html
+    assert "No bet fits what you asked for" in html and "Ask for fewer wins in 10" in html
 
 
 def test_old_value_singles_links_keep_their_filters(client):

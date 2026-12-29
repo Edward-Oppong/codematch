@@ -32,7 +32,7 @@ def _number(v, lo, hi, default):
 
 def parse(args, saved=None, sport="fb", base=None):
     """The filters from the address, or the ones used last time when the address names none."""
-    base = {**DEFAULTS, **(base or {})}
+    base = {**DEFAULTS, **({"minp": 60.0} if today.STRONG else {}), **(base or {})}      # the page starts at bets that win 6 times in 10
     if not any(k in args for k in (*DEFAULTS, "f") if k not in ("days", "show")):
         got = {**base, **{k: v for k, v in (saved or {}).items() if k in DEFAULTS}}
     else:
@@ -55,11 +55,11 @@ def parse(args, saved=None, sport="fb", base=None):
 
 def simple(f, base):
     """The page asks for an odds range and how often a bet should win, so nothing else filters: a choice saved by an older version must not
-    hide games unseen. Bets that win under 3 times in 10 stay out unless the odds asked for are long ones."""
-    if f["minp"] in WINS and f["minp"] != base["minp"]:
-        return {**base, "lo": f["lo"], "hi": f["hi"], "mids": f["mids"], "days": f["days"], "show": f["show"], "goal": f["goal"], "minp": f["minp"]}
-    long_odds = f["lo"] > base["lo"] and 100 / f["lo"] < base["minp"] * 1.5
-    return {**base, "lo": f["lo"], "hi": f["hi"], "mids": f["mids"], "days": f["days"], "show": f["show"], "goal": f["goal"], "minp": 1.0 if long_odds else base["minp"]}
+    hide games unseen."""
+    minp = f["minp"] if f["minp"] in WINS else base["minp"]
+    if 100 / f["lo"] <= minp:                       # no bet at these odds wins that often, so the odds asked for lead
+        minp = max([w for w in WINS if w < 80 / f["lo"]], default=1.0)
+    return {**base, "lo": f["lo"], "hi": f["hi"], "mids": f["mids"], "days": f["days"], "show": f["show"], "goal": f["goal"], "minp": minp}
 
 
 def _odds(f):

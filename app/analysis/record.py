@@ -163,6 +163,26 @@ def data_health(con, now_ms):
             "settled_games": count("results"), "shown": count("shown_picks"), "groq_verdicts": count("llm_log")}
 
 
+def by_type(con):
+    """What the best bet of each type of bet did, over every fetched game, shown or not: [{name, n, won, promised, back, waiting}], most settled
+    first. Only what a saved score can settle counts; corners, cards, team stats and players wait for their own results."""
+    from . import bet_types
+    results, periods, out = store.results(con), store.result_periods(con), {}
+    for r in con.execute("SELECT t.*, e.home, e.away, e.sport_id FROM type_log t JOIN events e ON e.event_id=t.event_id WHERE e.start_ms<?", (int(time.time() * 1000),)):
+        d = out.setdefault(r["type"], {"name": bet_types.NAMES.get(r["type"], r["type"]), "n": 0, "won": 0, "promised": 0.0, "back": 0.0, "waiting": 0})
+        leg = {"match": f'{r["home"]} v {r["away"]}', "market_id": r["mid"], "specifier": r["spec"], "pick": r["odesc"], "market": r["label"].split(": ", 1)[0],
+               "sport_id": r["sport_id"] or "sr:sport:1"}
+        st = settle.leg_status(leg, results.get(r["event_id"]), periods=periods.get(r["event_id"]))
+        if st not in ("won", "lost", "void"):
+            d["waiting"] += 1
+            continue
+        d["n"] += 1
+        d["won"] += st == "won"
+        d["promised"] += r["prob"]
+        d["back"] += 100 * r["odds"] if st == "won" else 100 if st == "void" else 0
+    return sorted(({**d, "promised": d["promised"] / d["n"] if d["n"] else None, "back": d["back"] / d["n"] if d["n"] else None} for d in out.values()), key=lambda d: -d["n"])
+
+
 def groq_scorecard(con):
     """Groq against the plain rules, on settled games. For every logged decision: what the program's first pick did,
     and what Groq's choice did. A pass counts as right when the first pick lost, and as a miss when it won.

@@ -69,7 +69,7 @@
 {% endif %}
 <section class="card flow{{ ' now' if step == 3 or markets_page }}" id="picks">
   <h3><span class="n">2</span> Your picks</h3>
-  {% if cards %}<p class="small" id="checked-line"><b>{{ n_checked }} game{{ 's' if n_checked != 1 }} checked.</b> The {{ cards|length }} best priced pick{{ 's are' if cards|length != 1 else ' is' }} below{% if mode == 'cost' %}, cheapest first{% endif %}. <span class="muted">Cost is what a bet loses on average for every 100 played. The lower, the better.</span></p>{% endif %}
+  {% if cards %}<p class="small" id="checked-line"><b>{{ n_checked }} game{{ 's' if n_checked != 1 }} checked.</b> {{ cards|length }} pick{{ 's' if cards|length != 1 }} below, the likeliest to win first. <span class="muted">Each game shows one bet, chosen from its best priced bet of every type.</span></p>{% endif %}
   {% if unstatted %}<form class="fetch" id="missing-stats" onsubmit="return false">{% for e in unstatted %}<input type="hidden" name="eid" value="{{ e }}">{% endfor %}
     <span class="small muted">{{ unstatted|length }} of these picks come{{ 's' if unstatted|length == 1 }} from the odds only.</span>
     <button type="button" class="secondary small" data-cm-queue="{{ url_for('bridge.stats_games') }}" data-label="Team stats">Get their team stats</button>
@@ -85,7 +85,7 @@
 
   <div id="pick-wait">
   {% if cards and not ai_on %}<p class="small muted">The AI is off, so these are the system's own picks. Add a Groq key in <a href="{{ url_for('imports.index') }}#groq">Settings</a> to have it decide.</p>
-  {% elif cards %}<p class="small muted">Every pick below was decided by the AI, from the best priced bets of its game: <b>{{ summary.agreed }}</b> kept, <b>{{ summary.swapped }}</b> changed{% if summary.left_out %}, <b>{{ summary.left_out }}</b> left out{% endif %}.</p>{% endif %}
+  {% elif cards %}<p class="small muted">Every pick below was decided by the AI, from the best bet of every type in its game: <b>{{ summary.agreed }}</b> kept, <b>{{ summary.swapped }}</b> changed{% if summary.left_out %}, <b>{{ summary.left_out }}</b> left out{% endif %}.</p>{% endif %}
   {% if undecided %}
   <section class="msg{{ ' err' if not reviewing }}" id="undecided"{% if reviewing %} data-review="{{ url_for('activity.review_status') }}"{% endif %}>
     {% if reviewing %}<b>The AI is looking at {{ undecided|length }} more game{{ 's' if undecided|length != 1 }}.</b> <span id="review-count" aria-live="polite"></span> Each one appears below as soon as it is decided.
@@ -127,7 +127,7 @@
   {% elif passed %}<p><b>The AI left out every game on this list.</b> Its reasons are below.{% if more %} <a href="{{ url_for(request.endpoint, sport=sport, show=more_show, date=date_val or None) }}">Look at the next ones</a>.{% endif %}</p>
   {% elif not n_games %}<p><b>No games with these {{ 'markets' if markets_page else 'days' }}.</b> {% if markets_page %}Tick other markets, or choose more days.{% else %}Choose other days or leagues above.{% endif %}</p>
   {% elif held %}<p><b>The odds need a refresh.</b> {{ n_games }} game{{ 's' if n_games != 1 }} found, but: {{ held }}. Fetch your leagues again.</p>
-  {% else %}<p><b>No bet fits these options.</b> {{ n_games }} game{{ 's were' if n_games != 1 else ' was' }} checked. <a href="{{ url_for(request.endpoint, sport=sport, f=1, date=date_show or None, mids=f.mids) }}">Clear them</a> to see the best picks.</p>{% endif %}
+  {% else %}<p><b>No bet fits what you asked for.</b> {{ n_games }} game{{ 's were' if n_games != 1 else ' was' }} checked. Ask for fewer wins in 10, or a wider range of odds.</p>{% endif %}
   </div>
   <div class="fetch make" id="make-code"><button type="button" data-cm-queue="{{ url_for('codes.make') }}" hidden>Make booking code</button><p class="picker-sum" hidden></p><span class="cm-status muted" aria-live="polite"></span></div>
   </form>

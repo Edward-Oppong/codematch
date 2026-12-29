@@ -273,3 +273,16 @@ A database saved by an older version gets the tables that came later when it is 
 5. Each code made is kept with its picks (`made_code:<code>`), for the results line of part 3.
 6. The picks page has one odds range and "Wins at least" (`choice.simple`); filters saved by older versions no longer count. While the AI works the page reads
    itself again and shows each batch, with the ticks kept. There is one code button, in the bar at the bottom.
+
+## Every bet counts, chance first (v61)
+Cheapest first over all bets gave the same bet in every game, because SportyBet takes its smallest cut on the same few markets.
+1. `analysis/bet_types.py` sorts every kind of market into a type (who wins, goals, one half, corners, cards, team stats, combo, players and so on) and keeps the
+   best priced bets of each type when a game is saved (`type_bets`). Odd or even bets are left out: nothing speaks for either side.
+2. `ranking.one_of_each_type` gives the AI one bet of every type inside the filters. The page starts at bets that win 6 times in 10. Cost is a limit: a type whose
+   best bet costs over 7 per 100 sits out, unless nothing in the game is cheaper. The page shows the likeliest first.
+3. The AI chooses the type that suits the game. A choice that costs over 2 per 100 more than the game's cheapest needs a number from the stats or from what the odds
+   say (`llm._trust_rules`), or it is asked again.
+4. `bet_types.spread`: from 8 picks on, once a quarter of them are of one type, later games take the AI's second choice (without the AI: another bet close in price).
+5. `type_log` keeps one bet of each type for every fetched game, shown or not. `record.by_type` settles them on My results. A final score settles who wins, goals,
+   halves and points; the other types wait until their own results are fetched. This is the history a model of our own could learn from later.
+Requests hold 3 games now (`llm.BATCH`), because the sheet of a game grew to about 1,100 tokens.

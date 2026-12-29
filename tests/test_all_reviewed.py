@@ -42,9 +42,9 @@ KEEP = {"choice": 1, "reason": "fine", "confidence": "medium"}
 
 
 def test_games_skipped_in_the_reply_are_asked_again(con, monkeypatch):
-    calls = _groq(monkeypatch, lambda g, size, n: None if size > 2 and g["id"] in ("g1", "g3") else KEEP)
+    calls = _groq(monkeypatch, lambda g, size, n: None if size > 2 and g["id"] in ("g1", "g2") else KEEP)
     out, note = review.complete(con, _g(5), "value")
-    assert len(out) == 5 and note is None and ["g1", "g3"] in calls
+    assert len(out) == 5 and note is None and ["g1", "g2"] in calls
 
 
 def test_an_unsure_answer_is_a_decision_the_second_time(con, monkeypatch):
@@ -55,8 +55,8 @@ def test_an_unsure_answer_is_a_decision_the_second_time(con, monkeypatch):
 
 def test_a_batch_that_was_mostly_passed_on_is_looked_at_again(con, monkeypatch):
     calls = _groq(monkeypatch, lambda g, size, n: {"choice": None, "reason": "key player out", "confidence": "high"})
-    out, note = review.complete(con, _g(4), "value")
-    assert note is None and len(out) == 4 and all(v["choice"] is None for v in out.values()) and len(calls) == 3
+    out, note = review.complete(con, _g(3), "value")
+    assert note is None and len(out) == 3 and all(v["choice"] is None for v in out.values()) and len(calls) == 3
 
 
 def test_a_used_up_limit_is_waited_for(con, monkeypatch):

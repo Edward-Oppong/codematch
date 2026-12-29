@@ -437,6 +437,8 @@ def _forget_picks(con, ids):
     con.executemany("DELETE FROM picks WHERE event_id=?", [(i,) for i in ids])
     con.executemany("DELETE FROM priced_at WHERE event_id=?", [(i,) for i in ids])
     con.executemany("DELETE FROM market_kinds WHERE event_id=?", [(i,) for i in ids])
+    con.executemany("DELETE FROM type_bets WHERE event_id=?", [(i,) for i in ids])
+    con.executemany("DELETE FROM type_log WHERE event_id=?", [(i,) for i in ids])
 
 
 def imported_leagues(con, sport_id=None):

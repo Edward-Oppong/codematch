@@ -25,10 +25,11 @@ URL = "https://api.groq.com/openai/v1/chat/completions"
 DEFAULT_MODEL = "openai/gpt-oss-120b"
 RETIRED = {"llama-3.3-70b-versatile": DEFAULT_MODEL, "llama-3.1-8b-instant": "openai/gpt-oss-20b"}       # Groq names the successors itself
 CACHE_SECONDS = 6 * 3600       # the same facts get the same answer, so reloading a page costs nothing
-BATCH = 4                      # games per request: a free account has 8,000 tokens a minute and 100 requests a day
+BATCH = 3                      # games per request: a free account has 8,000 tokens a minute and 100 requests a day
 MAX_TOKENS = 2200              # the thinking counts too
 TIMEOUT = 40
 MAX_REASON = 200
+DEARER = 2.0                   # the same as ranking.DEARER
 
 AGENT_DIR = pathlib.Path(__file__).resolve().parent.parent / "agent"
 _ORDER_START = ("ROLE.md", "BOUNDARIES.md", "DECISION_PROCESS.md", "MARKETS.md")
@@ -199,7 +200,11 @@ def _clean(item, n_options):
         choice -= 1                     # options are numbered from 1 for the model, from 0 here
     reason = " ".join(str(item.get("reason") or "").split())[:MAX_REASON]
     conf = str(item.get("confidence") or "").lower()
-    return {"choice": choice, "reason": reason, "confidence": conf if conf in ("high", "medium", "low") else "medium"}
+    out = {"choice": choice, "reason": reason, "confidence": conf if conf in ("high", "medium", "low") else "medium"}
+    second = item.get("second")
+    if choice is not None and isinstance(second, int) and not isinstance(second, bool) and 1 <= second <= n_options and second - 1 != choice:
+        out["second"] = second - 1
+    return out
 
 
 def _agent_stamp():
@@ -286,6 +291,10 @@ def _trust_rules(v, game, mode="safe"):
         if why:
             logging.getLogger("codematch").info("The AI's answer on %s was thrown out: it %s.", game.get("match"), why)
             return None
+    costs = [o.get("cost") for o in opts]
+    if mode == "cost" and v["choice"] and all(isinstance(c, (int, float)) for c in costs) and costs[v["choice"]] > costs[0] + DEARER:
+        if not _numbers([game.get("stats") or {}, game.get("odds_say") or {}], set()) & {float(n.replace(",", ".")) for n in _NUM.findall(v["reason"])}:
+            return None                     # it costs the person more than the cheapest bet, so it needs a fact from the sheet
     has_evidence = bool((game.get("stats") or {}).get("found"))
     if not has_evidence and v["confidence"] == "high":
         v = {**v, "confidence": "medium"}   # nothing independent was sent, so nothing can justify high confidence
@@ -394,7 +403,7 @@ def judge(con, games, mode, task="pick", final=False):
             if v is not None:
                 chunk_verdicts[g["id"]] = (g, v)
         passes = [i for i, (g, v) in chunk_verdicts.items() if v["choice"] is None]
-        if len(chunk) >= 4 and len(passes) * 2 > len(chunk):
+        if len(chunk) >= 3 and len(passes) * 2 > len(chunk):
             for i in passes:                       # leaving out most of a batch is not trusted; the rules choose instead
                 del chunk_verdicts[i]
             note = "Groq left out most of the games in one batch, which is not trusted, so those are asked again."
