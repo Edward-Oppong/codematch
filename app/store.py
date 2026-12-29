@@ -4,6 +4,7 @@ import json
 import time
 
 from .analysis import markets
+from .db import pack, unpack
 from .sources.sportybet.parse import event_info
 
 
@@ -124,7 +125,7 @@ def save_event(con, ev, league=None, saved_at=None, history=True, commit=True, f
         record_history(con, ev, ts, priced)
     old = con.execute("SELECT n_markets, saved_at, body, full_at FROM events WHERE event_id=?", (info["event_id"],)).fetchone()
     if old and old["n_markets"] > n:
-        ev, n_new, n_old = _merged(json.loads(old["body"]), old["saved_at"], ev, ts)
+        ev, n_new, n_old = _merged(json.loads(unpack(old["body"])), old["saved_at"], ev, ts)
         info = event_info(ev, league)
         sport_id = info.get("sport_id") or sport_id
         priced = _priced_by_family(ev)
@@ -137,7 +138,7 @@ def save_event(con, ev, league=None, saved_at=None, history=True, commit=True, f
                                           start_ms, n_markets, saved_at, body, sport_id, full_at)
            VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
         (info["event_id"], info["tournament_id"], info["tournament"], info["category"], info["home"],
-         info["away"], info["start_ms"], len(ev["markets"]), ts, json.dumps(ev), sport_id,
+         info["away"], info["start_ms"], len(ev["markets"]), ts, pack(json.dumps(ev)), sport_id,
          ts if full else (old["full_at"] if old else None)))
     save_picks(con, ev, priced, ts)
     from .analysis import ranking
@@ -150,7 +151,7 @@ def save_event(con, ev, league=None, saved_at=None, history=True, commit=True, f
 def get_event(con, event_id):
     """(game dict, saved_at, number of markets) or None."""
     r = con.execute("SELECT body, saved_at, n_markets FROM events WHERE event_id=?", (event_id,)).fetchone()
-    return (json.loads(r["body"]), r["saved_at"], r["n_markets"]) if r else None
+    return (json.loads(unpack(r["body"])), r["saved_at"], r["n_markets"]) if r else None
 
 
 def list_events(con, start_ms=None, end_ms=None, tournament_ids=None, q=None, with_body=False, sport_id=None):
@@ -176,7 +177,7 @@ def list_events(con, start_ms=None, end_ms=None, tournament_ids=None, q=None, wi
     rows = [dict(r) for r in con.execute(sql + " ORDER BY start_ms, home", args)]
     if with_body:
         for r in rows:
-            r["ev"] = json.loads(r.pop("body"))
+            r["ev"] = json.loads(unpack(r.pop("body")))
     return rows
 
 
@@ -366,7 +367,7 @@ def steam_map(con, event_ids):
         SELECT h.event_id, h.label, h.odds AS first_odds
         FROM history h
         JOIN (
-            SELECT event_id, label, MIN(ts) AS min_ts FROM history GROUP BY event_id, label
+            SELECT event_id, label, MIN(ts) AS min_ts FROM history WHERE event_id IN (SELECT event_id FROM sel_ids) GROUP BY event_id, label
         ) m ON h.event_id = m.event_id AND h.label = m.label AND h.ts = m.min_ts
     ) f ON f.event_id = p.event_id AND f.label = p.label
     WHERE p.prob_ok = 1 AND p.cond = 0 AND f.first_odds > 0 AND ABS(p.odds - f.first_odds) > 1e-6

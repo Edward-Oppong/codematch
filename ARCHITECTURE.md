@@ -1,27 +1,21 @@
 # How a pick gets from SportyBet to your screen
 
-Everything passes through nine layers in this order. Each layer has one job, takes the output of the one before, and
-has a check that runs in the test suite (`tests/test_layers.py` and the files named below).
+The way of v63, in the order things happen. The program does the numbers, the AI chooses among them, and code checks the AI.
 
-| # | Layer | Job | Code |
-|---|-------|-----|------|
-| 1 | Intake | Get SportyBet's games, odds and booking codes into the app through the CodeMatch bookmark button | `sources/sportybet/`, `routes/bridge.py` |
-| 2 | Pricing | Turn every market of every game into picks with odds, SportyBet's own chance, push chance and back per 1 | `store.ensure_picks`, `analysis/markets.py` |
-| 3 | Meaning | Turn each pick into the set of final scores it wins on and the set it refunds on (bit masks) | `analysis/markets.py` |
-| 4 | Fair price | Strip SportyBet's margin (`analysis/devig.py`: Shin, Power, or Proportional normalization) only where the outcomes split the results exactly, plus implied Dixon–Coles Poisson (`analysis/poisson.py`) & basketball Gaussian (`analysis/basketball_model.py`) anchors | `analysis/devig.py`, `analysis/poisson.py` |
-| 5 | Reasoning | Combine the fair price, goals/rating model, team stats, lineups, steam and settled calibration into one reasoned probability ± estimation error (`est_error`), expected profit, push-aware fractional Kelly (`kelly_frac`), required sample size (`n_required`), divergence dampening (>10pp), and error-gated verdicts | `analysis/reasoning.py`, `analysis/value.py` |
-| 6 | Selection | Choose between picks: one per game by mode (Safer or Pays more) with per-match exposure caps (`<= 5%`), same bet in disguise weighed and one kept, best slip for a target odds | `analysis/today.py`, `analysis/disguise.py`, `analysis/target.py` |
-| 7 | Gate | The last check on the finished pick: held back if invalid, started, odds too old, fails error-clearance or minimum EV/margin gates, or is unreadable | `analysis/gate.py` |
-| 8 | Supervisor | Groq decides last on every output: keeps a pick, takes the other option, or leaves the game out, only from the short list; unreviewed picks are marked and, under strict review, never reach a booking code | `analysis/supervisor.py`, `analysis/llm.py`, `analysis/dossier.py`, `app/agent/` |
-| 9 | Words | Say the pick in everyday English, from its meaning when the name is not a known one, with the reasons | `analysis/words.py` |
+| Stage | Job | Code |
+|---|---|---|
+| 1 Leagues | the CodeMatch button lists every league SportyBet has now, new ones marked; the person ticks some | `fixtures.py`, `routes/bridge.py` |
+| 2 Fetch | every market of every game in them, then team stats, then other bookmakers' prices | `routes/bridge.py`, `sources/`, `analysis/outside.py` |
+| 3 Quant | what each bet wins on, its chance, what it costs per 100; the outside chance replaces SportyBet's where there is one | `analysis/markets.py`, `ranking.py`, `bet_types.py`, `outside.py` |
+| 4 Short list | the best priced bet of every type in a game, inside the filters, at most 7 per 100 | `ranking.one_of_each_type`, `choice.py` |
+| 5 Sheet | the bets in plain words, what the odds say about the game, stats, scorers, next game, and what is missing | `dossier.py`, `guide.py`, `goal_log.py`, `simple._facts` |
+| 6 AI | Groq chooses one bet and a second, or leaves the game out; OpenRouter only at Groq's limit | `llm.py`, `review.py`, `app/agent/` |
+| 7 Check | refuses a choice that is not on the list, a number that is not on the sheet, news and promises | `llm._clean`, `llm.unfounded`, `llm._trust_rules` |
+| 8 Page | types of bet spread over the page, bets the outside price backs first, then the likeliest | `simple._varied`, `templates/simple/` |
+| 9 Code | odds fetched again, moved ones swapped or left out, then the booking code | `bridge._code_round`, `supervisor.vet_selections` |
+| 10 Results | scores, corners and cards settle every kept bet, by type and league | `settle.py`, `counts.py`, `record.py` |
 
-After output, two layers close the loop: `analysis/record.py` remembers every pick shown and `analysis/settle.py`
-scores them against final results and pre-kickoff closing prices (`ts <= start_ms / 1000`), computing entry-to-close
-probability shift (`prob_shift_pp`), sample $t$-statistic (`t_stat`), and required sample size $n = (2.33 \cdot \sigma / \text{edge})^2$,
-which feeds the track record and the small calibration nudge in layer 5.
-
-The Audit and the Code Surgeon (`analysis/codes.py`) are not a layer in this chain. They check codes pulled from
-SportyBet. Codes CodeMatch makes have already been through layers 1 to 7, so they are marked as made and skipped.
+The section below is older. Its layers 1 to 4, 7 and 8 still run; layers 5 and 6 (`reasoning.py`, `disguise.py`) now serve the page of one game and checking a code, not the picks page.
 
 ## What each layer guarantees
 
@@ -262,8 +256,7 @@ A database saved by an older version gets the tables that came later when it is 
 
 ## One click a session, and odds checked before the code (v60)
 1. `simple._setup` shows a card on Value Singles until the bookmark has worked once and a Groq key is saved or put off.
-2. The ticked leagues and their days are kept in the setting `my_leagues`. `POST /bridge/my-leagues` is a fetch in two rounds: the calendar, then every game
-   of those leagues. `POST /bridge/done` answers with the requests of the second round (`_next_round`), so the button goes on by itself.
+2. Leagues are not remembered (see v63). Only the days of the last fetch are kept (`last_days`).
 3. The button (v10) stays on the SportyBet tab. It asks `GET /bridge/wait`, held open 10 seconds because Chrome slows timers in a hidden tab, not answers. A waiting
    fetch is only offered there; `POST /bridge/take` takes it, so a tab that was just closed loses nothing. `listening()` tells the page whether a new tab is needed.
    Stats need a pass, or the open tab to be on a match page.
@@ -309,3 +302,12 @@ The app only uses sources it can fetch by itself. None of them can add a pick; t
 5. The backtest behind it: 48,018 games, 1X2 only. Bets over 5% below the outside price gave back about 90 per 100, bets about level gave back about 100. No profit was proven.
 6. `outside_gap` keeps how SportyBet pays by league and type, shown on My results.
 7. Corner bets settle from `match_counts`. Card bets with a red card in the game stay open, because the rules count it as one or two.
+
+## Fresh leagues, and a quicker app (v63)
+
+1. New tournaments start all the time, so no league is kept or ticked for the person. A list older than an hour (`fixtures.LIST_FRESH`) is hidden and "Get today's leagues" is
+   the only way on. `fixtures._note_new` compares each complete list with every league seen before and marks the new ones.
+2. A game's file is kept squeezed (`db.pack`), about a tenth of its 1.7 MB. `db.squeeze` does the same to games of older versions, in the background after a start.
+3. The picks page reads only bets near the filters (`bet_types.load(near=...)`), looks up moved odds only for the games it shows, and works out the wording of a bet once.
+   Measured on 200 full games: 1.8 s a page before, 0.6 s after, 481 MB before, 173 MB after.
+4. The AI's own time is Groq's free limit, 8,000 tokens a minute. Nothing in the app can shorten that; picks appear batch by batch.

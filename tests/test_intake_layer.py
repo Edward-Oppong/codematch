@@ -77,7 +77,7 @@ def test_newer_fetch_refreshes_main_prices_and_keeps_extras(app, arsenal):
     assert row["n_markets"] == n_full                                   # the extra markets were kept
     assert row["saved_at"] > old_ts + 4 * 3600
     import json
-    body = json.loads(row["body"])
+    body = json.loads(store.unpack(row["body"]))
     main = next(m for m in body["markets"] if m["id"] == "1")
     assert all(o["odds"] == "9.99" for o in main["outcomes"]) and main["_at"] == row["saved_at"]
     extras = [m for m in body["markets"] if m["id"] != "1"]

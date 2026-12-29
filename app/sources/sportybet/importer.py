@@ -230,7 +230,7 @@ def _handle_sportradar(con, obj: dict, sr_kind: str):
 
 def _sportybet_teams(con, match_id) -> tuple:
     """SportyBet's own numbers for a saved game's (home, away) teams, or (None, None)."""
-    r = con.execute("SELECT json_extract(body, '$.homeTeamId') AS h, json_extract(body, '$.awayTeamId') AS a FROM events "
+    r = con.execute("SELECT json_extract(unpack(body), '$.homeTeamId') AS h, json_extract(unpack(body), '$.awayTeamId') AS a FROM events "
                     "WHERE event_id=?", (f"sr:match:{match_id}",)).fetchone()
     num = lambda v: int(m.group(1)) if (m := re.search(r"(\d+)$", str(v or ""))) else None
     return (num(r["h"]), num(r["a"])) if r else (None, None)

@@ -55,6 +55,9 @@ def test_leagues_are_listed_and_nothing_is_ticked_for_you(client, app, arsenal):
     _game(con, arsenal, 26, "sr:match:1", "Aaa")
     _game(con, arsenal, 27, "sr:match:2", "Bbb")
     store.put_blob(con, "sr_none:2", "meta", {"why": "x", "ts": 1})
+    store.put_blob(con, "calendar:sr:sport:1", "meta", {"total": 0, "started": 1})
+    con.execute("INSERT INTO fixtures SELECT event_id, COALESCE(sport_id, 'sr:sport:1'), tournament_id, tournament, category, home, away, start_ms, 1300, 0, ? FROM events", (int(time.time()),))
+    con.commit()
     html = client.get("/quick").get_data(as_text=True)
     ticks = re.findall(r'<input type="checkbox" name="tid" value="sr:[^>]*>', html.split("Your picks")[0])
     assert ticks and not any("checked" in t for t in ticks)
@@ -117,7 +120,7 @@ def test_many_games_are_capped_at_thirty_ticks(client, app, arsenal):
 
 def test_basketball_has_the_same_steps(client):
     html = client.get("/quick?sport=bb").get_data(as_text=True)
-    assert _open(html) == ["Your leagues"] and "every basketball game" in html
+    assert _open(html) == ["Your leagues"] and "every basketball league" in html
 
 
 def test_games_without_any_stats_are_named_not_left_hanging(client, app):

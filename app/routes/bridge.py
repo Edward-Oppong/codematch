@@ -312,8 +312,10 @@ def queue_calendar():
     sid = "sr:sport:2" if bb else "sr:sport:1"
     job = make_job(con, f"the {fixtures.SPORT_NAME[sid]} calendar", [fixtures.request(sid, 1)], follow="calendar")
     job.update(calendar=sid, league_import=True, redirect_to=url_for("simple.today_page", sport="bb" if bb else "fb", step=2))
+    page = _stats_page(con, "bb" if bb else "fb")           # a match page, so this one click also gets the pass for the stats fetched next
+    job["want_pass"] = bool(page)
     _save(con, job)
-    return jsonify(id=job["id"], n=1, notes=[])
+    return jsonify(id=job["id"], n=1, url=page, need_pass=bool(page), notes=[])
 
 
 def _follow_calendar(con, j, text):
@@ -334,33 +336,24 @@ def _follow_calendar(con, j, text):
 MAX_GAMES = 200           # games one league fetch takes; the rest come with the next press
 
 
-def my_leagues(con, sport):
-    """The leagues the person ticked last time for this sport, and over how many days: {tids, days}."""
-    got = (store.settings(con).get("my_leagues") or {}).get(sport) or {}
-    return {"tids": [str(t) for t in got.get("tids") or []], "days": min(max(int(got.get("days") or 3), 1), 31), "from": got.get("from"), "to": got.get("to")}
-
-
 def usual_span(con, sport):
-    """The days of the last fetch, as long as they are not over. After that: as many days again, from today."""
+    """The days of the last fetch, as long as they are not over. After that: as many days again, from today. Leagues are never kept: new
+    tournaments start all the time, so the list is fetched again and ticked again."""
     import datetime
-    mine, today = my_leagues(con, sport), datetime.datetime.now(datetime.timezone.utc).date()
+    got, today = (store.settings(con).get("last_days") or {}).get(sport) or {}, datetime.datetime.now(datetime.timezone.utc).date()
     try:
-        first, last = datetime.date.fromisoformat(mine["from"]), datetime.date.fromisoformat(mine["to"])
-        if last >= today:
-            return max(first, today), last
-    except (TypeError, ValueError):
-        pass
-    return today, today + datetime.timedelta(days=mine["days"] - 1)
+        first, last = datetime.date.fromisoformat(got["from"]), datetime.date.fromisoformat(got["to"])
+    except (KeyError, TypeError, ValueError):
+        return today, today + datetime.timedelta(days=2)
+    if last >= today:
+        return max(first, today), last
+    return today, today + datetime.timedelta(days=min(max((last - first).days, 0), 30))
 
 
-def _remember_leagues(con, sport, tids, first, last):
-    """Keep the ticked leagues for next time. One that was ticked before and simply has no game on these days is kept too."""
-    from .. import dates, fixtures
-    sid = "sr:sport:2" if sport == "bb" else "sr:sport:1"
-    resting = [t for t in my_leagues(con, sport)["tids"] if t not in tids and not fixtures.in_leagues(con, sid, [t], *dates.window(first, last))]
-    kept = dict(store.settings(con).get("my_leagues") or {})
-    kept[sport] = {"tids": (list(tids) + resting)[:200], "days": (last - first).days + 1, "from": first.isoformat(), "to": last.isoformat()}
-    store.save_settings(con, my_leagues=kept)
+def _remember_days(con, sport, first, last):
+    kept = dict(store.settings(con).get("last_days") or {})
+    kept[sport] = {"from": first.isoformat(), "to": last.isoformat()}
+    store.save_settings(con, last_days=kept)
 
 
 def _days_asked():
@@ -417,7 +410,7 @@ def _more_note(left):
 
 @bp.post("/fetch-leagues")
 def fetch_leagues():
-    """Every game of the ticked leagues on the typed days, in one trip. The leagues are remembered for next time."""
+    """Every game of the ticked leagues on the typed days, in one trip."""
     _from_app()
     from .. import dates, fixtures
     con = get_db()
@@ -432,61 +425,15 @@ def fetch_leagues():
     job["requests"], left = _games_stage(con, job, sport, tids, first, last)
     if not job["requests"]:
         return jsonify(error="The ticked leagues have no games left to play on these days."), 400
-    _remember_leagues(con, sport, tids, first, last)
+    _remember_days(con, sport, first, last)
     page = _stats_page(con, sport, fixtures.in_leagues(con, "sr:sport:2" if sport == "bb" else "sr:sport:1", tids, *dates.window(first, last))[:MAX_GAMES])
     _start(con, job)
     return jsonify(id=job["id"], n=job["n_markets"], url=page, need_pass=not stats_pass_until(con), notes=_more_note(left))
 
 
-@bp.post("/my-leagues")
-def fetch_my_leagues():
-    """One press, one trip: the calendar again, then every game of the leagues ticked last time, with odds and stats (see _next_round)."""
-    _from_app()
-    from .. import fixtures
-    con = get_db()
-    sport = "bb" if request.form.get("sport") == "bb" else "fb"
-    first, last, wrong = _days_asked()
-    if wrong:
-        return jsonify(error=wrong), 400
-    mine = my_leagues(con, sport)
-    if not mine["tids"]:
-        return jsonify(error="Tick your leagues first. They are remembered after that."), 400
-    sid = "sr:sport:2" if sport == "bb" else "sr:sport:1"
-    job = _new_job("Your leagues", [fixtures.request(sid, 1)])
-    job.update(follow="calendar", calendar=sid, league_import=True, sport=sport, next="games", tids=mine["tids"], days=[first.isoformat(), last.isoformat()],
-               redirect_to=url_for("simple.today_page", sport=sport, step=2))
-    _start(con, job)
-    kept = dict(store.settings(con).get("my_leagues") or {})
-    kept[sport] = {**mine, "days": (last - first).days + 1, "from": first.isoformat(), "to": last.isoformat()}
-    store.save_settings(con, my_leagues=kept)
-    return jsonify(id=job["id"], n=1, url=_stats_page(con, sport), need_pass=not stats_pass_until(con), notes=[])
-
-
 def _next_round(con, j):
-    """A fetch in two rounds has its first one in. Returns the requests of the second, or [] when there is none."""
-    kind = j.get("next")
-    if not kind:
-        return []
-    if kind == "code":
-        return _code_round(con, j)
-    import datetime
-    from .. import fixtures
-    fixtures.finish(con, j["calendar"])
-
-    def go(job):
-        job.pop("next", None)
-        first, last = (datetime.date.fromisoformat(x) for x in job["days"])
-        reqs, left = _games_stage(con, job, job["sport"], job["tids"], first, last)
-        if not reqs:
-            job["msgs"].append([False, "Your leagues have no games left to play on these days. Choose other days or leagues."])
-            job["nothing"] = True
-            return []
-        for k in ("calendar", "league_import", "follow"):
-            job.pop(k, None)
-        job["requests"] = reqs
-        job["msgs"] += [[True, x] for x in _more_note(left)]
-        return reqs
-    return _update_job(con, j["id"], go)[1] or []
+    """A fetch in two rounds (a booking code) has its first one in. Returns the requests of the second, or [] when there is none."""
+    return _code_round(con, j) if j.get("next") == "code" else []
 
 
 # ---------- the odds are checked before a code is made ----------
@@ -839,9 +786,6 @@ def job():
         return jsonify(requests=[], sr_token=sr_token, sr_base=base,
                        message="nothing queued. In CodeMatch, press a \"Fetch with the CodeMatch "
                                "button\" button first, or open a match page here and click again.")
-    if outdated and j.get("next") == "games":
-        return jsonify(requests=[], sr_token=sr_token, sr_base=base, message="this bookmark is an old one. In CodeMatch, open Settings, drag the new "
-                       "button to your bookmarks bar, delete this one, then click the new one here.")
     return jsonify(sr_token=sr_token, sr_base=base, **(_hand_out(con, outdated) or {"requests": []}))
 
 
@@ -863,7 +807,7 @@ def _hand_out(con, outdated=False):
         except Exception:
             con.rollback()
             raise
-    return {"id": j["id"], "requests": j["requests"], "want_stats": bool(j.get("price_first") or j.get("sr_queued") or j.get("next") == "games")}
+    return {"id": j["id"], "requests": j["requests"], "want_stats": bool(j.get("price_first") or j.get("sr_queued") or j.get("want_pass"))}
 
 
 WAIT_S = 10               # how long one question from the waiting button is held open: Chrome slows timers in a hidden tab, not answers
@@ -911,7 +855,7 @@ def listening(con, j=None):
     got = store.get_blob(con, "button_heard")
     if not got or time.time() - (got[0].get("ts") or 0) > HEARD_S:
         return False
-    wants = bool(j and (j.get("price_first") or j.get("next") == "games" or j.get("stats_job")))
+    wants = bool(j and (j.get("price_first") or j.get("stats_job")))
     return bool(not wants or got[0].get("match") or stats_pass_until(con))
 
 

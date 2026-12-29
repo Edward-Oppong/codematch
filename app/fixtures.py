@@ -5,7 +5,6 @@ games of the leagues they tick are fetched in full. Kept in a table of its own, 
 become a pick: picks are made from the events table.
 """
 import datetime
-import json
 import math
 import time
 
@@ -13,6 +12,7 @@ from . import store
 
 PAGE = 100
 MAX_PAGES = 30                      # 3,000 games: far more than SportyBet lists, and a stop if its total is ever wrong
+LIST_FRESH = 3600                   # after this many seconds the list of leagues is fetched again before any can be ticked
 NEAR_DAYS = 7                       # days with a button of their own; the rest share one
 URL = "https://www.sportybet.com/api/gh/factsCenter/pcUpcomingEvents?sportId={sport}&marketId={market}&pageSize={size}&pageNum={page}"
 MARKET = {"sr:sport:1": "1", "sr:sport:2": "219%2C1"}        # the smallest answer: one market a game
@@ -76,8 +76,23 @@ def finish(con, sport_id):
     m = _meta(con, sport_id)
     if m and progress(con, sport_id)["missing"] == 0:
         con.execute("DELETE FROM fixtures WHERE sport_id=? AND seen_at<?", (sport_id, m["started"]))
+        _note_new(con, sport_id, m["started"])
     con.execute("DELETE FROM fixtures WHERE start_ms<?", (int(time.time() * 1000) - 86400000,))
     con.commit()
+
+
+def _note_new(con, sport_id, started):
+    """Keep which leagues this list has that no list before it had."""
+    old = (store.get_blob(con, f"leagues_seen:{sport_id}") or [{}])[0]
+    if old.get("started") == started:                    # this list was counted already
+        return
+    now = {r[0] for r in con.execute("SELECT DISTINCT tournament_id FROM fixtures WHERE sport_id=? AND simulated=0 AND tournament_id IS NOT NULL", (sport_id,))}
+    known = set(old.get("known") or [])
+    store.put_blob(con, f"leagues_seen:{sport_id}", "meta", {"started": started, "known": sorted(known | now), "new": sorted(now - known) if known else []})
+
+
+def new_leagues(con, sport_id):
+    return set((store.get_blob(con, f"leagues_seen:{sport_id}") or [{}])[0].get("new") or [])
 
 
 def progress(con, sport_id):
@@ -198,5 +213,7 @@ def board(con, sport_id, now_ms, stats_of=None):
         # the leagues SportyBet offers most on come first, which puts the big ones on top
         d["leagues"] = sorted(d.pop("by").values(), key=lambda lg: (-max(g["n_total"] for g in lg["games"]), lg["category"], lg["name"]))
         out.append(d)
-    return {"n": sum(d["n"] for d in out), "chips": _chips(out), "leagues": len(leagues), "ready": n_ready, "saved": len(saved), "hidden": hidden, "days": out,
-            **{f"cal_{k}": v for k, v in progress(con, sport_id).items()}}
+    cal, new = progress(con, sport_id), new_leagues(con, sport_id)
+    chips = [{**c, "new": c["tid"] in new} for c in _chips(out)]
+    return {"n": sum(d["n"] for d in out), "chips": chips, "fresh": bool(cal["at"] and now_ms / 1000 - cal["at"] <= LIST_FRESH), "leagues": len(leagues), "ready": n_ready, "saved": len(saved), "hidden": hidden, "days": out,
+            **{f"cal_{k}": v for k, v in cal.items()}}

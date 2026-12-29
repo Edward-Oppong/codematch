@@ -28,41 +28,32 @@
 <details class="card flow{{ ' now' if step < 3 }}{{ ' done' if board.ready }}"{{ ' open' if step < 3 }} id="leagues">
   <summary><span class="n">{{ '✓' if board.ready else '1' }}</span> <b>Your leagues</b>
     <span class="muted small">{% if board.saved %}{% if board.ready %}{{ board.ready }} game{{ 's' if board.ready != 1 }} ready{% else %}Only short lists of markets so far, so fetch your leagues here{% endif %}{% if flow.ready %}. Stats in for {{ flow.ready }} of {{ flow.n }}{% endif %}{% if flow.need_stats and flow.waiting %}. Waiting for stats: {{ flow.waiting }} game{{ 's' if flow.waiting != 1 }}{% endif %}{% if board.cal_at %}. Games listed {{ board.cal_at|ago }}{% endif %}{% elif board.n %}{{ board.n }} upcoming game{{ 's' if board.n != 1 }} in {{ board.leagues }} league{{ 's' if board.leagues != 1 }}{% else %}No upcoming games yet{% endif %}</span></summary>
-  {% if not board.n and not mine %}
-  <form class="fetch" onsubmit="return false">
+  <form class="fetch" method="post" id="flow-games" data-sport="{{ sport }}" data-list="{{ board.cal_at or '' }}" onsubmit="return !!event.submitter">
     <input type="hidden" name="sport" value="{{ sport }}">
-    <button type="button" data-cm-queue="{{ url_for('bridge.queue_calendar') }}" data-label="Upcoming games">Get all upcoming games</button>
-    <span class="cm-status muted small" aria-live="polite">Only needed the first time. It lists every {{ 'basketball' if sport == 'bb' else 'football' }} game SportyBet has coming, so you can tick your leagues.</span>
-  </form>
-  {% else %}
-  <form class="fetch" method="post" id="flow-games" data-sport="{{ sport }}" onsubmit="return !!event.submitter">
-    <input type="hidden" name="sport" value="{{ sport }}">
+    {% if board.fresh %}
     <div class="flow-tools"><label>From <input name="from" id="day-from" value="{{ from_day }}" inputmode="numeric" size="11" placeholder="27/12/2026"></label>
       <label>To <input name="to" id="day-to" value="{{ to_day }}" inputmode="numeric" size="11" placeholder="31/12/2026"></label></div>
     <p id="day-bad" class="msg err" role="alert" hidden></p>
-    {% if mine %}
-    <p class="mine"><b>{{ mine|length }} league{{ 's' if mine|length != 1 }}:</b> {{ mine_names[:12]|join(', ') }}{% if mine|length > 12 %} and {{ mine|length - 12 }} more{% endif %}</p>
-    <div class="flow-go"><button type="button" data-cm-queue="{{ url_for('bridge.fetch_my_leagues') }}" data-label="Your leagues" id="get-mine">Get the picks</button>
-      <span class="cm-status muted small" aria-live="polite">Brings the new games, all their odds and the stats in one go.</span></div>
-    {% endif %}
-    <details class="change-leagues"{% if not mine or step == 2 and not board.ready %} open{% endif %}><summary>{{ 'Change leagues' if mine else 'Tick your leagues' }}</summary>
-    {% if board.n %}
+    {% if board.chips %}
+    <p class="small muted">Tick the leagues you want. This is what SportyBet has now, listed {{ board.cal_at|ago }}.</p>
     <div class="flow-tools"><input type="search" id="find-game" placeholder="Search a league or country" aria-label="Search a league or country">
+      <button type="button" class="secondary small" id="only-new" aria-pressed="false" hidden></button>
       <button type="button" class="secondary small" id="untick">Untick all</button></div>
-    <div class="chips" id="lg-chips">{% for l in board.chips %}<label class="lg-chip" data-text="{{ l.category }} {{ l.name }}" data-days='{{ l.days|tojson }}'><input type="checkbox" name="tid" value="{{ l.tid }}"{{ ' checked' if l.tid in mine }}> <span>{{ l.category }}{{ ', ' if l.category }}{{ l.name }} <small></small></span></label>{% endfor %}</div>
-    <p id="find-none" class="muted" hidden>No league has games on these days. Try other days, clear the search, or list the games again below.</p>
-    <div class="flow-go"><button type="button"{% if mine %} class="secondary"{% endif %} data-cm-queue="{{ url_for('bridge.fetch_leagues') }}" data-label="Games of the ticked leagues" id="get-ticked">{{ 'Get the picks of the ticked leagues' if mine else 'Get the picks' }}</button>
+    <div class="chips" id="lg-chips">{% for l in board.chips %}<label class="lg-chip" data-text="{{ l.category }} {{ l.name }}" data-days='{{ l.days|tojson }}'{% if l.new %} data-new{% endif %}><input type="checkbox" name="tid" value="{{ l.tid }}"> <span>{{ l.category }}{{ ', ' if l.category }}{{ l.name }}{% if l.new %} <b class="new">New</b>{% endif %} <small></small></span></label>{% endfor %}</div>
+    <p id="find-none" class="muted" hidden>No league has games on these days. Try other days or clear the search.</p>
+    <div class="flow-go"><button type="button" data-cm-queue="{{ url_for('bridge.fetch_leagues') }}" data-label="Games of the ticked leagues" id="get-ticked">Get the picks</button>
       <span class="muted small" id="flow-count" aria-live="polite"></span>
       <span class="cm-status muted small" aria-live="polite"></span></div>
-    <p class="small muted">Your ticks are remembered for next time.</p>
     {% endif %}
-    <div class="flow-go"><button type="button" class="secondary small" data-cm-queue="{{ url_for('bridge.queue_calendar') }}" data-label="Upcoming games">List the games again</button>
-      <span class="cm-status muted small" aria-live="polite">For a league you don't see here.</span></div>
-    </details>
+    <div class="flow-go"><button type="button" class="secondary small" data-cm-queue="{{ url_for('bridge.queue_calendar') }}" data-label="Upcoming games" id="get-list">Get the list again</button>
+      <span class="cm-status muted small" aria-live="polite"></span></div>
+    {% else %}
+    <div class="flow-go"><button type="button" data-cm-queue="{{ url_for('bridge.queue_calendar') }}" data-label="Upcoming games" id="get-list">Get today's leagues</button>
+      <span class="cm-status muted small" aria-live="polite">Lists every {{ 'basketball' if sport == 'bb' else 'football' }} league with games coming on SportyBet, new tournaments too. Then you tick the ones you want.</span></div>
+    {% endif %}
     {% if board.saved %}<details class="small"><summary>Games already in ({{ board.saved }})</summary><ul class="plain flow-list">{% for d in board.days %}{% for l in d.leagues %}{% for g in l.games if g.state != 'listed' %}<li><b>{{ g.name }}</b> <small class="muted">{{ l.category }}{{ ', ' if l.category }}{{ l.name }} · {{ g.start_ms|kickoff('%d/%m/%Y %H:%M') }} · <span class="{{ 'good' if g.state == 'in' }}">{{ g.words }}</span></small></li>{% endfor %}{% endfor %}{% endfor %}</ul></details>{% endif %}
   </form>
-  {% endif %}
-  {% if board.cal_missing %}<p class="msg err"><b>{{ board.cal_missing }} of SportyBet's {{ board.cal_total }} games did not arrive.</b> List the games again to get them.</p>{% endif %}
+  {% if board.cal_missing %}<p class="msg err"><b>{{ board.cal_missing }} of SportyBet's {{ board.cal_total }} games did not arrive.</b> Get the list again to get them.</p>{% endif %}
   {% if board.hidden %}<p class="small muted">{{ board.hidden }} simulated game{{ 's are' if board.hidden != 1 else ' is' }} left out. A computer plays them, so team stats mean nothing there.</p>{% endif %}
   {{ m.reset_fetch_button() }}
 </details>
@@ -142,7 +133,9 @@
 <script>
 (function () {
   const f = document.getElementById("flow-games"); if (!f) return;
-  const had0 = {{ "true" if mine else "false" }}, $ = id => document.getElementById(id), chips = [...f.querySelectorAll(".lg-chip")], MAX = 200, key = "cm-leagues-" + f.dataset.sport;
+  if (!document.getElementById("day-from")) return;
+  const $ = id => document.getElementById(id), chips = [...f.querySelectorAll(".lg-chip")], MAX = 200, key = "cm-leagues-" + f.dataset.sport + "-" + f.dataset.list;      // ticks last as long as this list
+  let onlyNew = false;
   chips.forEach(c => { c.days = JSON.parse(c.dataset.days); c.box = c.querySelector("input"); });
   const iso = v => { const m = v.trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/); if (!m) return "";
     const t = m[3] + "-" + m[2].padStart(2, "0") + "-" + m[1].padStart(2, "0"), d = new Date(t + "T00:00:00Z"); return !isNaN(d) && d.toISOString().slice(0, 10) === t ? t : ""; };
@@ -150,26 +143,29 @@
     const a = iso($("day-from").value), z = iso($("day-to").value), q = ($("find-game") || { value: "" }).value.trim().toLowerCase(), bad = $("day-bad");
     bad.textContent = !a || !z ? "Write the dates like 27/12/2026." : z < a ? "The first date is after the last one." : ""; bad.hidden = !bad.textContent;
     if (!chips.length) return;
-    let seen = 0, games = 0, leagues = 0;
+    let seen = 0, games = 0, leagues = 0, fresh = 0;
     chips.forEach(c => {
       let n = 0, got = 0;
       if (!bad.textContent) for (const d in c.days) if (d >= a && d <= z) { n += c.days[d][0]; got += c.days[d][1]; }
       c.querySelector("small").textContent = n + (got ? ", " + got + " in" : "");
+      fresh += n && "new" in c.dataset ? 1 : 0;
       c.box.disabled = !n;                              // a league with no game on these days is not sent
-      c.hidden = !n || (q && !c.dataset.text.toLowerCase().includes(q)); seen += !c.hidden;
+      c.hidden = !n || (onlyNew && !("new" in c.dataset)) || (q && !c.dataset.text.toLowerCase().includes(q)); seen += !c.hidden;
       if (c.box.checked && n) { games += n; leagues++; }
     });
+    $("only-new").hidden = !fresh && !onlyNew; $("only-new").textContent = onlyNew ? "Show all leagues" : "Show " + fresh + " new league" + (fresh > 1 ? "s" : ""); $("only-new").setAttribute("aria-pressed", onlyNew);
     $("find-none").hidden = !!seen || !!bad.textContent;
     $("flow-count").textContent = !leagues ? "Tick at least one league." : leagues + " league" + (leagues > 1 ? "s" : "") + " ticked, " + games + " game" + (games > 1 ? "s" : "") + (games > MAX ? ". The first " + MAX + " come now, press again for the rest." : "");
     try { sessionStorage.setItem(key, JSON.stringify([$("day-from").value, $("day-to").value, chips.filter(c => c.box.checked).map(c => c.box.value)])); } catch (e) {}
   };
   try {
     const had = JSON.parse(sessionStorage.getItem(key) || "null");
-    if (had && !had0) { if (!new URLSearchParams(location.search).get("date")) { $("day-from").value = had[0]; $("day-to").value = had[1]; }
+    if (had) { if (!new URLSearchParams(location.search).get("date")) { $("day-from").value = had[0]; $("day-to").value = had[1]; }
       chips.forEach(c => { c.box.checked = had[2].includes(c.box.value); }); }
   } catch (e) {}
   f.addEventListener("input", draw); f.addEventListener("change", draw);
   f.addEventListener("keydown", e => { if (e.key === "Enter" && e.target.matches("input")) e.preventDefault(); });
+  if ($("only-new")) $("only-new").addEventListener("click", () => { onlyNew = !onlyNew; draw(); });
   if ($("untick")) $("untick").addEventListener("click", () => { chips.forEach(c => { c.box.checked = false; }); draw(); });
   draw();
 })();

@@ -1,5 +1,6 @@
 """Picks and reasons in everyday English. Anything not recognised is shown as SportyBet names it, or left for
 'More detail', so the wording never claims to know more than it does."""
+import functools
 import re
 
 _PERIODS = {"1H": " in the first half", "2H": " in the second half", "1Q": " in the first quarter",
@@ -184,11 +185,16 @@ def _atoms(h, a):
 
 
 def describe(info, home="", away=""):
+    if not info or info.get("family") != "goals":
+        return None
+    return _describe(info["win"], info["push"], home, away)
+
+
+@functools.lru_cache(maxsize=20000)
+def _describe(win_set, push_set, home, away):
     """A full-time goals pick put in words from its win set, or None when it depends on the half-time score or isn't
     a goals pick. Exact by construction: the words are the shortest conditions that win on exactly the same scores."""
     from . import markets
-    if not info or info.get("family") != "goals":
-        return None
     win = push = when = None
     for suffix, cell_of in ((" ", lambda h1, a1, h2, a2: (h1 + h2, a1 + a2)),
                             (" in the first half", lambda h1, a1, h2, a2: (h1, a1)),
@@ -196,8 +202,8 @@ def describe(info, home="", away=""):
         w, p = {}, {}
         for i, g in enumerate(markets._GRIDS["goals"]):
             cell = cell_of(*g)
-            w.setdefault(cell, set()).add((info["win"] >> i) & 1)
-            p.setdefault(cell, set()).add((info["push"] >> i) & 1)
+            w.setdefault(cell, set()).add((win_set >> i) & 1)
+            p.setdefault(cell, set()).add((push_set >> i) & 1)
         if all(len(v) == 1 for v in w.values()) and all(len(v) == 1 for v in p.values()):
             win, push, when = w, p, suffix.strip()
             break

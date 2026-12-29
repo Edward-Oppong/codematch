@@ -200,7 +200,13 @@ def decide(con, sport, mode, games, f, ask):
     extra = 0
     while True:
         plan, more = choice.plan(games, mode, {**f, "show": want + extra})
-        new = [_facts(con, g, opts, sport == "bb") for g, opts in plan if g["event_id"] not in asked]
+        fresh = [(g, opts) for g, opts in plan if g["event_id"] not in asked]
+        if today.STRONG and fresh:
+            moved = store.steam_map(con, [g["event_id"] for g, _ in fresh])
+            for g, opts in fresh:
+                for c in opts:
+                    c["move"] = moved.get((g["event_id"], c["label"]))
+        new = [_facts(con, g, opts, sport == "bb") for g, opts in fresh]
         asked.update((x["id"], x) for x in new)
         if new:
             got, n = ask(new)
@@ -269,8 +275,12 @@ def filters_for(con, sport, args=None):
 
 def find(con, sport, start_ms, end_ms, f):
     """Every game with its priced bets for one set of filters. In a Markets search each bet is already the best paid copy of itself."""
+    types = False
+    if today.STRONG and not f["mids"]:
+        lo, hi = choice._odds(f)
+        types = {"lo": lo, "hi": hi, "minp": f["minp"]}
     games = today.games_with_candidates(con, sport, start_ms, end_ms, None if today.STRONG else today.settled_calibration(con),
-                                        families=choice.FAMILIES[sport], tids=f["tid"], mids=f["mids"], types=today.STRONG and not f["mids"])
+                                        families=choice.FAMILIES[sport], tids=f["tid"], mids=f["mids"], types=types)
     return ranking.swap_copies(con, games, f) if f["mids"] else games
 
 
@@ -380,12 +390,8 @@ def today_page(markets=False):
     record.remember(con, [c for c in chosen if c.get("family") in choice.SETTLED], sport, now)
     shown = [(c["event_id"], c["match"]) for c in cards][:40]
     soon = record.closing_soon(con, now)
-    from .bridge import my_leagues
-    mine = my_leagues(con, sport)["tids"]
-    names = {r["tournament_id"]: f'{r["category"] or ""} {r["tournament"] or ""}'.strip() for t in ("events", "fixtures") for r in con.execute(
-        f"SELECT DISTINCT tournament_id, tournament, category FROM {t} WHERE tournament_id IN ({','.join('?' * len(mine))})", mine)} if mine else {}
     return render_template(
-        "simple/picks.html", outside_on=outside_on, backed=sum(1 for c in cards if c["outside_rank"] == 0), mine=mine, mine_names=[names[t] for t in mine if t in names], setup=_setup(con), key_said=request.args.get("key"), cards=cards, unstatted=unstatted, strong=today.STRONG, markets_page=markets, kinds=kinds, n_kind_games=n_kind_games,
+        "simple/picks.html", outside_on=outside_on, backed=sum(1 for c in cards if c["outside_rank"] == 0), setup=_setup(con), key_said=request.args.get("key"), cards=cards, unstatted=unstatted, strong=today.STRONG, markets_page=markets, kinds=kinds, n_kind_games=n_kind_games,
         n_checked=ready, more_show=min(ranking.MAX_SHOWN, (f["show"] or ranking.SHOWN) + ranking.SHOWN),
         date_show=dates.show(date_val), from_day=dates.show(span[0].isoformat()), to_day=dates.show(span[1].isoformat()), sport=sport, mode=mode, days=days, date_val=date_val, 
         flow=flow, board=board, step=step, f=f, wins=list(choice.WINS), f_base=choice.parse({}, None, sport, choice.MARKET_DEFAULTS if markets else None), combo=combo, more=more,
