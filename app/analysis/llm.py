@@ -75,6 +75,7 @@ class LLMError(Exception):
 
 _LOCKS = {}                               # one request at a time per model, so reviews do not compete for the same tokens
 _LOCKS_GUARD = threading.Lock()
+_USED = threading.local()                 # .tokens: what the last request of this thread cost, from Groq's own count
 _BUDGET = {}                              # model -> (tokens left this minute, when that count is refreshed), from Groq's headers
 
 
@@ -171,8 +172,13 @@ def _call(cfg, messages, timeout=TIMEOUT, json_mode=True, model=None):
                     if rem is not None and str(rem).isdigit() and reset is not None:
                         _BUDGET[used] = (int(rem), time.time() + reset)
                 data = json.loads(r.read().decode("utf-8"))
+            _USED.tokens = int((data.get("usage") or {}).get("total_tokens") or 0)
             return data["choices"][0]["message"]["content"]
         except urllib.error.HTTPError as e:
+            if e.code == 400:                                    # the answer was not clean JSON: Groq charges for it and sends it along, so it is read here
+                got = _failed_answer(e)
+                if got:
+                    return got
             if e.code == 429:
                 h = getattr(e, "headers", None) or {}
                 wait = _seconds(h.get("retry-after")) if hasattr(h, "get") else None
@@ -184,6 +190,37 @@ def _call(cfg, messages, timeout=TIMEOUT, json_mode=True, model=None):
             raise LLMError("Groq could not be reached")
         except (KeyError, IndexError, ValueError):
             raise LLMError("Groq's reply could not be read")
+
+
+def _failed_answer(e):
+    """The answer inside Groq's "could not make valid JSON" error, as clean JSON, or None."""
+    try:
+        text = json.loads(e.read().decode("utf-8"))["error"]["failed_generation"]
+        return json.dumps(_json_from(text))
+    except Exception:
+        return None
+
+
+# ---------- what the free limits were spent on ----------
+def _day():
+    return time.strftime("%Y-%m-%d", time.gmtime())
+
+
+def tally(con, who, tokens=0, decided=0, requests=1):
+    """Count a request with what it cost and how many games it decided, so spending without a result shows."""
+    key = f"ai_use:{_day()}"
+    got = (store.get_blob(con, key) or [{}])[0]
+    row = got.get(who) or {"requests": 0, "tokens": 0, "decided": 0}
+    got[who] = {"requests": row["requests"] + requests, "tokens": row["tokens"] + tokens, "decided": row["decided"] + decided}
+    try:
+        store.put_blob(con, key, "meta", got)
+    except sqlite3.OperationalError:
+        pass
+
+
+def used_today(con):
+    got = (store.get_blob(con, f"ai_use:{_day()}") or [{}])[0]
+    return {w: got.get(w) or {"requests": 0, "tokens": 0, "decided": 0} for w in ("groq", "standin")}
 
 
 def _clean(item, n_options):
@@ -301,6 +338,21 @@ def _trust_rules(v, game, mode="safe"):
     return v
 
 
+def settle(v, game, mode, task="pick"):
+    """The decision that stands, from one readable answer. An answer the checker refuses is not bought again: the same question gets the same
+    answer, and the free limit pays twice. A choice whose reason quotes a number that is not on the sheet stands without that reason. Built on
+    news, a promise or too dear, it falls back to the system's own first pick. In a check of a slip or a code (task) a refused answer decides nothing."""
+    got = _trust_rules(v, game, mode)
+    if got is not None or task != "pick":
+        return got
+    why = unfounded(v["reason"], game) if v["reason"] else None
+    if v["choice"] is not None and why and why.startswith("uses the number"):
+        kept = _trust_rules({**v, "reason": ""}, game, mode)
+        if kept is not None:
+            return {**kept, "confidence": "low", "reason": "The AI chose this bet. Its reason quoted a number that is not in the facts, so it is not shown."}
+    return {"choice": 0, "confidence": "low", "reason": "The AI gave no reason that stands on the facts, so the system's own pick stays."}
+
+
 LOG_COLS = {"ts": "INTEGER", "event_id": "TEXT", "mode": "TEXT", "model": "TEXT", "choice": "TEXT", "engine_first": "TEXT", "confidence": "TEXT", "reason": "TEXT",
             "basis": "TEXT", "had_stats": "INTEGER", "had_web": "INTEGER", "choice_label": "TEXT", "first_label": "TEXT", "task": "TEXT",
             "choice_odds": "REAL", "first_odds": "REAL", "choice_prob": "REAL", "first_prob": "REAL"}
@@ -352,10 +404,10 @@ def _never_raise(empty):
 
 
 @_never_raise(dict)
-def judge(con, games, mode, task="pick", final=False):
+def judge(con, games, mode, task="pick"):
     """({game id: {choice (0-based option or None), reason, confidence}}, note).
     games: [{id, match, tournament, kickoff, basis, options: [{say, odds, chance, ...}]}].
-    final: a readable but unsure answer counts as leaving the program's pick in place, instead of as no answer.
+    Every readable answer is settled at once (settle) and kept, also a refused one, so no game is paid for twice.
     note is None when all is well, otherwise one line saying why the built-in rules were used."""
     cfg = config(con)
     if not (cfg["key"] and cfg["on"]) or not games:
@@ -366,7 +418,9 @@ def judge(con, games, mode, task="pick", final=False):
     for g in games:
         row = con.execute("SELECT body, saved_at FROM llm_cache WHERE key = ?", (_key(g, mode, cfg["model"], task),)).fetchone()
         if row and now - (row["saved_at"] or 0) < CACHE_SECONDS:
-            out[g["id"]] = json.loads(row["body"])
+            kept = json.loads(row["body"])
+            if not kept.get("refused"):
+                out[g["id"]] = kept
         else:
             todo.append(g)
     note = None
@@ -376,7 +430,7 @@ def judge(con, games, mode, task="pick", final=False):
     got_before = len(out)
     for i in range(0, len(todo), BATCH):
         chunk = todo[i:i + BATCH]
-        msg = messages(chunk, mode, task)
+        msg, _USED.tokens = messages(chunk, mode, task), 0
         try:
             reply = json.loads(_call(cfg, msg))
         except LLMError as e:
@@ -387,26 +441,28 @@ def judge(con, games, mode, task="pick", final=False):
                 note = f"{e}."
             break
         except ValueError:
+            tally(con, "groq", _USED.tokens)
             note = "Groq's reply could not be read."
             break
         listed = reply.get("games") if isinstance(reply, dict) else reply      # a bare list of verdicts is fine too
         by_id = {str(x.get("id")): x for x in (listed if isinstance(listed, list) else []) if isinstance(x, dict)}
         if not by_id:
+            tally(con, "groq", _USED.tokens)
             note = "Groq's reply had no usable answers."
             break
-        chunk_verdicts = {}
+        chunk_verdicts, refused = {}, []
         for g in chunk:
-            v = _clean(by_id.get(str(g["id"])), len(g["options"]))
-            raw, v = v, _trust_rules(v, g, mode) if v else None
-            if v is None and raw is not None and final:
-                v = {"choice": 0, "confidence": "low", "reason": "The AI gave no reason that stands on the facts, so the system's own pick stays."}
+            raw = _clean(by_id.get(str(g["id"])), len(g["options"]))
+            v = settle(raw, g, mode, task) if raw else None
             if v is not None:
                 chunk_verdicts[g["id"]] = (g, v)
+            elif raw is not None:
+                refused.append(g)
         passes = [i for i, (g, v) in chunk_verdicts.items() if v["choice"] is None]
-        if len(chunk) >= 3 and len(passes) * 2 > len(chunk):
-            for i in passes:                       # leaving out most of a batch is not trusted; the rules choose instead
-                del chunk_verdicts[i]
-            note = "Groq left out most of the games in one batch, which is not trusted, so those are asked again."
+        if task != "pick" and len(chunk) >= 3 and len(passes) * 2 > len(chunk):
+            for i in passes:                       # flagging most of a slip at once is not trusted; for picks each pass already had to stand on a stat
+                refused.append(chunk_verdicts.pop(i)[0])
+            note = "Groq left out most of the games in one batch, which is not trusted."
         for i, (g, v) in chunk_verdicts.items():
             out[i] = v                              # the verdict is used even if saving it fails below
             try:
@@ -416,9 +472,12 @@ def judge(con, games, mode, task="pick", final=False):
             except sqlite3.OperationalError:
                 note = note or "Groq's answers could not be saved just now (the database was busy), so they will be asked for again."
         try:
+            for g in refused:                       # known not to help: not asked again while the facts are the same
+                con.execute("INSERT OR REPLACE INTO llm_cache VALUES(?,?,?)", (_key(g, mode, cfg["model"], task), now, '{"refused": true}'))
             con.commit()
         except sqlite3.OperationalError:
             pass
+        tally(con, "groq", _USED.tokens, len(chunk_verdicts))
     if aid is not None:
         decided = len(out) - got_before
         activity.finish(con, aid, "error" if (note and not decided) else "done",

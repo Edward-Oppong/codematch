@@ -71,6 +71,25 @@ def _paused(con):
     return t if t > time.time() else 0.0
 
 
+GIVE_UP = 2                    # a model that answered this often without deciding a game rests until tomorrow, or until "Save and test"
+
+
+def _bad_key(model):
+    return f"or_bad:{datetime.now(timezone.utc):%Y-%m-%d}:{model}"
+
+
+def _useless(con, model):
+    return (store.get_blob(con, _bad_key(model)) or [{}])[0].get("n", 0) >= GIVE_UP
+
+
+def _mark(con, model, helped):
+    n = 0 if helped else (store.get_blob(con, _bad_key(model)) or [{}])[0].get("n", 0) + 1
+    try:
+        store.put_blob(con, _bad_key(model), "meta", {"n": n})
+    except sqlite3.OperationalError:
+        pass
+
+
 def _call(cfg, model, messages):
     payload = {"model": model, "messages": messages, "temperature": 0, "max_tokens": MAX_TOKENS}
     req = urllib.request.Request(URL, data=json.dumps(payload).encode(), method="POST", headers={
@@ -130,6 +149,7 @@ def test_connection(con):
     for m in cfg["models"]:
         try:
             _call(cfg, m, [{"role": "user", "content": 'Reply with JSON only: {"ok": true}'}])
+            _mark(con, m, True)
             msgs.append(f"{m} answered.")
         except CouncilError as e:
             msgs.append(f"{m}: {e}.")
@@ -154,12 +174,17 @@ def _ask(con, cfg, model, games, mode, task, why=None):
     the list why, so the page can name it."""
     why = why if why is not None else []
     got, todo = {}, []
+    llm._ensure(con)
     for g in games:
         c = _cached(con, _ckey(g, mode, model, task))
         if c is not None:
-            got[g["id"]] = c["v"]
+            if c["v"] is not None:
+                got[g["id"]] = c["v"]
         else:
             todo.append(g)
+    if todo and _useless(con, model):
+        why.append("its answers could not be used today, so it is left alone until tomorrow. Choose another model in Settings")
+        return got
     for i in range(0, len(todo), BATCH):
         if left_today(con) <= 0 or _paused(con):
             break
@@ -169,33 +194,44 @@ def _ask(con, cfg, model, games, mode, task, why=None):
         try:
             reply = llm._json_from(_call(cfg, model, msg))
         except CouncilError as e:
+            llm.tally(con, "standin")
             why.append(str(e))
+            if not e.wait:
+                _mark(con, model, False)
             if e.wait:
                 store.save_settings(con, or_pause_until=time.time() + e.wait)
             break
         except ValueError:
+            llm.tally(con, "standin")
+            _mark(con, model, False)
             why.append("its answer was not in the format asked for")
-            if not got:
-                break                            # it can't follow the format: don't spend more of today's requests on it
-            continue
+            break                                # it can't follow the format: don't spend more of today's requests on it
         listed = reply.get("games") if isinstance(reply, dict) else reply
         by_id = {str(x.get("id")): x for x in (listed if isinstance(listed, list) else []) if isinstance(x, dict)}
+        n = 0
         for g in chunk:
-            v = llm._clean(by_id.get(str(g["id"])), len(g["options"]))
-            v = llm._trust_rules(v, g, mode) if v else None
-            if v is None:
+            raw = llm._clean(by_id.get(str(g["id"])), len(g["options"]))
+            if raw is None:
                 continue
-            got[g["id"]] = v
-            try:
+            v = llm.settle(raw, g, mode, task)
+            if v is not None:
+                got[g["id"]] = v
+                n += 1
+            try:                                 # a refused answer is kept too: the same question would get it again
                 con.execute("INSERT OR REPLACE INTO llm_cache VALUES(?,?,?)",
                             (_ckey(g, mode, model, task), int(time.time()), json.dumps({"v": v})))
-                llm._log(con, g, mode, model, v, None, task)
+                if v is not None:
+                    llm._log(con, g, mode, model, v, None, task)
             except sqlite3.OperationalError:
                 pass
         try:
             con.commit()
         except sqlite3.OperationalError:
             pass
+        llm.tally(con, "standin", 0, n)
+        _mark(con, model, n > 0)
+        if not n:
+            break
     if todo and not got and not why:
         why.append("its answers did not fit the options it was given")
     return got

@@ -505,7 +505,7 @@ def delete_bet_record(con):
 
 
 # settings that only describe the moment, not a choice the person made
-_PASSING = ("groq_pause_until", "groq_pause_research", "groq_retry_pending", "or_pause_until", "last_cover")
+_PASSING = ("groq_pause_until", "groq_pause_research", "groq_retry_pending", "review_left", "or_pause_until", "last_cover")
 
 
 def start_over(con, bets_too=False):

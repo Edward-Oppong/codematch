@@ -26,7 +26,7 @@ def _page(msgs=(), models=None, or_list=None):
     cc = council.config(con)
     cncl = {"saved": bool(cc["key"]), "tail": cc["key"][-4:], "models": cc["models"], "on": cc["on"], "from_env": cc["from_env"],
             "left": council.left_today(con), "cap": council.DAILY_CAP}
-    return render_template("imports/index.html", msgs=msgs, groq=groq, council=cncl, odds=_odds_state(con), or_list=or_list, health=health, directory_snippet=snippets.directory_snippet(),
+    return render_template("imports/index.html", msgs=msgs, groq=groq, council=cncl, odds=_odds_state(con), ai_use=llm.used_today(con), or_list=or_list, health=health, directory_snippet=snippets.directory_snippet(),
                            bb_directory_snippet=snippets.basketball_directory_snippet(),
                            counts=store.counts(con), undo=_undo_time(), models=models, bookmarklet=snippets.bookmarklet(request.host_url, key(con)),
                            bridge_pinned=is_key_pinned(), samples=store.unread_samples(con), need_stats=bool(store.settings(con).get("stats_first")),
