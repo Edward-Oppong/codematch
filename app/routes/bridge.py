@@ -131,7 +131,7 @@ def _start(con, job):
 def clear_leftovers(con):
     """Everything a fetch leaves behind: the waiting or running job, stats lined up for later, and the 'asked for
     stats' marks. Saved games, stats and answers stay; only the queue is emptied."""
-    con.execute("DELETE FROM blobs WHERE key IN ('bridge_job', 'sr_pending') OR key LIKE 'sr_asked:%'")
+    con.execute("DELETE FROM blobs WHERE key IN ('bridge_job', 'sr_pending', 'button_heard') OR key LIKE 'sr_asked:%'")
     con.commit()
 
 
@@ -334,46 +334,253 @@ def _follow_calendar(con, j, text):
 MAX_GAMES = 200           # games one league fetch takes; the rest come with the next press
 
 
-@bp.post("/fetch-leagues")
-def fetch_leagues():
-    """Every game of the ticked leagues on the typed days: all markets of each, a price check as each one arrives, then stats only for the
-    games that still have a fair price. One trip, one click. Without a stats pass a match page opens, where the button opens the stats itself."""
-    _from_app()
+def my_leagues(con, sport):
+    """The leagues the person ticked last time for this sport, and over how many days: {tids, days}."""
+    got = (store.settings(con).get("my_leagues") or {}).get(sport) or {}
+    return {"tids": [str(t) for t in got.get("tids") or []], "days": min(max(int(got.get("days") or 3), 1), 31), "from": got.get("from"), "to": got.get("to")}
+
+
+def usual_span(con, sport):
+    """The days of the last fetch, as long as they are not over. After that: as many days again, from today."""
+    import datetime
+    mine, today = my_leagues(con, sport), datetime.datetime.now(datetime.timezone.utc).date()
+    try:
+        first, last = datetime.date.fromisoformat(mine["from"]), datetime.date.fromisoformat(mine["to"])
+        if last >= today:
+            return max(first, today), last
+    except (TypeError, ValueError):
+        pass
+    return today, today + datetime.timedelta(days=mine["days"] - 1)
+
+
+def _remember_leagues(con, sport, tids, first, last):
+    """Keep the ticked leagues for next time. One that was ticked before and simply has no game on these days is kept too."""
     from .. import dates, fixtures
-    from ..sources.sportybet import snippets
-    from ..sources.sportybet.parse import match_url
-    con = get_db()
-    bb = request.form.get("sport") == "bb"
+    sid = "sr:sport:2" if sport == "bb" else "sr:sport:1"
+    resting = [t for t in my_leagues(con, sport)["tids"] if t not in tids and not fixtures.in_leagues(con, sid, [t], *dates.window(first, last))]
+    kept = dict(store.settings(con).get("my_leagues") or {})
+    kept[sport] = {"tids": (list(tids) + resting)[:200], "days": (last - first).days + 1, "from": first.isoformat(), "to": last.isoformat()}
+    store.save_settings(con, my_leagues=kept)
+
+
+def _days_asked():
+    """(first day, last day, None) from the form, or (None, None, what is wrong)."""
+    from .. import dates
     first, last = dates.day(request.form.get("from")), dates.day(request.form.get("to"))
     if not first or not last:
-        return jsonify(error="Write the dates like 27/12/2026."), 400
+        return None, None, "Write the dates like 27/12/2026."
     if last < first:
-        return jsonify(error="The first date is after the last one."), 400
+        return None, None, "The first date is after the last one."
+    return first, last, None
+
+
+def _stats_page(con, sport, rows=()):
+    """The match page to open when there is no stats pass: of these games, or else of any coming one, the one with the most markets."""
+    from .. import fixtures
+    from ..sources.sportybet.parse import match_url
+    if stats_pass_until(con):
+        return None
+    bb = sport == "bb"
+    rows = list(rows) or [dict(r) for r in con.execute(
+        "SELECT event_id, tournament_id, home, away, category, tournament, start_ms, sport_id FROM fixtures WHERE sport_id=? AND simulated=0 AND start_ms>? "
+        "ORDER BY n_total DESC LIMIT 1", ("sr:sport:2" if bb else "sr:sport:1", int(time.time() * 1000)))]
+    if not rows:
+        return None
+    return match_url({"sport": {"name": "Basketball" if bb else "Football"}}, max(rows, key=lambda r: fixtures.listed_total(con, r["event_id"])))
+
+
+def _games_stage(con, job, sport, tids, first, last):
+    """Turn this job into the fetch of every game of these leagues on these days: all markets of each, a price check as each one arrives, then stats
+    for the fair ones. Returns (its requests, games left for a next press). No requests means the leagues do not play then."""
+    from .. import dates, fixtures
+    from ..sources.sportybet import snippets
+    start, end = dates.window(first, last)
+    rows = fixtures.in_leagues(con, "sr:sport:2" if sport == "bb" else "sr:sport:1", tids, start, end)
+    left, rows = max(0, len(rows) - MAX_GAMES), rows[:MAX_GAMES]
+    n = len(rows)
+    if not n:
+        return [], 0
+    reqs = list(snippets.events_snippet([(r["event_id"], f"{r['home']} v {r['away']}") for r in rows]).requests)
+    job.update(label=f"{n} game{'s' if n != 1 else ''} from {len(tids)} league{'s' if len(tids) != 1 else ''}", n_markets=n, price_first=True, fair=0, dear=0,
+               received=0, ticked=True, sport=sport, span=[start, end], redirect_to=url_for("simple.today_page", sport=sport, step=3, date=dates.key(first, last)))
+    job.setdefault("sr_queued", [])
+    return reqs, left
+
+
+def _new_job(label, requests_):
+    return {"id": secrets.token_hex(6), "label": label, "requests": requests_, "created": int(time.time()), "status": "waiting", "received": 0, "failed": 0, "msgs": []}
+
+
+def _more_note(left):
+    return [f"This fetch takes the first {MAX_GAMES} games by kick-off. Press the button again after it for the other {left}."] if left else []
+
+
+@bp.post("/fetch-leagues")
+def fetch_leagues():
+    """Every game of the ticked leagues on the typed days, in one trip. The leagues are remembered for next time."""
+    _from_app()
+    from .. import dates, fixtures
+    con = get_db()
+    sport = "bb" if request.form.get("sport") == "bb" else "fb"
+    first, last, wrong = _days_asked()
+    if wrong:
+        return jsonify(error=wrong), 400
     tids = list(dict.fromkeys(t for t in request.form.getlist("tid") if t))
     if not tids:
         return jsonify(error="Tick at least one league first."), 400
-    rows = fixtures.in_leagues(con, "sr:sport:2" if bb else "sr:sport:1", tids, *dates.window(first, last))
-    if not rows:
+    job = _new_job("", [])
+    job["requests"], left = _games_stage(con, job, sport, tids, first, last)
+    if not job["requests"]:
         return jsonify(error="The ticked leagues have no games left to play on these days."), 400
-    left, rows = len(rows) - MAX_GAMES, rows[:MAX_GAMES]
-    n, sport = len(rows), "bb" if bb else "fb"
-    kept = dict(store.settings(con).get("picks_filters") or {})
-    if (kept.get(sport) or {}).get("tid"):                  # a league filter left over from before would hide what is about to arrive
-        kept[sport] = {**kept[sport], "tid": []}
-        store.save_settings(con, picks_filters=kept)
-    need_pass = not stats_pass_until(con)
-    page = None
-    if need_pass:                                           # the biggest game: the one most certain to have stats
-        big = max(rows, key=lambda r: fixtures.listed_total(con, r["event_id"]))
-        page = match_url({"sport": {"name": "Basketball" if bb else "Football"}}, big)
-    markets = list(snippets.events_snippet([(r["event_id"], f"{r['home']} v {r['away']}") for r in rows]).requests)
-    job = {"id": secrets.token_hex(6), "label": f"{n} game{'s' if n != 1 else ''} from {len(tids)} league{'s' if len(tids) != 1 else ''}", "requests": markets,
-           "created": int(time.time()), "status": "waiting", "received": 0, "failed": 0, "msgs": [], "n_markets": n, "price_first": True, "fair": 0, "dear": 0,
-           "sr_queued": [], "ticked": True, "sport": sport,
-           "redirect_to": url_for("simple.today_page", sport=sport, step=3, date=dates.key(first, last))}
+    _remember_leagues(con, sport, tids, first, last)
+    page = _stats_page(con, sport, fixtures.in_leagues(con, "sr:sport:2" if sport == "bb" else "sr:sport:1", tids, *dates.window(first, last))[:MAX_GAMES])
     _start(con, job)
-    notes = [f"This fetch takes the first {n} games by kick-off. Press the button again after it for the other {left}."] if left > 0 else []
-    return jsonify(id=job["id"], n=n, url=page, need_pass=need_pass, notes=notes)
+    return jsonify(id=job["id"], n=job["n_markets"], url=page, need_pass=not stats_pass_until(con), notes=_more_note(left))
+
+
+@bp.post("/my-leagues")
+def fetch_my_leagues():
+    """One press, one trip: the calendar again, then every game of the leagues ticked last time, with odds and stats (see _next_round)."""
+    _from_app()
+    from .. import fixtures
+    con = get_db()
+    sport = "bb" if request.form.get("sport") == "bb" else "fb"
+    first, last, wrong = _days_asked()
+    if wrong:
+        return jsonify(error=wrong), 400
+    mine = my_leagues(con, sport)
+    if not mine["tids"]:
+        return jsonify(error="Tick your leagues first. They are remembered after that."), 400
+    sid = "sr:sport:2" if sport == "bb" else "sr:sport:1"
+    job = _new_job("Your leagues", [fixtures.request(sid, 1)])
+    job.update(follow="calendar", calendar=sid, league_import=True, sport=sport, next="games", tids=mine["tids"], days=[first.isoformat(), last.isoformat()],
+               redirect_to=url_for("simple.today_page", sport=sport, step=2))
+    _start(con, job)
+    kept = dict(store.settings(con).get("my_leagues") or {})
+    kept[sport] = {**mine, "days": (last - first).days + 1, "from": first.isoformat(), "to": last.isoformat()}
+    store.save_settings(con, my_leagues=kept)
+    return jsonify(id=job["id"], n=1, url=_stats_page(con, sport), need_pass=not stats_pass_until(con), notes=[])
+
+
+def _next_round(con, j):
+    """A fetch in two rounds has its first one in. Returns the requests of the second, or [] when there is none."""
+    kind = j.get("next")
+    if not kind:
+        return []
+    if kind == "code":
+        return _code_round(con, j)
+    import datetime
+    from .. import fixtures
+    fixtures.finish(con, j["calendar"])
+
+    def go(job):
+        job.pop("next", None)
+        first, last = (datetime.date.fromisoformat(x) for x in job["days"])
+        reqs, left = _games_stage(con, job, job["sport"], job["tids"], first, last)
+        if not reqs:
+            job["msgs"].append([False, "Your leagues have no games left to play on these days. Choose other days or leagues."])
+            job["nothing"] = True
+            return []
+        for k in ("calendar", "league_import", "follow"):
+            job.pop(k, None)
+        job["requests"] = reqs
+        job["msgs"] += [[True, x] for x in _more_note(left)]
+        return reqs
+    return _update_job(con, j["id"], go)[1] or []
+
+
+# ---------- the odds are checked before a code is made ----------
+def make_requests(rows):
+    """What asks SportyBet for the codes, from the picks as they stand now: one request for each part. The parts are numbered again from 1."""
+    from ..sources.sportybet import snippets
+    parts = {}
+    for r in rows:
+        parts.setdefault(r.get("part") or 1, []).append(r)
+    out = []
+    for i, p in enumerate(sorted(parts), 1):
+        for r in parts[p]:
+            r["part"] = i
+        out += snippets.make_code_requests([r["sel"] for r in parts[p]], (i, len(parts)))
+    return out
+
+
+SWAP_CHANCE = 0.10        # a bet that takes the place of a ticked one wins at most this much less often
+
+
+def _next_best(con, r, taken):
+    """The bet that takes the place of a pick whose odds moved a lot or that is gone: the AI chooses it from the game's best priced bets, as on the page.
+    Returns (candidate or None, why there is none or None, reviewed)."""
+    from ..analysis import choice, llm, ranking, review
+    from . import simple
+    eid = r["sel"]["eventId"]
+    if eid in taken:
+        return None, "another pick of this game is already in the code", True
+    ev = con.execute("SELECT start_ms, sport_id FROM events WHERE event_id=?", (eid,)).fetchone()
+    if not ev or not ev["start_ms"]:
+        return None, "the game is not saved here", True
+    sport = "bb" if ev["sport_id"] == "sr:sport:2" else "fb"
+    own = r.get("family") in choice.FAMILIES[sport]              # a bet from the Markets page is replaced inside its own market
+    f = choice.parse({}, choice.saved(store.settings(con), sport), sport) if own else {**choice.DEFAULTS, **choice.MARKET_DEFAULTS}
+    rows = ranking.games(con, sport, ev["start_ms"], ev["start_ms"] + 1, families=choice.FAMILIES[sport], mids=None if own else [str(r["sel"]["marketId"])])
+    floor = (r["prob"] or 0) - SWAP_CHANCE                       # never a clearly riskier bet than the one that was ticked
+    rows = [(g, [c for c in cands if c["prob"] >= floor]) for g, cands in rows if g["event_id"] == eid]
+    plan, _ = ranking.plan(rows, "cost", {**f, "goal": None, "show": 1})
+    if not plan:
+        return None, "this game has no other bet that is about as likely to win", True
+    g, opts = plan[0]
+    if not llm.active(con):
+        return opts[0], None, False
+    v = review.complete(con, [simple._facts(con, g, opts, sport == "bb")], "cost")[0].get(eid)
+    if not v:
+        return (None, "the AI could not check another bet of this game just now", True) if llm.config(con)["strict"] else (opts[0], None, False)
+    if v["choice"] is None:
+        return None, f"the AI left the game out: {v['reason']}", True
+    return opts[v["choice"]], None, True
+
+
+def _code_round(con, j):
+    """The games of a code were fetched again. A pick whose odds hardly moved stays. One that moved a lot, or is gone, gives way to the game's next best
+    bet; when there is none it is left out. Then the code is asked for, from what stands now."""
+    from ..analysis import gate, supervisor
+    rows, fetched = [dict(r) for r in j["check"]], set(j.get("fetched", []))
+    now = store.find_picks(con, [r["sel"] for r in rows])
+    playing = {id(s) for s in gate.filter_ticked(con, [r["sel"] for r in rows])[0]}
+    calm, moved, dropped = [], [], []
+    for r, n in zip(rows, now):
+        what = r["label"] or "a pick"
+        if id(r["sel"]) not in playing:
+            dropped.append({"match": r["match"], "label": what, "why": "the game has started"})
+        elif r["sel"]["eventId"] not in fetched:
+            calm.append(r)                                       # could not be looked at: SportyBet itself refuses it if it is gone
+        elif n is None:
+            moved.append((r, "it is no longer on offer"))
+        elif r["odds"] and abs(n["odds"] / r["odds"] - 1) > supervisor.APPROVED_MOVE:
+            moved.append((r, f"its odds went from {r['odds']:.2f} to {n['odds']:.2f}"))
+        else:
+            calm.append(r)
+    taken = {r["sel"]["eventId"] for r in calm}
+    for r, why in moved:
+        c, no, seen = _next_best(con, r, taken)
+        if not c:
+            dropped.append({"match": r["match"], "label": r["label"] or "a pick", "why": f"{why}, and {no}"})
+            continue
+        taken.add(c["event_id"])
+        same = all(str(c["sel"].get(k) or "") == str(r["sel"].get(k) or "") for k in ("marketId", "specifier", "outcomeId"))
+        r["swap"] = {"from": r["label"] or "a pick", "why": why, "same": same, "seen": seen}
+        r.update(sel=c["sel"], label=c["label"], odds=c["odds"], prob=c["prob"])
+        calm.append(r)
+    order = {id(r): i for i, r in enumerate(rows)}
+    calm.sort(key=lambda r: order[id(r)])
+    reqs = make_requests(calm)
+
+    def go(job):
+        job.pop("next", None)
+        job.update(check=calm, dropped=dropped, n_make=len(reqs) or 1)
+        job["requests"] = job["requests"] + reqs
+        if not reqs:
+            job["msgs"].append([False, "No pick is left, so no code was asked for."])
+        return reqs
+    return _update_job(con, j["id"], go)[1] or []
 
 
 FOLLOW_DAYS = 7           # a league list holds games weeks ahead; only those this near are fetched in full with it
@@ -631,12 +838,80 @@ def job():
         return jsonify(requests=[], sr_token=sr_token, sr_base=base,
                        message="nothing queued. In CodeMatch, press a \"Fetch with the CodeMatch "
                                "button\" button first, or open a match page here and click again.")
-    j["status"] = "fetching"
-    if outdated:
-        j["old_button"] = True
-    _save(con, j)
-    return jsonify(id=j["id"], requests=j["requests"], sr_token=sr_token, sr_base=base,
-                       want_stats=bool(j.get("price_first") or j.get("sr_queued")))
+    if outdated and j.get("next") == "games":
+        return jsonify(requests=[], sr_token=sr_token, sr_base=base, message="this bookmark is an old one. In CodeMatch, open Settings, drag the new "
+                       "button to your bookmarks bar, delete this one, then click the new one here.")
+    return jsonify(sr_token=sr_token, sr_base=base, **(_hand_out(con, outdated) or {"requests": []}))
+
+
+def _hand_out(con, outdated=False):
+    """Give the waiting fetch to the button that asked, once. An old bookmark knows no second round, so it gets the code request with the games."""
+    with _JOB_LOCK:
+        con.execute("BEGIN IMMEDIATE")
+        try:
+            j = _job(con)
+            if not j or j["status"] != "waiting" or time.time() - j["created"] > 3600:
+                con.rollback()
+                return None
+            j["status"] = "fetching"
+            if outdated:
+                j["old_button"] = True
+                if j.pop("next", None) == "code":
+                    j["requests"] = j["requests"] + make_requests(j["check"])
+            _save(con, j)
+        except Exception:
+            con.rollback()
+            raise
+    return {"id": j["id"], "requests": j["requests"], "want_stats": bool(j.get("price_first") or j.get("sr_queued") or j.get("next") == "games")}
+
+
+WAIT_S = 10               # how long one question from the waiting button is held open: Chrome slows timers in a hidden tab, not answers
+HEARD_S = 25              # a button not heard from for this long is gone
+
+
+@bp.get("/wait")
+def wait():
+    """The button stays on the SportyBet tab after a fetch and asks here for the next one, so one click serves the whole session."""
+    con = get_db()
+    _from_button(con)
+    srt = (request.args.get("srt") or "").strip()
+    if srt:
+        _save_sr_token(con, srt, request.args.get("srb") or "")
+    store.put_blob(con, "button_heard", "meta", {"ts": time.time(), "match": request.args.get("m") == "1"})
+    con.commit()
+    end = time.time() + (0 if current_app.config.get("TESTING") else WAIT_S)
+    while True:
+        j = _job(con)
+        if j and j["status"] == "waiting" and time.time() - _OFFERED.get(j["id"], 0) > OFFER_S and time.time() - j["created"] < 3600:
+            _OFFERED.clear()
+            _OFFERED[j["id"]] = time.time()
+            return jsonify(offer=j["id"])        # only offered: a tab that was just closed can't take a fetch with it
+        if time.time() >= end:
+            return jsonify(requests=[])
+        time.sleep(0.4)
+
+
+OFFER_S = 5
+_OFFERED = {}
+
+
+@bp.post("/take")
+def take():
+    """The waiting button says it is still there and takes the fetch it was offered."""
+    con = get_db()
+    _from_button(con)
+    j = _job(con)
+    got = _hand_out(con) if j and j["id"] == request.args.get("job") else None
+    return jsonify(sr_token=_get_sr_token(con), sr_base=_sr_base(con), **(got or {"requests": []}))
+
+
+def listening(con, j=None):
+    """True when a button is waiting on an open SportyBet tab and can do this fetch. For stats it needs a pass, or to be on a match page to get one."""
+    got = store.get_blob(con, "button_heard")
+    if not got or time.time() - (got[0].get("ts") or 0) > HEARD_S:
+        return False
+    wants = bool(j and (j.get("price_first") or j.get("next") == "games" or j.get("stats_job")))
+    return bool(not wants or got[0].get("match") or stats_pass_until(con))
 
 
 def _current_or_adhoc(con, job_id):
@@ -669,6 +944,9 @@ def _made_or_why(j, text, msgs):
         code = code.strip().upper()
         from ..db import get_db
         store.mark_made(get_db(), code)          # made by CodeMatch, so the Audit and Code Surgeon skip it
+        link = str(data.get("shareURL") or "")
+        if re.match(r"https?://([a-z0-9-]+\.)*sportybet\.com/", link):
+            j.setdefault("links", {})[code] = link
         if any(ok and m.startswith(f"Booking code {code} made") for ok, m in j["msgs"] + [list(x) for x in msgs]):
             return []
         return [(True, f"Booking code {code} made on SportyBet. It's checked before it's made, so it's tracked under My results, not audited again.")]
@@ -1012,6 +1290,11 @@ def done():
     failed = request.args.get("failed")
     if _is_stopped(con, job_id):
         return jsonify(summary=STOPPED)
+    now = _job(con)
+    if now and now["id"] == job_id:
+        add = _next_round(con, now)
+        if add:
+            return jsonify(add=add, summary="")
 
     def finish(j):
         try:
@@ -1025,6 +1308,10 @@ def done():
     if j is None:
         return jsonify(summary=STOPPED)
     store.save_settings(con, bridge_used=True)
+    for i, code in enumerate(made_codes(j), 1):         # what each code holds, for the results later
+        picks = [{k: r.get(k) for k in ("sel", "match", "label", "odds", "prob")} for r in j.get("check") or [] if (r.get("part") or 1) == i]
+        store.put_blob(con, f"made_code:{code}", "meta", {"picks": picks, "ts": int(time.time())})
+    con.commit()
     if j.get("calendar"):
         from .. import fixtures
         fixtures.finish(con, j["calendar"])
@@ -1037,8 +1324,7 @@ def done():
     if not made_codes(j) and (j.get("received") or j.get("sr_received")) and stats_in:   # games with their stats, then the review
         try:
             from .activity import review_after_fetch
-            from flask import current_app
-            review_after_fetch(current_app._get_current_object(), con)
+            review_after_fetch(current_app._get_current_object(), con, j.get("sport") if j.get("span") else None, j.get("span"))
         except Exception:
             pass                                         # the review is a convenience; the fetch result stands
     return jsonify(summary=summary(j))
@@ -1131,14 +1417,14 @@ def status():
         sr_received=0 if j.get("stats_job") else j.get("sr_received", 0),
         sr_total=0 if j.get("stats_job") else len(j.get("sr_queued", [])),
         failed=j.get("failed", 0),
-        old_button=bool(j.get("old_button")),
+        old_button=bool(j.get("old_button")), listening=listening(get_db(), j), nothing=bool(j.get("nothing")),
         msgs=j["msgs"][-40:],
         summary=summary(j, get_db()),
         ticked=bool(j.get("ticked")), picks_url=j.get("redirect_to") if j.get("ticked") and j.get("received") else None,
         empty=bool(j.get("stats_job") and j.get("sr_empty") and not j.get("sr_received")),
         skipped=bool(j.get("stats_job")) and stats_skipped(j),        # the page keeps watching: the next click on a Statistics tab gets them
     )
-    if j["status"] == "done" and j.get("check"):
+    if j["status"] == "done" and j.get("check") is not None:
         from flask import render_template
         out["check_html"] = render_template("_odds_check.html", c=odds_check(get_db(), j))
     if j["status"] == "done" and j.get("ticked") and j.get("received"):           # with or without stats: the odds are enough for picks
@@ -1170,7 +1456,7 @@ def odds_check(con, j):
     rows = j["check"]
     now = store.find_picks(con, [r["sel"] for r in rows])
     fetched = set(j.get("fetched", []))
-    out = []
+    out, links = [], j.get("links") or {}
     for r, n in zip(rows, now):
         checked = r["sel"]["eventId"] in fetched
         if not checked:
@@ -1190,7 +1476,11 @@ def odds_check(con, j):
     count = lambda st: sum(1 for x in out if x["state"] == st)
     made = made_codes(j)
     problems = [m for ok, m in j["msgs"] if not ok][-5:]
-    return {"problems": problems, "failed": j.get("failed", 0), "n_requests": len(j["requests"]),
+    from .simple import bet_words
+    return {"swaps": [{**r["swap"], "match": r["match"], "to": bet_words(con, r["sel"]["eventId"], r["label"]), "from": bet_words(con, r["sel"]["eventId"], r["swap"]["from"]), "odds": r["odds"]}
+                      for r in rows if r.get("swap")],
+            "dropped": [{**d} for d in j.get("dropped") or []],
+            "links": {c: links.get(c) or f"https://www.sportybet.com/gh/?shareCode={c}" for c in made}, "problems": problems, "failed": j.get("failed", 0), "n_requests": len(j["requests"]),
             "rows": out, "odds_then": total("odds_then"), "odds_now": total("odds_now"),
             "prob_then": total("prob_then"), "prob_now": total("prob_now"),
             "moved": count("up") + count("down"), "gone": count("gone"), "unchecked": count("unchecked"),

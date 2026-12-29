@@ -188,3 +188,21 @@ section.day { width: 100%; margin: 0; }
 .market-group > summary { cursor: pointer; }
 .market-group .chips { margin-top: 10px; }
 .market-group[hidden] { display: none; }
+
+/* setup card, remembered leagues, one make button */
+.setup ol { margin: 10px 0 0; padding-left: 22px; }
+.setup li { margin: 0 0 12px; }
+.setup li.done { color: var(--low); }
+.setup .bookmark { margin: 0 8px; }
+.setup-key { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 4px; }
+.setup-key input { flex: 1 1 220px; max-width: 340px; }
+.mine { margin: 10px 0; }
+.change-leagues { width: 100%; margin-top: 10px; }
+.change-leagues > summary { cursor: pointer; font-weight: 650; }
+.change-leagues .flow-tools, .change-leagues .flow-go { margin-top: 10px; }
+#pick-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.cm-callout.quiet { padding: 10px 14px; border: 1px solid var(--accent); border-radius: var(--r-md); font-weight: 600; }
+.made-code { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: 17px; }
+#make-code { margin-top: 12px; padding-bottom: 70px; }
+#make-code [hidden] { display: none !important; }
+.change-leagues .chips { margin-top: 10px; }

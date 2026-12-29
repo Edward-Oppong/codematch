@@ -38,7 +38,7 @@ def test_many_picks_make_several_codes_in_one_trip(client):
     s = client.post(f"/bridge/done?job={job['id']}&k={k}", headers=SB).get_json()
     assert s["summary"] == "Booking codes AAA111, BBB222, CCC333 made on SportyBet."
     html = client.get(f"/bridge/status?job={job['id']}").get_json()["check_html"]
-    assert "Codes AAA111, BBB222, CCC333" in html
+    assert all(f'data-copy="{c}"' in html for c in ("AAA111", "BBB222", "CCC333")) and "3 codes made" in html
 
 
 def test_partly_made_codes_say_so(client):
@@ -53,7 +53,7 @@ def test_partly_made_codes_say_so(client):
     s = client.post(f"/bridge/done?job={jid}&k={k}", headers=SB).get_json()
     assert s["summary"] == "Booking code AAA111 made on SportyBet."
     html = client.get(f"/bridge/status?job={jid}").get_json()["check_html"]
-    assert "only 1 of the 2 codes asked for was made" in html and "Too many selections" in html
+    assert "Only 1 of the 2 codes asked for was made" in html and "Too many selections" in html
 
 
 def test_league_list_refresh_marks_new_leagues(client):

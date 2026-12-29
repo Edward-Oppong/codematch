@@ -259,7 +259,9 @@ frame.remove();
 # A bookmarklet the user drags to the bookmarks bar once. Clicked on sportybet.com, it asks the CodeMatch app on
 # this computer what to fetch, fetches it with the user's own SportyBet session, and posts each response back.
 # On a match page with nothing queued, it fetches that game. Everything it sends goes to the user's own app.
-BUTTON_VERSION = "9"     # raise when the bookmark's code changes, so the app can ask for a fresh one
+BUTTON_VERSION = "10"     # raise when the bookmark's code changes, so the app can ask for a fresh one
+# v10: stays on the SportyBet tab after a fetch and runs what the app asks for next, so one click serves the whole session; a fetch can go on with a
+#      second round (the games of your leagues after the calendar, the code after its odds were checked)
 # v9: fetches the odds and the stats on one click
 # v8: opens the stats of a match page itself to get the pass, sends stats requests to the address the pass came from, and
 #     gets a new pass when a saved one is refused
@@ -290,14 +292,11 @@ k.dispatchEvent(new MouseEvent("click",{bubbles:true,cancelable:true,view:window
 for(let i=0;i<100&&!grab();i++)await W(250)};
 grab();
 let keep=12000;
-try{say("asking the app what to fetch...");
-let j=await(await F(A+"bridge/job?v="+V+"&k="+K+srq())).json();
+const me=window.cmRun=(window.cmRun||0)+1,live=()=>window.cmRun===me,mid=()=>decodeURIComponent(location.pathname).match(/sr:match:\d+/);
+const job=async(j,extra)=>{
 if(!tok&&j.sr_token){tok=j.sr_token;base=j.sr_base||""}
 let pass=!tok&&j.want_stats?openStats():Promise.resolve(),renewed=0;
-if(!j.requests||!j.requests.length){const m=decodeURIComponent(location.pathname).match(/sr:match:\d+/);
-if(!m&&!sr.length){say(j.message||"nothing to fetch. Choose something in CodeMatch first.");return}
-j={id:"",requests:m?[{label:"this game",url:location.origin+"/api/gh/factsCenter/event?productId=3&eventId="+encodeURIComponent(m[0])}]:[]}}
-let ok=0,bad=0,srSkipped=0,idx=0,done=0,mainDone=0,mainTotal=j.requests.filter(q=>!q.sr_gismo).length,srDone=0;const R=[...j.requests,...sr];
+let bad=0,srSkipped=0,idx=0,mainDone=0,mainTotal=j.requests.filter(q=>!q.sr_gismo).length,srDone=0;const R=[...j.requests,...extra];
 const worker=async()=>{while(idx<R.length){const i=idx++,q=R[i];
 say(q.sr_gismo?("stats "+(++srDone)+"/"+(R.length-mainTotal)+": "+q.label):((++mainDone)+" of "+mainTotal+": "+q.label));
 try{
@@ -313,16 +312,32 @@ if(!r.ok){bad++;await post("bridge/import?job="+j.id+"&refused="+r.status+"&labe
 else{
 try{const res=await post("bridge/import?job="+j.id+srq(),t);
 const x=await res.json();
-if(x.stopped){idx=R.length;ok++;continue}
+if(x.stopped){idx=R.length;continue}
 if(x.add&&x.add.length){for(const a of x.add){if(!a.sr_gismo)mainTotal++;R.push(a)}}
-ok++}catch(e){bad++}
+}catch(e){bad++}
 }}catch(e){bad++}
 if(idx<R.length&&!d.hidden)await W(P)}};
-while(idx<R.length)await Promise.all(Array.from({length:Math.min(C,R.length-idx)},worker));
-const s=await(await post("bridge/done?job="+j.id+"&failed="+bad,"")).json();
-say("done. "+s.summary+(bad?" "+bad+" request"+(bad>1?"s":"")+" failed.":"")+(srSkipped?" The stats need one more step: open any match, click the chart icon beside its name (Stats on the phone site), then click CodeMatch again.":"")+" Go back to the CodeMatch tab.")}
+let s;
+for(;;){while(idx<R.length)await Promise.all(Array.from({length:Math.min(C,R.length-idx)},worker));
+say("checking what came in...");
+s=await(await post("bridge/done?job="+j.id+"&failed="+bad,"")).json();
+if(!s.add||!s.add.length)break;
+mainTotal+=s.add.filter(q=>!q.sr_gismo).length;R.push(...s.add)}
+return s.summary+(bad?" "+bad+" request"+(bad>1?"s":"")+" failed.":"")+(srSkipped?" The stats need one more step: open any match, click the chart icon beside its name (Stats on the phone site), then click CodeMatch again.":"")};
+try{say("asking the app what to fetch...");
+let j=await(await F(A+"bridge/job?v="+V+"&k="+K+srq())).json(),last="";
+if(!j.requests||!j.requests.length){const m=mid();
+if(!m&&!sr.length)last=j.message||"connected.";
+else j={id:"",requests:m?[{label:"this game",url:location.origin+"/api/gh/factsCenter/event?productId=3&eventId="+encodeURIComponent(m[0])}]:[]}}
+if(!last)last="done. "+await job(j,sr);
+let miss=0;const t0=Date.now();
+while(live()&&Date.now()-t0<288e5){say(last+" Go back to the CodeMatch tab and leave this one open: what you press there runs here by itself.");
+try{const r=await F(A+"bridge/wait?v="+V+"&k="+K+"&m="+(mid()?1:0)+srq());if(!r.ok)throw Error(r.status);
+let x=await r.json();miss=0;if(live()&&x.offer)x=await(await post("bridge/take?job="+x.offer,"")).json();if(live()&&x.requests&&x.requests.length)last="done. "+await job(x,[])}
+catch(e){if(++miss>40){last="CodeMatch stopped answering. Start it, then click this bookmark again.";break}await W(3000)}}
+if(live()){keep=36e5;say(last.startsWith("CodeMatch")?last:"stopped waiting. Click this bookmark again when you need it.")}else keep=0}
 catch(e){keep=30000;say("couldn't reach the app at "+A+". Is CodeMatch running on this computer? If the browser asks to access devices on your local network, choose Allow. ("+e.message+")")}
-finally{f.remove();setTimeout(()=>b.remove(),keep)}})();"""
+finally{f.remove();if(live())setTimeout(()=>{if(live())b.remove()},keep)}})();"""
 
 
 def bookmarklet(base_url, key):

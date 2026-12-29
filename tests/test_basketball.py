@@ -529,7 +529,7 @@ def test_mixed_football_basketball_combo_booking_code(client, arsenal):
     assert res.status_code == 200
     payload = res.get_json()
     assert payload["codes"] == 1
-    assert payload["n"] >= 3  # 2 refreshed games + 1 combined orders/share make request
+    assert payload["n"] == 2  # both games are fetched again; the one code is asked for after the check
 
 
 

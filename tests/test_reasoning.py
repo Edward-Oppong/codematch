@@ -134,7 +134,7 @@ def test_reasoning_integrated_in_routes(client, app, arsenal):
     r_singles = client.get("/quick")
     assert r_singles.status_code == 200
     s_html = r_singles.get_data(as_text=True)
-    assert "Lowest cost" in s_html or "Highest chance" in s_html
+    assert "Your picks" in s_html and "Wins at least" in s_html
 
     # Parlay Builder
     r_parlay = client.get("/leagues/parlay?strat=target")

@@ -51,6 +51,11 @@ def _stats_pass(con):
     return int(t) if t else None
 
 
+def _listening(con):
+    from .bridge import listening
+    return listening(con)
+
+
 def _resume_after_rest(con):
     """When Groq's rest is over, review the games it had to leave, once. The panel asks for the feed every few
     seconds while it is open, so the retry happens without anyone pressing anything."""
@@ -75,7 +80,7 @@ def feed():
         groq={"state": "off" if not cfg["key"] else ("paused" if not cfg["on"] else "on"), "strict": cfg["strict"],
               "model": cfg["model"],
               "paused_until": int(llm.paused_until(con)) or None},
-        cover=st.get("last_cover"), now=int(time.time()), stats_pass=_stats_pass(con))
+        cover=st.get("last_cover"), listening=_listening(con), now=int(time.time()), stats_pass=_stats_pass(con))
 
 
 def warm(db_path, sport, mode, start_ms, end_ms, f=None, wait=False, progress=None):
@@ -155,15 +160,15 @@ def review_status():
                    paused_until=int(llm.paused_until(con)) or None)
 
 
-def review_after_fetch(app, con):
-    """When a fetch finishes, have the next three days of both sports decided in the background, so the page opens
-    already reviewed. Does nothing without a working Groq setup."""
+def review_after_fetch(app, con, sport=None, span=None):
+    """When a fetch finishes, have its games decided in the background, so the page opens already reviewed. Without a sport and days: the next
+    three days of both. Does nothing without a working Groq setup."""
     from . import now_ms, simple
     if not llm.active(con):
         return False
-    mode = store.settings(con).get(*(("rank_order", "cost") if today.STRONG else ("order", "safe")))
-    start_ms, end_ms = simple._window("3", "")
-    jobs = [{"sport": sp, "mode": mode, "start": max(start_ms, now_ms()), "end": end_ms, "f": simple.filters_for(con, sp)} for sp in ("fb", "bb")]
+    mode = "cost" if today.STRONG else store.settings(con).get("order", "safe")
+    start_ms, end_ms = span or simple._window("3", "")
+    jobs = [{"sport": sp, "mode": mode, "start": max(start_ms, now_ms()), "end": end_ms, "f": simple.filters_for(con, sp)} for sp in ([sport] if sport else ("fb", "bb"))]
     if app.config.get("TESTING"):
         if activity.running(con, "groq") or llm.paused_until(con):
             return False
@@ -179,6 +184,7 @@ def review_start():
     from . import now_ms, simple
     con = get_db()
     sport, mode, _, date_val = simple._choices(con)
+    date_val = date_val or simple.usual_days(con, sport)
     f = simple.filters_for(con, sport)
     start_ms, end_ms = simple._window("custom" if date_val else f["days"], date_val)
     job = {"sport": sport, "mode": mode, "start": max(start_ms, now_ms()), "end": end_ms, "f": f}

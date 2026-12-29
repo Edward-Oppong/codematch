@@ -17,6 +17,7 @@ DIRS = [("all", "Overs and unders"), ("no_unders", "No unders"), ("over", "Overs
 DEFAULTS = {"fam": "", "zone": "", "lo": 1.20, "hi": 10.0, "minp": 30.0, "dir": "all", "tid": [], "goal": None, "days": "3", "mids": [], "show": 0}
 MARKET_DEFAULTS = {"lo": 1.20, "hi": 50.0, "minp": 10.0}     # the Markets page: a player to score is a fair wish at 30%, so the net is wider
 MAX_GAMES = 80              # games given to the supervisors, all of them reviewed
+WINS = (10.0, 30.0, 50.0, 60.0, 70.0, 80.0)   # "wins at least so many times in 10" on the page, in percent
 CLOSE = 0.03                # options this near the best price are worth the supervisors' look
 _HALF = re.compile(r"\b(1H|2H|1st half|2nd half|halves|half|HT)\b", re.I)
 _WINNER = ("1X2", "Double Chance", "Draw No Bet", "Home No Bet", "Away No Bet", "Winner")
@@ -49,7 +50,16 @@ def parse(args, saved=None, sport="fb", base=None):
         got["dir"] = "all"
     if got["zone"] not in ZONES:
         got["zone"] = ""
-    return got
+    return simple(got, base) if today.STRONG else got
+
+
+def simple(f, base):
+    """The page asks for an odds range and how often a bet should win, so nothing else filters: a choice saved by an older version must not
+    hide games unseen. Bets that win under 3 times in 10 stay out unless the odds asked for are long ones."""
+    if f["minp"] in WINS and f["minp"] != base["minp"]:
+        return {**base, "lo": f["lo"], "hi": f["hi"], "mids": f["mids"], "days": f["days"], "show": f["show"], "goal": f["goal"], "minp": f["minp"]}
+    long_odds = f["lo"] > base["lo"] and 100 / f["lo"] < base["minp"] * 1.5
+    return {**base, "lo": f["lo"], "hi": f["hi"], "mids": f["mids"], "days": f["days"], "show": f["show"], "goal": f["goal"], "minp": 1.0 if long_odds else base["minp"]}
 
 
 def _odds(f):

@@ -51,7 +51,9 @@ def _choices(con):
     sport = "bb" if a.get("sport") == "bb" else "fb"
     mode = a.get("mode")
     modes, key, first = (ranking.MODES, "rank_order", "cost") if today.STRONG else (today.MODES, "order", "safe")
-    if mode in modes:
+    if today.STRONG:                              # cheapest first; an order saved by an older version no longer counts
+        mode = mode if mode in modes else first
+    elif mode in modes:
         store.save_settings(con, **{key: mode})
     else:
         mode = store.settings(con).get(key, first)
@@ -59,6 +61,45 @@ def _choices(con):
     date_val = dates.key(*span) if span else ""
     days = "custom" if date_val else (a.get("days") if a.get("days") in DAYS else "3")
     return sport, mode, days, date_val
+
+
+def usual_days(con, sport):
+    """The days the page shows when none are named: those of the last fetch."""
+    if not today.STRONG or request.args.get("days"):
+        return ""
+    from .bridge import usual_span
+    return dates.key(*usual_span(con, sport))
+
+
+def bet_words(con, event_id, label):
+    """A saved bet in everyday words, or its own name when the game is not saved."""
+    ev = con.execute("SELECT home, away, sport_id FROM events WHERE event_id=?", (event_id,)).fetchone()
+    return words.say(label, ev["home"], ev["away"], None, ev["sport_id"] == "sr:sport:2") if ev and label else label or "a pick"
+
+
+def _setup(con):
+    """What is still missing before the app can work by itself, for the card on top of the page. None when all is done or put off."""
+    st, used = store.settings(con), store.settings(con).get("bridge_used")
+    key = bool(llm.config(con)["key"])
+    if used and (key or st.get("setup_later")):
+        return None
+    from .bridge import key as bridge_key
+    return {"button": bool(used), "key": key, "bookmarklet": snippets.bookmarklet(request.host_url, bridge_key(con))}
+
+
+@bp.post("/setup")
+def setup():
+    """The setup card: save the Groq key, or put it off. The key goes to this app's own settings and is never shown again."""
+    from .bridge import _from_app
+    _from_app()
+    con, key_ = get_db(), (request.form.get("groq_key") or "").strip()
+    if request.form.get("later"):
+        store.save_settings(con, setup_later=True)
+    elif key_:
+        store.save_settings(con, groq_key=key_, groq_on=True)
+        ok, msg = llm.test_connection(con)
+        return redirect(url_for("simple.today_page", key="ok" if ok else "bad"))
+    return redirect(url_for("simple.today_page"))
 
 
 def _card(c, basketball, stats_wanted=True):
@@ -202,6 +243,7 @@ def today_page(markets=False):
     from the best priced bets of its game."""
     con = get_db()
     sport, mode, _, date_val = _choices(con)
+    date_val = date_val or usual_days(con, sport)
     slot = f"{sport}_markets" if markets else sport            # the Markets page remembers its own filters
     f = choice.parse(request.args, choice.saved(store.settings(con), slot), sport, choice.MARKET_DEFAULTS if markets else None)
     f = {**f, "fam": ""} if markets else {**f, "mids": []}
@@ -289,12 +331,15 @@ def today_page(markets=False):
     record.remember(con, [c for c in chosen if c.get("family") in choice.SETTLED], sport, now)
     shown = [(c["event_id"], c["match"]) for c in cards][:40]
     soon = record.closing_soon(con, now)
-    leagues = [l for l in store.imported_leagues(con, sport_id="sr:sport:2" if sport == "bb" else "sr:sport:1") if (l["last"] or 0) >= now]
+    from .bridge import my_leagues
+    mine = my_leagues(con, sport)["tids"]
+    names = {r["tournament_id"]: f'{r["category"] or ""} {r["tournament"] or ""}'.strip() for t in ("events", "fixtures") for r in con.execute(
+        f"SELECT DISTINCT tournament_id, tournament, category FROM {t} WHERE tournament_id IN ({','.join('?' * len(mine))})", mine)} if mine else {}
     return render_template(
-        "simple/picks.html", cards=cards, unstatted=unstatted, strong=today.STRONG, markets_page=markets, kinds=kinds, n_kind_games=n_kind_games,
+        "simple/picks.html", mine=mine, mine_names=[names[t] for t in mine if t in names], setup=_setup(con), key_said=request.args.get("key"), cards=cards, unstatted=unstatted, strong=today.STRONG, markets_page=markets, kinds=kinds, n_kind_games=n_kind_games,
         n_checked=ready, more_show=min(ranking.MAX_SHOWN, (f["show"] or ranking.SHOWN) + ranking.SHOWN),
-        date_show=dates.show(date_val), from_day=dates.show(span[0].isoformat()), to_day=dates.show(span[1].isoformat()), sport=sport, mode=mode, days=days, date_val=date_val, day_names=DAYS, modes=ranking.MODES if today.STRONG else today.MODES,
-        flow=flow, board=board, step=step, f=f, markets=choice.MARKETS[sport], dirs=choice.DIRS, leagues=leagues, combo=combo, more=more,
+        date_show=dates.show(date_val), from_day=dates.show(span[0].isoformat()), to_day=dates.show(span[1].isoformat()), sport=sport, mode=mode, days=days, date_val=date_val, 
+        flow=flow, board=board, step=step, f=f, wins=[w for w in choice.WINS if markets or w >= 30], f_base={**choice.DEFAULTS, **(choice.MARKET_DEFAULTS if markets else {})}, combo=combo, more=more,
         cover_n=ready, passed=passed, undecided=undecided, reviewing=reviewing, summary=summary, ai_note=ai_note, ai_on=ai_on, n_games=len(games),
         refused=choice.refused(games, f) if not cards and not passed and not undecided else (0, None), n_empty=ready - len(plan) - more, proof=record.proof(con), closing=snippets.events_snippet(soon) if soon else None, n_closing=len(soon),
         oldest=min(saved) if saved else None, held=gate.held_text(held), refresh=snippets.events_snippet(shown) if shown else None)
@@ -434,54 +479,9 @@ def weigh():
 
 @bp.post("/make")
 def make():
-    """Queue 'make a booking code' requests for the CodeMatch button, from ticked picks. More picks than one code
-    takes are split into several codes, all made in the same trip. Staking stays with the user, on SportyBet."""
-    from .bridge import _save, make_job
-    sels, seen = [], set()
-    for raw in request.form.getlist("sel"):
-        try:
-            s = json.loads(raw)
-        except ValueError:
-            continue
-        if isinstance(s, dict) and all(isinstance(s.get(k), str) and s.get(k) for k in ("eventId", "marketId", "outcomeId")) \
-                and s["eventId"].startswith("sr:match:"):
-            s = {k: s.get(k) for k in ("eventId", "marketId", "specifier", "outcomeId")}
-            key = (s["eventId"], s["marketId"], s.get("specifier") or "", s["outcomeId"])
-            if key not in seen:
-                seen.add(key)
-                sels.append(s)
-    if not sels:
-        return jsonify(error="Tick at least one pick first."), 400
-    sels, started = gate.filter_ticked(get_db(), sels)
-    if not sels:
-        return jsonify(error=(started[0]["why"] if started else "Tick at least one pick first.")), 400
-    sels, notes = disguise.weigh(get_db(), sels, store.settings(get_db()).get("order", "safe"))
-    notes = started + notes
-    sels, vetted, state = supervisor.vet_selections(get_db(), sels, store.settings(get_db()).get("order", "safe"))
-    notes = notes + vetted
-    if not sels:
-        return jsonify(error=supervisor.why_empty(vetted, state)), 400
-    per = int(min(max(num(request.form, "per_code", MAX_LEGS), 1), MAX_LEGS))
-    parts = snippets.split_evenly(sels, per)
-    if len(parts) > MAX_CODES:
-        return jsonify(error=f"That would be {len(parts)} codes; at most {MAX_CODES} are made in one go "
-                             f"({MAX_CODES * per} picks at {per} a code)."), 400
-    # Fetch every game again first, so the odds are checked against SportyBet's current prices
-    con = get_db()
-    eids = list(dict.fromkeys(s["eventId"] for s in sels))
-    names = store.game_names(con, eids)
-    then = store.find_picks(con, sels)
-    part_of = {id(s): i for i, p in enumerate(parts, 1) for s in p}
-    check = [{"sel": s, "match": names.get(s["eventId"], s["eventId"]), "part": part_of[id(s)],
-              **({k: t[k] for k in ("label", "odds", "prob")} if t else {"label": None, "odds": None, "prob": None})}
-             for s, t in zip(sels, then)]
-    made = [r for i, p in enumerate(parts, 1) for r in snippets.make_code_requests(p, (i, len(parts)))]
-    reqs = snippets.events_snippet([(e, names.get(e, e)) for e in eids]).requests + made
-    label = made[0]["label"] if len(parts) == 1 else f"make {len(parts)} booking codes ({len(sels)} picks)"
-    job = make_job(con, label, reqs, check=check)
-    job["n_make"] = len(parts)
-    _save(con, job)
-    return jsonify(id=job["id"], n=len(reqs), codes=len(parts), notes=[n["why"] for n in notes])
+    """The same as making a code anywhere else in the app."""
+    from .codes import make as make_code
+    return make_code()
 
 
 def _sel_of(leg):

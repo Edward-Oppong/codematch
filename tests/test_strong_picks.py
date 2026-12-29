@@ -60,7 +60,7 @@ def test_one_click_brings_odds_and_stats_and_asks_nothing(client, con, arsenal):
     s = client.get(f"/bridge/status?job={r['id']}").get_json()
     assert s["status"] == "done" and "Stats asked for the 2 best priced" in s["summary"] and s["redirect_to"]      # none came: on to the picks anyway
     html = page(client, "?sport=fb&step=3")
-    assert "Choose your games" not in html and 'type="checkbox" name="eid"' not in html and cards(html) >= 1
+    assert 'type="checkbox" name="eid"' not in html and cards(html) >= 1
 
 
 def test_a_game_only_a_chosen_market_can_use_gets_the_deciding_stats_only(con, arsenal):

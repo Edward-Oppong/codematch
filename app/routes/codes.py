@@ -742,13 +742,12 @@ def make():
     then = store.find_picks(con, sels)
     part_of = {id(s_): i for i, p in enumerate(parts, 1) for s_ in p}
     check = [{"sel": s_, "match": names.get(s_["eventId"], s_["eventId"]), "part": part_of[id(s_)],
-              **({k: t[k] for k in ("label", "odds", "prob")} if t else {"label": None, "odds": None, "prob": None})}
+              **({k: t.get(k) for k in ("label", "odds", "prob", "family")} if t else {"label": None, "odds": None, "prob": None, "family": None})}
              for s_, t in zip(sels, then)]
-    make = [r for i, p in enumerate(parts, 1) for r in snippets.make_code_requests(p, (i, len(parts)))]
-    reqs = snippets.events_snippet([(e, names.get(e, e)) for e in eids]).requests + make
-    label = make[0]["label"] if len(parts) == 1 else f"make {len(parts)} booking codes ({len(sels)} picks)"
+    reqs = list(snippets.events_snippet([(e, names.get(e, e)) for e in eids]).requests)      # the code is asked for in a second round, after the check
+    label = f"make a booking code ({len(sels)} pick{'s' if len(sels) != 1 else ''})" if len(parts) == 1 else f"make {len(parts)} booking codes ({len(sels)} picks)"
     job = make_job(con, label, reqs, check=check)
-    job["n_make"] = len(parts)
+    job.update(n_make=len(parts), next="code")
     _save(con, job)
     return jsonify(id=job["id"], n=len(reqs), codes=len(parts), notes=[n["why"] for n in notes])
 

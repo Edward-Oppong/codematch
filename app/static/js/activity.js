@@ -13,7 +13,7 @@
     const g = document.getElementById("act-groq"); g.replaceChildren(el("h4", null, "The AI (Groq)"));
     const gs = d.groq.state === "on" ? "On" + (d.groq.strict ? ", strict" : "") : d.groq.state === "paused" ? "Paused" : "No key saved";
     g.append(el("div", null, gs + (d.groq.state === "on" ? " · " + d.groq.model : "")));
-    if (d.groq.paused_until) { const t = new Date(d.groq.paused_until * 1000); g.append(el("small", "muted", "Free limit used up. Resting until " + t.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}) + "; the built-in rules choose meanwhile.")); }
+    if (d.groq.paused_until) { const t = new Date(d.groq.paused_until * 1000); g.append(el("small", "muted", "Free limit used up. Resting until " + t.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}) + "; the other games wait until then.")); }
     const sp = document.getElementById("act-pass");
     if (sp) { sp.replaceChildren(el("h4", null, "Stats pass"));
       sp.append(el("div", null, d.stats_pass ? "Active until " + new Date(d.stats_pass * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}) + ". League fetches bring their stats now." : "None yet."));
@@ -48,7 +48,7 @@
     clearTimeout(timer);
     if (document.hidden) { timer = setTimeout(poll, 8000); return; }
     fetch(document.getElementById("cm-activity").dataset.feed, { headers: { Accept: "application/json" } }).then(r => r.json())
-      .then(d => { timer = setTimeout(poll, paint(d) ? 2500 : 9000); }).catch(() => { timer = setTimeout(poll, 15000); });
+      .then(d => { window.cmListening = !!d.listening; const tab = document.getElementById("act-tab"); if (tab) tab.textContent = d.listening ? "SportyBet tab connected" : ""; timer = setTimeout(poll, paint(d) ? 2500 : 9000); }).catch(() => { timer = setTimeout(poll, 15000); });
   }
   poll();
   document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
