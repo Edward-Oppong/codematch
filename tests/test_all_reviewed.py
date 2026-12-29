@@ -146,7 +146,7 @@ def test_the_real_app_opens_at_once_and_finishes_in_the_background(app, client, 
     t = time.time()
     html = client.get("/quick").get_data(as_text=True)
     assert time.time() - t < 10 and "The AI is looking at 2 more games" in html and '<article class="pick' not in html
-    assert 'data-review="/review/status"' in html and client.get("/review/status").get_json()["running"]
+    assert 'data-review="/review/status?job=' in html and client.get("/review/status").get_json()["running"]
     gate.set()
     for _ in range(100):
         s = client.get("/review/status").get_json()

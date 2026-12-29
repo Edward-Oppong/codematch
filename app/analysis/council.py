@@ -157,7 +157,7 @@ def test_connection(con):
 
 
 def _ckey(game, mode, model, task="pick"):
-    raw = json.dumps({"g": {k: v for k, v in game.items() if k != "id"}, "m": mode, "model": model,
+    raw = json.dumps({"g": {k: v for k, v in game.items() if k not in ("id", "slot")}, "m": mode, "model": model,
                       "agent": llm._agent_stamp(), "t": task}, sort_keys=True)
     return "or:" + hashlib.sha256(raw.encode()).hexdigest()
 

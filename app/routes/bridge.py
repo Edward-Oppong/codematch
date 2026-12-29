@@ -433,7 +433,23 @@ def fetch_leagues():
 
 def _next_round(con, j):
     """A fetch in two rounds (a booking code) has its first one in. Returns the requests of the second, or [] when there is none."""
-    return _code_round(con, j) if j.get("next") == "code" else []
+    return _code_round(con, j) if j.get("next") == "code" else _slips_round(con, j) if j.get("next") == "slips" else []
+
+
+def _slips_round(con, j):
+    """The codes are in: keep the number asked for, then fetch the games in them."""
+    from . import slips
+    reqs, said = slips.chosen(con, j)
+
+    def go(job):
+        job.pop("next", None)
+        job.update(said=said, n_lists=job.get("received", 0))
+        if not said:
+            job["nothing"] = True
+            job["msgs"].append([False, "SportyBet sent no booking code that fits. Try more days, other total odds, or check the codes you pasted."])
+        job["requests"] = job["requests"] + reqs
+        return reqs
+    return _update_job(con, j["id"], go)[1] or []
 
 
 # ---------- the odds are checked before a code is made ----------
@@ -786,6 +802,9 @@ def job():
         return jsonify(requests=[], sr_token=sr_token, sr_base=base,
                        message="nothing queued. In CodeMatch, press a \"Fetch with the CodeMatch "
                                "button\" button first, or open a match page here and click again.")
+    if outdated and j.get("next") == "slips":
+        return jsonify(requests=[], sr_token=sr_token, sr_base=base, message="this bookmark is an old one. In CodeMatch, open Settings, drag the new "
+                       "button to your bookmarks bar, delete this one, then click the new one here.")
     return jsonify(sr_token=sr_token, sr_base=base, **(_hand_out(con, outdated) or {"requests": []}))
 
 
@@ -1275,7 +1294,7 @@ def done():
             j = _update_job(con, job_id, lambda x: x.update(outside=said))[0] or j
     from ..analysis import today as today_rules
     stats_in = j.get("sr_received", 0) > 0 or not today_rules.needs_stats(con)
-    if not made_codes(j) and (j.get("received") or j.get("sr_received")) and stats_in:   # games with their stats, then the review
+    if not made_codes(j) and not j.get("slips") and (j.get("received") or j.get("sr_received")) and stats_in:   # games with their stats, then the review
         try:
             from .activity import review_after_fetch
             review_after_fetch(current_app._get_current_object(), con, j.get("sport") if j.get("span") else None, j.get("span"))
@@ -1322,6 +1341,9 @@ def summary(j, con=None):
         from .. import fixtures
         p = fixtures.progress(con, j["calendar"])
         return f"{p['got']} games listed" + (f", {p['missing']} of SportyBet's {p['total']} did not arrive." if p["missing"] else ".")
+    if j.get("said"):
+        n = max(0, j.get("received", 0) - j["n_lists"])
+        return f"{j['said']}. {n} game{'s' if n != 1 else ''} fetched with every market."
     made = made_codes(j)
     if len(made) == 1:
         return f"Booking code {made[0]} made on SportyBet."
@@ -1383,7 +1405,7 @@ def status():
     if j["status"] == "done" and j.get("check") is not None:
         from flask import render_template
         out["check_html"] = render_template("_odds_check.html", c=odds_check(get_db(), j))
-    if j["status"] == "done" and j.get("ticked") and j.get("received"):           # with or without stats: the odds are enough for picks
+    if j["status"] == "done" and j.get("ticked") and j.get("received") and not j.get("nothing"):           # with or without stats: the odds are enough for picks
         out["redirect_to"] = j["redirect_to"]
     if j["status"] == "done" and j.get("league_import") and not j.get("check") and (j.get("received") or not j.get("calendar")):
         out["redirect_to"] = j.get("redirect_to") or url_for("simple.today_page", **({"step": 2} if today_needs(get_db()) else {}))        # the fixtures, to tick the ones you want

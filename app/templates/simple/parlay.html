@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% import "simple/_parts.html" as s with context %}
+{% block title %}Parlay Builder · CodeMatch{% endblock %}
+{% block body %}
+<h1>Parlay Builder</h1>
+<p class="muted">Write the total odds you want. The system finds the games and the bets that reach them with the best chance of winning.</p>
+<form method="get" class="card goal parlay">
+  <label>Total odds I want <input name="odds" type="number" min="1.01" max="10000" step="0.01" value="{{ '%g'|format(goal) if goal else '' }}" placeholder="5.00" required></label>
+  <label>Sport <select name="sport">{% for v, t in [('both', 'Both'), ('fb', 'Football'), ('bb', 'Basketball')] %}<option value="{{ v }}"{{ ' selected' if v == sport }}>{{ t }}</option>{% endfor %}</select></label>
+  <label>Each pick wins at least <select name="minp">{% for w in wins %}<option value="{{ '%g'|format(w) }}"{{ ' selected' if w == minp }}>{{ (w / 10)|int }} time{{ 's' if w > 10 }} in 10</option>{% endfor %}</select></label>
+  <label>From <input name="from" value="{{ from_day }}" size="11" inputmode="numeric"></label>
+  <label>To <input name="to" value="{{ to_day }}" size="11" inputmode="numeric"></label>
+  <button>Build it</button>
+</form>
+{% if wrong %}<p class="msg err" role="alert">{{ wrong }}</p>
+{% elif legs %}
+<section class="card">
+  <p class="big">Total odds <b>{{ '%.2f'|format(total.odds) }}</b> from {{ total.n }} pick{{ 's' if total.n != 1 }}. Wins <b>{{ total.prob|one_in }}</b>.</p>
+  <p class="muted small">Chosen from {{ n_games }} fetched game{{ 's' if n_games != 1 }}. One wrong pick loses the whole slip. For every 100 played, slips like this give back about {{ '%.0f'|format(total.ret * 100) }} on average.</p>
+  {% if dropped %}<p class="small">The AI left out {{ dropped|join(', ') }}, so other games took their place.</p>{% endif %}
+  {% if ways|length > 1 %}<div class="ways"><span class="small muted">Other ways to the same odds:</span>
+    {% for w in ways %}<a href="{{ url_for('simple.build', odds='%g'|format(goal), sport=sport, minp='%g'|format(minp), picks=w.n, **{'from': from_day, 'to': to_day}) }}" class="way{{ ' on' if w.n == total.n }}"><b>{{ w.n }} pick{{ 's' if w.n != 1 }}</b><small>wins {{ w.prob|one_in }}</small></a>{% endfor %}</div>{% endif %}
+</section>
+<form class="picker" method="post" onsubmit="return false">
+  <div class="picks">{% for c in legs %}<div>{{ s.pick_card(c, checked=not (c.ai and c.ai.flag)) }}</div>{% endfor %}</div>
+  {% if ai_note %}<p class="muted small">{{ ai_note }}</p>{% endif %}
+  {{ m.make_bar("Make booking code", note="The odds are checked again before the code is made.") }}
+</form>
+{% elif asked and not n_games %}<p><b>No fetched games on these days.</b> Get your leagues first on <a href="{{ url_for('simple.today_page', step=1) }}">Value Singles</a>, then come back.</p>
+{% elif asked %}<p><b>These {{ n_games }} games can't reach total odds of {{ '%g'|format(goal) }}.</b> Ask for lower odds, let each pick win fewer times in 10, or fetch more leagues.</p>
+{% elif not n_saved %}<p>It works with the games you fetched. You have none coming up yet, so get your leagues first on <a href="{{ url_for('simple.today_page', step=1) }}">Value Singles</a>.</p>{% endif %}
+{% endblock %}

@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}Codes · CodeMatch{% endblock %}
+{% block body %}
+<h1>Codes</h1>
+<details class="card" id="get-codes"{{ ' open' if not rows }}>
+  <summary><b>Get booking codes</b> <span class="muted small">{% if at %}Last fetch {{ at|ago }}{% else %}Fetch some, then compare them{% endif %}</span></summary>
+  <form class="fetch slips-get" onsubmit="return false">
+    <input type="hidden" name="how" value="hub">
+    <div class="field-grid">
+      <label>How many codes <input name="n" type="number" min="1" max="{{ most }}" value="{{ want }}" inputmode="numeric"></label>
+      <label>Games in the next <select name="days">{% for d in (1, 2, 3, 5, 7) %}<option value="{{ d }}"{{ ' selected' if d == 3 }}>{{ d }} day{{ 's' if d > 1 }}</option>{% endfor %}</select></label>
+      <label>Total odds of a code <span class="pair"><input name="omin" type="number" min="1" placeholder="any" aria-label="Total odds from"> to <input name="omax" type="number" min="1" placeholder="any" aria-label="Total odds to"></span></label>
+      <label>Picks in a code <span class="pair"><input name="lmin" type="number" min="1" max="50" value="2" aria-label="Picks from"> to <input name="lmax" type="number" min="1" max="50" value="50" aria-label="Picks to"></span></label>
+    </div>
+    <button type="button" data-cm-queue="{{ url_for('slips.fetch') }}" data-label="Booking codes">Get the codes</button>
+    <span class="cm-status muted small" aria-live="polite">Brings that many codes from SportyBet's Code Hub, with every game in them. Without total odds you get an even share of small, middle and big codes.</span>
+  </form>
+  <form class="fetch slips-get" onsubmit="return false">
+    <input type="hidden" name="how" value="paste">
+    <label>Or paste your own <textarea name="codes" rows="2" placeholder="40JGEB, 7KQ2MX"></textarea></label>
+    <button type="button" class="secondary" data-cm-queue="{{ url_for('slips.fetch') }}" data-label="Your booking codes">Get these codes</button>
+    <span class="cm-status muted small" aria-live="polite"></span>
+  </form>
+</details>
+{% if rows %}
+<nav class="tabs" aria-label="Views">
+  <a href="{{ url_for('slips.index', which=which) }}" class="{{ 'on' if view == 'codes' }}">The codes ({{ rows|length }})</a>
+  <a href="{{ url_for('slips.index', which=which, view='games') }}" class="{{ 'on' if view == 'games' }}">Games they share</a>
+  <a href="{{ url_for('slips.fix', which=which) }}">Fix them all</a>
+</nav>
+<p class="small muted">{% if which == 'last' %}These are the codes of your last fetch.{% if n_all > rows|length %} <a href="{{ url_for('slips.index', which='all', view=view) }}">Use all {{ n_all }} saved codes</a>{% endif %}{% else %}These are all your saved codes.{% if at %} <a href="{{ url_for('slips.index', view=view) }}">Only the last fetch</a>{% endif %}{% endif %}</p>
+{% endif %}
+{% if view == 'codes' %}
+{% if rows %}<div class="slip-codes">{% for r in rows %}
+<article class="card slip-code">
+  <header><b>{{ r.code }}</b><span class="muted small">{{ r.first|kickoff }}</span></header>
+  <div class="pick-strip"><div><span>Total odds</span><b>{{ '%.2f'|format(r.total_odds) }}</b></div><div><span>Picks</span><b>{{ r.n_legs }}</b></div><div><span>Wins</span><b>{{ r.joint_prob|one_in if r.joint_prob is not none else 'not known' }}</b></div></div>
+  {% if r.over %}<p class="small muted">All its games have started.</p>{% else %}
+  {% if r.started %}<p class="small muted">{{ r.started }} of its games started already.</p>{% endif %}
+  {% if r.weakest %}<p class="small">Weakest pick: {{ r.weakest[0].match }}, {{ r.weakest[0].market }}: {{ r.weakest[0].pick }}{% if r.weakest[0].prob %} ({{ r.weakest[0].prob|pct }}){% endif %}</p>{% endif %}
+  <p class="slip-go"><a class="button secondary small" href="{{ url_for('simple.check_code', code=r.code) }}">Audit</a> <a class="button secondary small" href="{{ url_for('slips.fix', code=r.code) }}">Fix</a></p>{% endif %}
+</article>{% endfor %}</div>
+{% elif at %}<p class="muted">The codes of your last fetch are gone. Get new ones above.</p>{% endif %}
+{% elif rows %}
+<section class="card flow now">
+  <form method="get" class="flow-tools"><input type="hidden" name="view" value="games"><input type="hidden" name="which" value="{{ which }}">
+    <label>In at least <input name="min" type="number" min="2" max="50" value="{{ least }}"> codes</label>
+    <label>Total odds I want <input name="odds" type="number" min="1.01" step="0.01" value="{{ '%g'|format(goal) if goal else '' }}" placeholder="none"></label>
+    <button class="secondary">Show</button></form>
+  {% if missing %}<p class="small muted">{{ missing }} of these games are not fetched in full, so they use the odds saved with the codes and have no common ground.</p>{% endif %}
+  {% if not games %}<p><b>No game is in {{ least }} or more of these {{ n_live }} codes.</b> {{ 'Try 2 codes.' if least > 2 else 'Get more codes above.' }}</p>
+  {% else %}
+  <p class="small"><b>{{ games|length }} game{{ 's' if games|length != 1 }} in {{ least }} or more of {{ n_live }} codes.</b> <span class="muted">Fill your slip with one press, then untick what you don't want.</span></p>
+  {% if goal and total %}<p class="msg good" role="status">Total odds {{ '%.2f'|format(total.odds) }} from {{ total.n }} pick{{ 's' if total.n != 1 }}, wins {{ total.prob|one_in }}. That is the likeliest way to {{ '%g'|format(goal) }} from what these codes hold.</p>
+  {% elif goal %}<p class="msg err" role="alert">These games can't reach total odds of {{ '%g'|format(goal) }}. Ask for less, or get more codes.</p>{% endif %}
+  <form method="post" class="picker" onsubmit="return false">
+    <div class="tick-tools">
+      <button type="button" class="secondary" data-tick="safest">Safest</button>
+      <button type="button" class="secondary" data-tick="common">Common ground</button>
+      <button type="button" class="secondary" data-tick="popular">Most picked</button>
+      <button type="button" class="link" data-tick="none">Clear</button>
+      <span class="small muted"><b>Safest</b>: the likeliest pick any code made. <b>Common ground</b>: one bet that wins whenever theirs do. <b>Most picked</b>: what most codes chose. That shows what people like, not what wins.</span>
+    </div>
+    {% macro row(o, g) %}<label class="opt{{ ' main' if o.tags }}"><input type="checkbox" name="sel" value='{{ o.sel|tojson }}'{{ m.pick_data(o.odds, o.prob, g.event_id) }}{% for t in o.tags %} data-{{ t }}{% endfor %}{{ ' checked' if key(o.sel) in ticked }} aria-label="{{ g.match }}: {{ o.say }}">
+      <span class="what">{% for t in o.tags %}<b class="tag {{ t }}">{{ {'safest': 'Safest', 'common': 'Common ground', 'popular': 'Most picked'}[t] }}</b> {% endfor %}{{ o.say }}{% if o.push %} <small class="muted">stake can come back</small>{% endif %}{% if not o.live %} <small class="muted">odds from the code</small>{% endif %}<small class="muted">SportyBet calls it {{ o.label }}</small><small class="muted">{% if o.n %}In {{ o.n }} code{{ 's' if o.n != 1 }}: {{ o.codes[:6]|join(', ') }}{% if o.n > 6 %} and {{ o.n - 6 }} more{% endif %}{% else %}Found by CodeMatch, in none of the codes{% endif %}</small></span>
+      <span class="num"><b>{{ '%.2f'|format(o.odds) }}</b><small>{{ o.prob|pct }}</small></span></label>{% endmacro %}
+    <div class="shared-games">{% for g in games %}<article class="card shared">
+      <header><b>{{ g.match }}</b><span class="muted small">{{ g.start_ms|kickoff }}</span></header>
+      <p class="small muted">In {{ g.n_codes }} of {{ n_live }} codes{% if g.disagree %}. <b class="warn">The codes disagree</b>: {{ g.disagree[0][0] }} against {{ g.disagree[0][1] }}{% endif %}</p>
+      {% for o in g.options if o.tags %}{{ row(o, g) }}{% endfor %}
+      {% set rest = g.options|rejectattr('tags')|list %}
+      {% if rest %}<details><summary class="small">{{ rest|length }} other pick{{ 's' if rest|length != 1 }} in these codes</summary>{% for o in rest %}{{ row(o, g) }}{% endfor %}</details>{% endif %}
+    </article>{% endfor %}</div>
+    {{ m.make_bar("Make booking code", note="The odds and the picks are checked again, by the AI too, before the code is made.") }}
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

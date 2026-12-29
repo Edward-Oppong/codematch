@@ -215,3 +215,22 @@ section.day { width: 100%; margin: 0; }
 .keys .k.y { background: var(--orange); margin-left: 10px; }
 .lg-chip .new { margin-left: 4px; padding: 1px 6px; border-radius: 6px; background: var(--low-bg); color: var(--low); font-size: 11px; }
 #flow-games [hidden] { display: none !important; }
+
+/* Codes: fetch, shared games, fixing; Parlay Builder */
+.slips-get { display: block; margin: 12px 0; } .slips-get + .slips-get { border-top: 1px solid var(--rule); padding-top: 12px; }
+.slips-get .field-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin-bottom: 12px; }
+.slips-get .field-grid label, .parlay label { display: grid; gap: 4px; } .slips-get .pair { display: flex; gap: 6px; align-items: center; } .slips-get .pair input { min-width: 0; width: 100%; }
+.slips-get textarea { width: 100%; }
+.slip-codes { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 12px; }
+.slip-code { margin: 0; } .slip-code header, .shared header, .fixed header { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; } .slip-code header b { font-size: 17px; }
+.slip-go { display: flex; gap: 8px; margin: 8px 0 0; } .slip-go .button { text-decoration: none; border: 1px solid var(--rule-2); border-radius: 8px; padding: 6px 14px; color: var(--ink); font-weight: 600; }
+.shared-games { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 12px; margin: 12px 0; } .shared { margin: 0; }
+.tick-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0; }
+.opt { display: flex; gap: 10px; align-items: flex-start; padding: 8px; border-radius: 8px; cursor: pointer; } .opt.main { background: var(--surface-subtle); margin: 6px 0; } .opt:has(input:checked) { outline: 2px solid var(--low); }
+.opt input { margin-top: 3px; } .opt .what { flex: 1; min-width: 0; overflow-wrap: anywhere; } .opt small { display: block; font-weight: 400; } .opt .num { text-align: right; }
+.tag { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 6px; background: var(--low-bg); color: var(--low); } .tag.common { background: var(--med-bg); color: var(--med); } .tag.popular { background: var(--rule); color: var(--ink); }
+.fix-list li { display: flex; gap: 12px; padding: 8px 0; border-top: 1px solid var(--rule); } .fix-list .act { flex: 0 0 82px; font-size: 13px; }
+.fix-list .keep .act { color: var(--low); } .fix-list .swap .act { color: var(--med); } .fix-list .out .act { color: var(--high); }
+.parlay { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; } .parlay input[name=odds] { width: 8em; }
+.ways { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; } .way { display: grid; padding: 6px 12px; border: 1px solid var(--rule-2); border-radius: 8px; text-decoration: none; color: var(--ink); } .way small { color: var(--ink-2); } .way.on { border-color: var(--accent); background: var(--accent-soft); }
+.pick-filters .pair { display: flex; gap: 6px; align-items: center; } .pick-filters .pair input { width: 8.4em; flex: 0 0 auto; }

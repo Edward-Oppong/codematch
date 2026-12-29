@@ -1,4 +1,5 @@
 """The right hand panel: what the app is doing now (fetching, stats, Groq, web lookups), as JSON, and the background review."""
+import hashlib
 import logging
 import threading
 import time
@@ -88,7 +89,11 @@ def feed():
         cover=st.get("last_cover"), listening=_listening(con), now=int(time.time()), stats_pass=_stats_pass(con))
 
 
-def warm(db_path, sport, mode, start_ms, end_ms, f=None, wait=False, progress=None):
+class Superseded(Exception):
+    """The person asked for another list, so the free limit goes to that one."""
+
+
+def warm(db_path, sport, mode, start_ms, end_ms, f=None, wait=False, progress=None, sleep=time.sleep):
     """Have every game of one sport decided and the answers saved. Returns why some are undecided, or None."""
     from . import simple
     con = connect(db_path)
@@ -99,7 +104,7 @@ def warm(db_path, sport, mode, start_ms, end_ms, f=None, wait=False, progress=No
     try:
         f = f or simple.filters_for(con, sport)
         games = simple.find(con, sport, start_ms, end_ms, f)
-        plan, _, facts, verdicts, note = simple.decide(con, sport, mode, games, f, lambda sheets: review.complete(con, sheets, mode, wait=wait, progress=progress))
+        plan, _, facts, verdicts, note = simple.decide(con, sport, mode, games, f, lambda sheets: review.complete(con, sheets, mode, wait=wait, progress=progress, sleep=sleep))
         left = sum(1 for v in verdicts.values() if v["choice"] is None)
         undecided = len(facts) - len(verdicts)
         store.save_settings(con, review_left={"sport": sport, "mode": mode, "start": start_ms, "end": end_ms, "f": f} if undecided and llm.paused_until(con) else None)
@@ -107,6 +112,9 @@ def warm(db_path, sport, mode, start_ms, end_ms, f=None, wait=False, progress=No
                         f"{len(verdicts)} of {len(facts)} games decided, {left} left out" + (f". {note}" if note else ""))
         return note if undecided else None
     except Exception as e:                       # the panel shows the failure; undecided games stay undecided
+        if isinstance(e, Superseded):
+            activity.finish(con, aid, "done", "Stopped here: another list was asked for. What was decided is kept.")
+            return None
         logging.getLogger("codematch").exception("Review failed")
         activity.finish(con, aid, "error", f"Stopped: {type(e).__name__}")
         return "The review stopped because of a fault in the app."
@@ -116,25 +124,40 @@ def warm(db_path, sport, mode, start_ms, end_ms, f=None, wait=False, progress=No
 
 # One review at a time in this process. A newer request (other filters, say) goes next; what is done is saved either way.
 _LOCK = threading.Lock()
-_STATE = {"want": [], "now": None, "done": 0, "total": 0, "last": {}}
+_STATE = {"want": [], "now": None, "done": 0, "total": 0, "last": {}, "stop": None}
 AGAIN_S = 180           # after a review that could not finish, a page load does not start the same one again this soon
 
 
 def _name(job):
-    return repr((job["sport"], job["mode"], sorted((job["f"] or {}).items(), key=str)))
+    return repr((job["sport"], job["mode"], job["start"] // 86400000, job["end"], sorted((job["f"] or {}).items(), key=str)))
+
+
+def job_id(job):
+    """A short name for a page to ask about its own list."""
+    return hashlib.md5(_name(job).encode()).hexdigest()[:12]
 
 
 def _work(db_path):
     def progress(done, total):
         _STATE.update(done=done, total=total)
+        if _STATE["stop"] and _STATE["stop"] == _STATE["now"]:
+            raise Superseded
+
+    def rest(seconds):
+        """Sit out Groq's limit, but look up now and then: the person may want another list by now."""
+        end = time.time() + seconds
+        while time.time() < end:
+            if _STATE["stop"] and _STATE["stop"] == _STATE["now"]:
+                raise Superseded
+            time.sleep(min(1, max(0, end - time.time())))
     while True:
         with _LOCK:
             if not _STATE["want"]:
                 _STATE["now"] = None
                 return
             job = _STATE["want"].pop(0)
-            _STATE.update(now=_name(job), done=0, total=0)
-        note = warm(db_path, job["sport"], job["mode"], job["start"], job["end"], job["f"], wait=True, progress=progress)
+            _STATE.update(now=_name(job), id=job_id(job), done=0, total=0, stop=None)
+        note = warm(db_path, job["sport"], job["mode"], job["start"], job["end"], job["f"], wait=True, progress=progress, sleep=rest)
         _STATE["last"][_name(job)] = (time.time(), note)
 
 
@@ -148,7 +171,10 @@ def request_review(app, jobs, again=False):
                 continue
             fresh.append(job)
         names = {_name(j) for j in fresh}
-        _STATE["want"] = (fresh + [j for j in _STATE["want"] if _name(j) not in names])[:4]
+        sports = {j["sport"] for j in fresh}                      # one list a sport: the newest is the one he is looking at
+        _STATE["want"] = (fresh + [j for j in _STATE["want"] if _name(j) not in names and j["sport"] not in sports])[:4]
+        if fresh and _STATE["now"]:
+            _STATE["stop"] = _STATE["now"]
         if _STATE["now"] is None and _STATE["want"]:
             _STATE["now"] = "starting"
             threading.Thread(target=_work, args=(app.config["DB_PATH"],), daemon=True).start()
@@ -161,9 +187,12 @@ def why_undecided(job):
 
 @bp.get("/review/status")
 def review_status():
-    con = get_db()
-    return jsonify(running=_STATE["now"] is not None, done=_STATE["done"], total=_STATE["total"],
-                   paused_until=int(llm.paused_until(con)) or None)
+    con, ask = get_db(), request.args.get("job")
+    mine = not ask or _STATE["now"] is not None and _STATE.get("id") == ask
+    queued = bool(ask) and any(job_id(j) == ask for j in list(_STATE["want"]))
+    busy = _STATE["now"] is not None
+    return jsonify(running=busy and mine or queued, waiting=queued and not mine, other=busy and not mine and not queued, done=_STATE["done"] if mine else 0,
+                   total=_STATE["total"] if mine else 0, paused_until=int(llm.paused_until(con)) or None)
 
 
 def review_after_fetch(app, con, sport=None, span=None):

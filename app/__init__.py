@@ -147,7 +147,7 @@ def create_app(config=None):
         return edge.numbers(c, *g._stake_cfg)
     app.jinja_env.globals["edge_of"] = edge_of
 
-    from .routes import activity, basketball, bridge, codes, games, imports, leagues, models, results, simple
-    for bp in (codes.bp, leagues.bp, basketball.bp, games.bp, results.bp, imports.bp, bridge.bp, models.bp, simple.bp, activity.bp):
+    from .routes import activity, basketball, bridge, codes, games, imports, leagues, models, results, simple, slips
+    for bp in (codes.bp, leagues.bp, basketball.bp, games.bp, results.bp, imports.bp, bridge.bp, models.bp, simple.bp, activity.bp, slips.bp):
         app.register_blueprint(bp)
     return app

@@ -71,8 +71,10 @@
     {% for v in f.mids %}<input type="hidden" name="mids" value="{{ v }}">{% endfor %}
     <span class="range">Odds from <input name="lo" value="{{ '%g'|format(f.lo) }}" inputmode="decimal" size="4" aria-label="Lowest odds"> to <input name="hi" value="{{ '%g'|format(f.hi) }}" inputmode="decimal" size="4" aria-label="Highest odds"></span>
     <label>Wins at least <select name="minp">{% for w in wins %}<option value="{{ '%g'|format(w) }}"{{ ' selected' if w == f.minp or (loop.first and f.minp not in wins) }}>{{ (w / 10)|int }} time{{ 's' if w > 10 }} in 10</option>{% endfor %}</select></label>
+    <label>Games of <span class="pair"><input name="from" value="{{ from_day }}" size="10" inputmode="numeric" aria-label="Games from"> to <input name="to" value="{{ to_day }}" size="10" inputmode="numeric" aria-label="Games to"></span></label>
+    <label>Games to look at <select name="show">{% for n in counts %}<option value="{{ n }}"{{ ' selected' if n == how_many }}>{{ n }}</option>{% endfor %}{% if how_many not in counts %}<option value="{{ how_many }}" selected>{{ how_many }}</option>{% endif %}</select></label>
     <button class="secondary small">Show</button>{% if f.lo != f_base.lo or f.hi != f_base.hi or f.minp != f_base.minp %} <a class="small" href="{{ url_for(request.endpoint, sport=sport, f=1, date=date_show or None, mids=f.mids) }}">Clear</a>{% endif %}
-    <span class="small muted">{% if date_show %}Games of {{ date_show }}.{% endif %}</span>
+    {% if ai_on %}<span class="small muted">The AI looks at 20 games in about 4 minutes. Groq's free day covers about 130 games.</span>{% endif %}
   </form>
 
   <div id="pick-wait">
@@ -80,7 +82,7 @@
   {% elif cards %}<p class="small muted">Every pick below was decided by the AI, from the best bet of every type in its game: <b>{{ summary.agreed }}</b> kept, <b>{{ summary.swapped }}</b> changed{% if summary.left_out %}, <b>{{ summary.left_out }}</b> left out{% endif %}.</p>
   <p class="small muted keys"><i class="k g"></i> Green side: the AI agrees with the system's first pick. <i class="k y"></i> Yellow side: the AI chose another bet in that game. It is no warning.</p>{% endif %}
   {% if undecided %}
-  <section class="msg{{ ' err' if not reviewing }}" id="undecided"{% if reviewing %} data-review="{{ url_for('activity.review_status') }}"{% endif %}>
+  <section class="msg{{ ' err' if not reviewing }}" id="undecided"{% if reviewing %} data-review="{{ url_for('activity.review_status', job=job_id) }}"{% endif %}>
     {% if reviewing %}<b>The AI is looking at {{ undecided|length }} more game{{ 's' if undecided|length != 1 }}.</b> <span id="review-count" aria-live="polite"></span> Each one appears below as soon as it is decided.
     {% else %}<b>{{ undecided|length }} game{{ 's' if undecided|length != 1 }} could not be decided by the AI, so {{ 'they are' if undecided|length != 1 else 'it is' }} not shown as {{ 'picks' if undecided|length != 1 else 'a pick' }}.</b> {{ ai_note or '' }}
     <form method="post" action="{{ url_for('activity.review_start', sport=sport, mode=mode, date=date_val or None) }}"><button class="secondary small">Review them again</button></form>{% endif %}
@@ -191,6 +193,8 @@
   };
   const look = async () => {
     let s; try { s = await (await fetch(box.dataset.review)).json(); } catch (e) { setTimeout(look, 6000); return; }
+    if (s.other) { if (document.contains(out)) out.textContent = "The AI is busy with another list. Reload this page to go on with this one."; return; }
+    if (s.waiting) { if (document.contains(out)) out.textContent = "It finishes one question first."; setTimeout(look, 2000); return; }
     try { if ((!s.running || s.done > shown) && await renew()) { shown = Math.max(shown, s.done); if (!s.running) return; } } catch (e) {}
     const rest = s.paused_until ? " Groq's free limit is used up; it carries on at " + new Date(s.paused_until * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + "." : "";
     if (document.contains(out)) out.textContent = (s.total ? s.done + " of " + s.total + " done." : "") + rest;
