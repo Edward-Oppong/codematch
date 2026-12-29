@@ -340,3 +340,27 @@ def test_the_days_of_the_last_fetch_are_shown_until_they_are_over(client, con):
     assert bridge.usual_span(con, "fb") == (day(0), day(1))
     keep(day(-5), day(-4))
     assert bridge.usual_span(con, "fb") == (day(0), day(1))
+
+
+# ---- days and number of games in the filter row (Eddie, 29 Dec 2026) ----
+
+def test_the_filter_row_takes_a_range_of_days(client, con, arsenal):
+    _ready(con, arsenal, 1)
+    day = lambda n: f"{datetime.datetime.now(datetime.timezone.utc).date() + datetime.timedelta(days=n):%d/%m/%Y}"
+    n = lambda a, z: client.get("/quick", query_string={"f": 1, "from": a, "to": z}).get_data(as_text=True)
+    html = n(day(0), day(5))
+    assert html.count('<article class="pick') == 1 and f'name="from" value="{day(0)}"' in html and f'name="to" value="{day(5)}"' in html
+    assert n(day(5), day(0)).count('<article class="pick') == 1                                # the wrong way round is no problem
+    assert n(day(20), day(22)).count('<article class="pick') == 0
+    assert client.get("/quick?f=1&from=rubbish").status_code == 200
+
+
+def test_he_chooses_how_many_games_the_ai_looks_at(client, con, arsenal):
+    for i in range(1, 13):
+        ev = future(arsenal, 30)
+        from app.sources.sportybet import importer
+        importer.import_text(con, json.dumps({"bizCode": 10000, "data": {**game(ev, i), "homeTeamName": f"Alpha{i}", "awayTeamName": f"Beta{i}"}}))
+    assert client.get("/quick").get_data(as_text=True).count('<article class="pick') == 12
+    assert client.get("/quick?f=1&show=10").get_data(as_text=True).count('<article class="pick') == 10
+    html = client.get("/quick").get_data(as_text=True)                                         # remembered
+    assert html.count('<article class="pick') == 10 and '<option value="10" selected>' in html

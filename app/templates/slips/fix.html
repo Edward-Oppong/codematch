@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}Fix codes · CodeMatch{% endblock %}
+{% block body %}
+<a class="back" href="{{ url_for('slips.index') }}">&larr; Codes</a>
+<h1>{{ 'Fix ' ~ one if one else 'Fix the codes' }}</h1>
+<p class="muted">A pick that costs over {{ '%g'|format(keep) }} per 100 is swapped for a likelier and better paid bet of the same game. When the game has none, the pick goes out. A swap never goes to the other team.</p>
+<nav class="switch" aria-label="How to fix">{% for v, t in [('chance', 'Raise the chance'), ('odds', 'Keep the odds close')] %}<a href="{{ url_for('slips.fix', code=one or None, which=which, aim=v) }}" class="{{ 'on' if v == aim }}">{{ t }}</a>{% endfor %}</nav>
+<p class="small muted">{{ 'Swaps win at least 6 times in 10. Total odds fall.' if aim == 'chance' else 'Swaps win at least as often as the pick they replace and pay as much as possible.' }}</p>
+{% if not done %}<p><b>Nothing to fix.</b> {{ 'This code is not saved, or all its games have started.' if one else 'There is no saved code with a game still to play.' }}</p>{% endif %}
+{% for d in done %}
+<section class="card fixed" id="{{ d.code }}">
+  <header><h2>{{ d.code }}</h2><a class="small" href="{{ url_for('simple.check_code', code=d.code) }}">Audit</a></header>
+  {% if d.after %}<div class="pick-strip">
+    <div><span>Total odds</span><b>{{ '%.2f'|format(d.before.odds) }}{% if d.changed %} &rarr; {{ '%.2f'|format(d.after.odds) }}{% endif %}</b></div>
+    <div><span>Picks</span><b>{{ d.before.n }}{% if d.after.n != d.before.n %} &rarr; {{ d.after.n }}{% endif %}</b></div>
+    <div><span>Wins</span><b>{{ d.before.prob|one_in if d.before.prob else 'not known' }}{% if d.changed and d.after.prob %} &rarr; {{ d.after.prob|one_in }}{% endif %}</b></div>
+  </div>{% endif %}
+  {% if not d.changed %}<p class="good">{% if d.unknown == d.rows|length %}None of its games are fetched, so nothing could be checked. Get this code again.{% else %}Nothing needs to change.{% endif %}</p>{% elif not d.after %}<p class="warn">No pick of this code is worth keeping.</p>{% endif %}
+  <ul class="plain fix-list">{% for r in d.rows %}<li class="{{ r.act }}">
+    <b class="act">{{ {'keep': 'Keep', 'swap': 'Swap', 'out': 'Take out', 'unknown': 'Not checked'}[r.act] }}</b>
+    <span>{{ r.match }}: {% if r.act == 'keep' or r.act == 'unknown' %}{{ r.say }}{% else %}<s>{{ r.say }}</s>{% endif %} <small class="muted">{{ '%.2f'|format(r.odds) }}{% if r.prob %}, wins {{ r.prob|pct }}{% endif %}</small>
+      {% if r.new %}<br><b>{{ r.new.say }}</b> <small class="muted">{{ '%.2f'|format(r.new.odds) }}, wins {{ r.new.prob|pct }}</small>{% endif %}
+      {% if r.why %}<br><small class="muted">Because {{ r.why }}.</small>{% endif %}</span></li>{% endfor %}</ul>
+  {% if d.after and d.sels %}<form method="post" class="picker" onsubmit="return false">
+    {% for r in d.rows if r.act != 'out' %}{% set x = r.new or r %}{% if x.sel.marketId and x.sel.outcomeId %}<input type="checkbox" name="sel" value='{{ x.sel|tojson }}'{{ m.pick_data(x.odds, x.prob, r.event_id) }} checked hidden>{% endif %}{% endfor %}
+    <div class="fetch"><button type="button" class="{{ 'secondary' if not d.changed }}" data-cm-queue="{{ url_for('codes.make') }}">{{ 'Make the fixed code' if d.changed else 'Make it again' }}</button>
+      <span class="cm-status muted small" aria-live="polite">The AI checks the picks and the odds are fetched again first.</span></div>
+  </form>{% endif %}
+</section>
+{% endfor %}
+<style>.floating-dock { display: none !important; }</style>
+{% endblock %}

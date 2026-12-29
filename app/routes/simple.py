@@ -60,6 +60,10 @@ def _choices(con):
     else:
         mode = store.settings(con).get(key, first)
     span = dates.span(a.get("date"))
+    if a.get("from") or a.get("to"):                  # the date range of the filter row
+        first, last = dates.day(a.get("from")), dates.day(a.get("to"))
+        first, last = first or last, last or first
+        span = (min(first, last), max(first, last)) if first else span
     date_val = dates.key(*span) if span else ""
     days = "custom" if date_val else (a.get("days") if a.get("days") in DAYS else "3")
     return sport, mode, days, date_val
@@ -192,21 +196,47 @@ def _varied(plan, verdicts, ai_on):
     return bet_types.spread(pairs, len(plan))
 
 
+HOLD = 2.0              # a decided game keeps its place while its best price is at most this much per 100 dearer than the page's last one
+
+
+def _steady(plan_all, games, kept, f, n):
+    """The first n games of the plan, but a game the AI decided lately keeps its place and its bet while the odds moved little. Without this, every small
+    move of the odds would bring other games and other bets, and pay for all of them again."""
+    if not kept or len(plan_all) == 0:
+        return plan_all[:n]
+    cands, held, rest = {g["event_id"]: c for g, c in games}, [], []
+    cut = plan_all[min(n, len(plan_all)) - 1][1][0]["cost"] + HOLD
+    for g, opts in plan_all:
+        k = kept.get(g["event_id"])
+        c = next((c for c in cands.get(g["event_id"]) or [] if c["label"] == k["label"]), None) if k else None
+        if c and opts[0]["cost"] <= cut and abs(c["odds"] / k["odds"] - 1) <= supervise.SAME_ODDS and choice.fits(c, f):
+            held.append((g, opts if any(o["label"] == c["label"] for o in opts) else [*opts, c]))
+        else:
+            rest.append((g, opts))
+    return (held + rest)[:n]
+
+
 def decide(con, sport, mode, games, f, ask):
     """(plan, games left over, sheets, verdicts, note). ask(sheets) gives ({game id: verdict}, note). Where the AI leaves games out, the next
     best priced ones take their place, so the page keeps its number of picks."""
     asked, verdicts, note = {}, {}, None
     want = f.get("show") or ranking.SHOWN
-    extra = 0
+    slot = f"{f.get('lo') or 0:g}-{f.get('hi') or 0:g}-{f.get('minp') or 0:g}-{','.join(f.get('mids') or [])}"          # decisions are held for each filter on its own
+    extra, kept = 0, supervise.kept_bets(con, [g["event_id"] for g, _ in games], mode, slot) if today.STRONG and not f.get("goal") else {}
     while True:
-        plan, more = choice.plan(games, mode, {**f, "show": want + extra})
+        if kept:
+            whole, _ = choice.plan(games, mode, {**f, "show": len(games)})
+            plan = _steady(whole, games, kept, f, want + extra)
+            more = len(whole) - len(plan)
+        else:
+            plan, more = choice.plan(games, mode, {**f, "show": want + extra})
         fresh = [(g, opts) for g, opts in plan if g["event_id"] not in asked]
         if today.STRONG and fresh:
             moved = store.steam_map(con, [g["event_id"] for g, _ in fresh])
             for g, opts in fresh:
                 for c in opts:
                     c["move"] = moved.get((g["event_id"], c["label"]))
-        new = [_facts(con, g, opts, sport == "bb") for g, opts in fresh]
+        new = [{**_facts(con, g, opts, sport == "bb"), "slot": slot} for g, opts in fresh]
         asked.update((x["id"], x) for x in new)
         if new:
             got, n = ask(new)
@@ -270,7 +300,15 @@ def old_singles(sport):
 def filters_for(con, sport, args=None):
     """The filters for one sport: from the address when it names any, else the last ones used."""
     from werkzeug.datastructures import MultiDict
-    return choice.parse(args if args is not None else MultiDict(), choice.saved(store.settings(con), sport), sport)
+    return {**choice.parse(args if args is not None else MultiDict(), choice.saved(store.settings(con), sport), sport), "show": how_many(con, sport)}
+
+
+HOW_MANY = (10, 20, 40, 60, 100)
+
+
+def how_many(con, slot):
+    """How many games the AI looks at for this page: what the person chose, 20 at first (Groq's free day covers about 130)."""
+    return int((store.settings(con).get("how_many") or {}).get(slot) or 0)
 
 
 def find(con, sport, start_ms, end_ms, f):
@@ -302,6 +340,9 @@ def today_page(markets=False):
     f = {**f, "fam": ""} if markets else {**f, "mids": []}
     if f["days"] not in DAYS:
         f["days"] = "3"
+    if "f" in request.args and f["show"] in HOW_MANY:
+        store.save_settings(con, how_many={**(store.settings(con).get("how_many") or {}), slot: f["show"]})
+    f["show"] = f["show"] or how_many(con, slot)
     if "f" in request.args:                       # the form was sent: remember it for next time
         kept = dict(store.settings(con).get("picks_filters") or {})
         kept[slot] = {**f, "show": 0}
@@ -317,7 +358,7 @@ def today_page(markets=False):
         for k, n in (g.get("held") or {}).items():
             held[k] = held.get(k, 0) + n
     ready = sum(1 for g, _ in games if not g.get("waiting_stats"))
-    ai_on, reviewing = llm.active(con), False
+    ai_on, reviewing, job = llm.active(con), False, None
     here = bool(current_app.config.get("TESTING"))              # tests review inside the page; the app does it in the background
     ask = (lambda sheets: ({}, None)) if not ai_on else (lambda sheets: supervise.complete(con, sheets, mode)) if here else (
         lambda sheets: (supervise.saved(con, sheets, mode), None))
@@ -391,7 +432,7 @@ def today_page(markets=False):
     shown = [(c["event_id"], c["match"]) for c in cards][:40]
     soon = record.closing_soon(con, now)
     return render_template(
-        "simple/picks.html", outside_on=outside_on, backed=sum(1 for c in cards if c["outside_rank"] == 0), setup=_setup(con), key_said=request.args.get("key"), cards=cards, unstatted=unstatted, strong=today.STRONG, markets_page=markets, kinds=kinds, n_kind_games=n_kind_games,
+        "simple/picks.html", job_id=reviews.job_id(job) if reviewing else None, how_many=f["show"] or ranking.SHOWN, counts=HOW_MANY, outside_on=outside_on, backed=sum(1 for c in cards if c["outside_rank"] == 0), setup=_setup(con), key_said=request.args.get("key"), cards=cards, unstatted=unstatted, strong=today.STRONG, markets_page=markets, kinds=kinds, n_kind_games=n_kind_games,
         n_checked=ready, more_show=min(ranking.MAX_SHOWN, (f["show"] or ranking.SHOWN) + ranking.SHOWN),
         date_show=dates.show(date_val), from_day=dates.show(span[0].isoformat()), to_day=dates.show(span[1].isoformat()), sport=sport, mode=mode, days=days, date_val=date_val, 
         flow=flow, board=board, step=step, f=f, wins=list(choice.WINS), f_base=choice.parse({}, None, sport, choice.MARKET_DEFAULTS if markets else None), combo=combo, more=more,
@@ -404,8 +445,78 @@ CHANCE_FLOORS = (0.90, 0.80, 0.70)      # "each pick wins at least": what Win ch
 MAX_PICKS = 8
 
 
+MOST_PICKS = 8           # ways with more picks are only tried when fewer cannot reach the odds
+
+
+def _reach(pool, goal, picks):
+    """([{n, prob, odds}] for every number of picks that reaches the total odds, the picks of the way asked for or else of the likeliest one)."""
+    found = {n: got for n, got in target.best_by_legs(pool, goal, MOST_PICKS)}
+    if not found:
+        got = target.best_for_odds(pool, goal)
+        found = {len(got): got} if got else {}
+    ways = [{"n": n, **target.totals(got)} for n, got in sorted(found.items())]
+    if not ways:
+        return [], []
+    return ways, found[picks if picks in found else max(ways, key=lambda w: w["prob"])["n"]]
+
+
+def parlay():
+    """The person writes total odds; the system finds games and bets of any type that reach them with the best chance. The AI may leave a pick out, and then the
+    next best way is found without that game."""
+    con, a = get_db(), request.args
+    sport = a.get("sport") if a.get("sport") in ("fb", "bb") else "both"
+    minp = min(choice.WINS, key=lambda w: abs(w - (num(a, "minp", 60) or 60)))
+    goal, picks = num(a, "odds", None), int(num(a, "picks", 0) or 0)
+    usual = dates.span(usual_days(con, "fb" if sport == "both" else sport))
+    first, last = dates.day(a.get("from")) or usual[0], dates.day(a.get("to")) or usual[1]
+    wrong = "The first date is after the last one." if last < first else "Total odds must be over 1." if a.get("odds") and (not goal or goal <= 1) else None
+    asked, now = bool(goal) and not wrong, now_ms()
+    legs, ways, total, dropped, ai_note, n_games = [], [], None, [], None, 0
+    if asked:
+        goal = min(goal, 10000.0)
+        start, end = dates.window(first, last)
+        pool, bb_of = [], {}
+        for s in (("fb", "bb") if sport == "both" else (sport,)):
+            f = {**choice.parse({}, None, s), "lo": 1.10, "hi": 1000.0, "minp": minp}
+            for g, cands in find(con, s, max(start, now), end, f):
+                n_games += 1
+                good = [c for c in cands if not c["push"] and c["odds"] >= 1.10 and c["prob"] * 100 >= minp and c["cost"] <= bet_types.CEILING]
+                if good:
+                    bb_of[g["event_id"]] = s == "bb"
+                    pool.append(good)
+        for turn in range(3):
+            ways, got = _reach(pool, goal, picks)
+            facts = [_facts(con, c, [c], bb_of[c["event_id"]]) for c in got]
+            verdicts, ai_note = llm.judge(con, facts, "cost", task="slip")
+            out = {e for e, v in verdicts.items() if v["choice"] is None}
+            if not out or turn == 2:
+                break
+            dropped += [c["match"] for c in got if c["event_id"] in out]
+            pool = [p for p in pool if p[0]["event_id"] not in out]
+        outside_on = outside.active(con)
+        for c in sorted(got, key=lambda c: c["start_ms"] or 0):
+            leg = {**_card(c, bb_of[c["event_id"]]), "type_name": bet_types.NAMES.get(c.get("type")), "outside_says": outside.in_words(c.get("outside")) if outside_on else None,
+                   "outside_rank": outside.rank(c)}
+            v = verdicts.get(c["event_id"])
+            if v:
+                leg["ai"] = {"reason": v["reason"], "confidence": v["confidence"], "agrees": v["choice"] is not None, "flag": v["choice"] is None}
+                if v["choice"] is not None:
+                    supervisor.remember_approved(con, [(leg.get("sel"), leg["odds"])])
+            elif llm.active(con):
+                leg["ai"] = {"unreviewed": True, "reason": "", "confidence": "", "agrees": False, "flag": False}
+            legs.append(leg)
+        total = target.totals(got)
+        for s in ("fb", "bb"):
+            record.remember(con, [c for c in got if bb_of[c["event_id"]] == (s == "bb") and c.get("family") in choice.SETTLED], s, now)
+    n_saved = con.execute("SELECT COUNT(*) AS n FROM events WHERE full_at IS NOT NULL AND start_ms>?", (now,)).fetchone()["n"]
+    return render_template("simple/parlay.html", legs=legs, ways=ways, total=total, goal=goal, sport=sport, minp=minp, wins=list(choice.WINS), asked=asked, wrong=wrong, dropped=dropped,
+                           n_games=n_games, n_saved=n_saved, ai_note=ai_note, from_day=dates.show(first.isoformat()), to_day=dates.show(last.isoformat()))
+
+
 @bp.route("/build")
 def build():
+    if today.STRONG:
+        return parlay()
     con = get_db()
     _, mode, days, date_val = _choices(con)
     mode = "safe" if mode in ("value", "cost") else mode          # a slip of several picks is built by chance or by odds

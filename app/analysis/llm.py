@@ -295,7 +295,7 @@ def unfounded(reason, game):
     m = _PROMISE.search(reason or "")
     if m:
         return f'promises something ("{m.group(0)}")'
-    sheet = {k: v for k, v in game.items() if k not in ("id", "kickoff")}
+    sheet = {k: v for k, v in game.items() if k not in ("id", "kickoff", "slot")}
     m = _NEWS.search(reason or "")
     if m and m.group(0).lower() not in json.dumps(sheet, ensure_ascii=False).lower():
         return f'speaks of "{m.group(0)}", which is not on the sheet'
@@ -377,14 +377,14 @@ def _log(con, game, mode, model, v, first=None, task="pick"):
 
 def messages(games, mode, task):
     """What is sent: the instructions, then the sheets. The bet's internal name stays here."""
-    numbered = [{**{k: v for k, v in g.items() if k != "kickoff"},
+    numbered = [{**{k: v for k, v in g.items() if k not in ("kickoff", "slot")},
                  "options": [{"option": n + 1, **{k: v for k, v in o.items() if k != "label"}} for n, o in enumerate(g["options"])]} for g in games]
     return [{"role": "system", "content": system_prompt(task)},
             {"role": "user", "content": json.dumps({"mode": mode, "games": numbered}, ensure_ascii=False, separators=(",", ":"))}]
 
 
 def _key(game, mode, model, task="pick"):
-    raw = json.dumps({"g": {k: v for k, v in game.items() if k != "id"}, "m": mode, "model": model, "agent": _agent_stamp(),
+    raw = json.dumps({"g": {k: v for k, v in game.items() if k not in ("id", "slot")}, "m": mode, "model": model, "agent": _agent_stamp(),
                       "t": task}, sort_keys=True)
     return hashlib.sha256(raw.encode()).hexdigest()
 

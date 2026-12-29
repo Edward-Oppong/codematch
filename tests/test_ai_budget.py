@@ -151,3 +151,78 @@ def test_settings_show_what_was_spent_and_what_it_decided(client, con, monkeypat
     llm.tally(con, "groq", 4000)
     html = client.get("/import/").get_data(as_text=True)
     assert "Groq 2 requests, 4,000 tokens, 2 games decided" in html
+
+
+# ---- the list on screen gets the AI's time (his screenshot, 29 Dec 2026: "15 of 20 done" and no pick) ----
+
+@pytest.fixture
+def quiet(monkeypatch):
+    from app.routes import activity
+    monkeypatch.setattr(activity, "_STATE", {"want": [], "now": None, "id": None, "done": 0, "total": 0, "last": {}, "stop": None})
+    monkeypatch.setattr(activity.threading, "Thread", lambda **k: type("T", (), {"start": lambda self: None})())
+    return activity
+
+
+def _job(sport="fb", end=9 * 86400000, **f):
+    return {"sport": sport, "mode": "cost", "start": 0, "end": end, "f": f}
+
+
+def test_a_new_list_stops_the_old_one_and_jumps_the_queue(app, client, quiet):
+    a, b, bb = _job(minp=60), _job(minp=70), _job("bb")
+    quiet._STATE.update(now=quiet._name(a), id=quiet.job_id(a), done=15, total=20, want=[_job(minp=80), bb])
+    quiet.request_review(app, [b])
+    assert quiet._STATE["stop"] == quiet._name(a) and quiet._STATE["want"] == [b, bb]         # the older football list is not wanted any more
+    s = client.get(f"/review/status?job={quiet.job_id(b)}").get_json()
+    assert s["running"] and s["waiting"] and s["done"] == 0                                   # never the count of another list
+    s = client.get(f"/review/status?job={quiet.job_id(a)}").get_json()
+    assert s["running"] and s["done"] == 15
+    s = client.get("/review/status?job=gone").get_json()
+    assert s["other"] and not s["running"]
+
+
+def test_the_same_list_is_not_stopped_and_other_days_are_another_list(app, quiet):
+    a = _job(minp=60)
+    quiet._STATE.update(now=quiet._name(a), id=quiet.job_id(a))
+    quiet.request_review(app, [_job(minp=60)])
+    assert quiet._STATE["stop"] is None and not quiet._STATE["want"]
+    quiet.request_review(app, [_job(minp=60, end=5 * 86400000)])
+    assert quiet._STATE["stop"] == quiet._name(a)
+
+
+def test_what_was_decided_before_the_stop_is_kept(con, monkeypatch):
+    from app.routes import activity
+    ai = Ai(monkeypatch)
+
+    def progress(done, total):
+        if done >= 3:
+            raise activity.Superseded
+    with pytest.raises(activity.Superseded):
+        review.complete(con, [sheet(i) for i in range(9)], "cost", wait=True, progress=progress)
+    assert ai.groq == [3] and len(review.saved(con, [sheet(i) for i in range(9)], "cost")) == 3
+
+
+def test_a_refresh_of_the_odds_keeps_the_games_and_the_bets(client, con, arsenal, monkeypatch):
+    """His second screenshot: all 20 were done, then it started again with other outputs."""
+    import random
+    import re
+
+    from app.analysis import today
+    from app.sources.sportybet import importer
+    from conftest import future
+    monkeypatch.setattr(today, "STRONG", True)
+    store.save_settings(con, or_key="", groq_key="k", groq_on=True)
+    ai, rnd = Ai(monkeypatch, reason="Fine.", choice=1), random.Random(1)
+
+    def put(move):
+        for i in range(1, 26):
+            g = json.loads(json.dumps({**future(arsenal, 30), "eventId": f"sr:match:{i}", "homeTeamName": f"Alpha{i}", "awayTeamName": f"Beta{i}"}))
+            for o in (o for m in g["markets"] for o in m["outcomes"]):
+                if move and float(o["odds"]) > 1.1:
+                    o["odds"] = f"{float(o['odds']) * (1 + rnd.uniform(-move, move)):.2f}"
+            importer.import_text(con, json.dumps({"bizCode": 10000, "data": g}))
+        html = client.get("/quick?f=1&lo=1.01&hi=10&minp=70").get_data(as_text=True)
+        return dict(re.findall(r'"eventId": "(sr:match:\d+)", "marketId": "(\d+)"', html.replace("&#34;", '"')))
+    first, n = put(0), len(ai.groq)
+    again = put(0.02)
+    assert len(first) == 20 and len(set(again) & set(first)) >= 18 and len(ai.groq) - n <= 1
+    assert sum(first[g] == again.get(g) for g in first) >= 16

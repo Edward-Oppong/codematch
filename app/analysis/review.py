@@ -25,7 +25,7 @@ def _key(con, g, mode, model, task):
 
 
 def _same_key(g, mode, model, task):
-    return f"same:{g['id']}|{mode}|{model}|{task}|{llm._agent_stamp()}"
+    return f"same:{g['id']}|{mode}|{model}|{task}|{llm._agent_stamp()}|{g.get('slot') or ''}"
 
 
 def _still(kept, g):
@@ -35,7 +35,7 @@ def _still(kept, g):
         return None                                       # stats came in: worth a new look
     at = {o.get("label"): i for i, o in enumerate(opts) if o.get("label")}
     if v["choice"] is None:
-        return v if opts and opts[0].get("label") == kept["first"] else None
+        return v
     i = at.get(kept["label"])
     if i is None or not kept["odds"] or abs(opts[i]["odds"] / kept["odds"] - 1) > SAME_ODDS:
         return None
@@ -47,6 +47,20 @@ def _still(kept, g):
         out["second"] = at[kept["second"]]
     if out["reason"] and llm.unfounded(out["reason"], g):
         out["reason"] = MOVED
+    return out
+
+
+def kept_bets(con, ids, mode, slot="", task="pick"):
+    """{game id: {label, odds}} of the bets the AI chose lately, so a page can keep showing them while they stand."""
+    if not ids or not llm.active(con):
+        return {}
+    llm._ensure(con)
+    model, out = llm.config(con)["model"], {}
+    for i in ids:
+        row = con.execute("SELECT body FROM llm_cache WHERE key=? AND saved_at>?", (_same_key({"id": i, "slot": slot}, mode, model, task), time.time() - llm.CACHE_SECONDS)).fetchone()
+        k = json.loads(row["body"]) if row else {}
+        if k.get("label") and k.get("odds"):
+            out[i] = {"label": k["label"], "odds": k["odds"]}
     return out
 
 

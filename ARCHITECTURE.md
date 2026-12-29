@@ -324,3 +324,16 @@ A replay of one page of 20 games against stand ins with Groq's real limit a minu
 4. After a rest only the page left unfinished is taken up again (`review_left`), not every game of both sports.
 5. An OpenRouter model that gives no usable answer twice in a day rests until tomorrow or "Save and test" (`council.GIVE_UP`).
 6. Groq's "could not make valid JSON" error carries the answer; it is read. `llm.tally` counts requests, tokens and decided games, shown in Settings.
+
+## Codes, target odds, and a list that holds still (v65)
+
+1. Codes is one page (`routes/slips.py`). `POST /slips/fetch` asks the Code Hub for the number of codes the person wrote, an even share of total odds under 10, 10 to 100 and over 100
+   (or only the odds he names), or takes pasted codes. In the second round `slips.chosen` keeps that number and asks for their games, 100 at most, the most shared first.
+2. `shared.compare` gives each game in two or more codes: the safest pick any code made, the common ground, the most picked. The last one shows what people like and changes no chance.
+3. `shared.repair` fixes a code: a pick costing over 5 per 100 is swapped inside its game or taken out. "Raise the chance" or "Keep the odds close". Never a swap to the other team.
+4. The older code pages (`codes.index`, hub, fixtures, batch surgeon, review, combo) redirect here in the app (`slips.one_place`). Opening any of these pages asks the AI nothing.
+5. Parlay Builder (`simple.parlay`): total odds in, games and bets of any type out, likeliest way first, with the other numbers of picks beside it. A game the AI leaves out is replaced.
+6. One review a sport. A new list (other filter, days or number) stops the old one between two questions (`activity.Superseded`); decisions made are kept. A page asks for the count
+   of its own list only (`/review/status?job=`).
+7. After a refresh a decided game keeps its place and its bet while the odds moved under 5%, it fits the filter and its best price is not over 2 per 100 dearer than the page's last
+   (`simple._steady`). Decisions are held per filter (`slot`).
