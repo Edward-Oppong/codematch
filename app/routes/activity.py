@@ -62,8 +62,13 @@ def _resume_after_rest(con):
     st = store.settings(con)
     if not st.get("groq_retry_pending") or llm.paused_until(con) or not llm.active(con) or _STATE["now"] or activity.running(con, "groq"):
         return
-    store.save_settings(con, groq_retry_pending=False)
-    review_after_fetch(current_app._get_current_object(), con)
+    job = st.get("review_left")
+    store.save_settings(con, groq_retry_pending=False, review_left=None)
+    if job:                                                      # only the page that was left unfinished, not every game of both sports
+        if current_app.config.get("TESTING"):
+            warm(current_app.config["DB_PATH"], job["sport"], job["mode"], job["start"], job["end"], job["f"])
+        else:
+            request_review(current_app._get_current_object(), [job], again=True)
 
 
 @bp.get("/activity")
@@ -97,6 +102,7 @@ def warm(db_path, sport, mode, start_ms, end_ms, f=None, wait=False, progress=No
         plan, _, facts, verdicts, note = simple.decide(con, sport, mode, games, f, lambda sheets: review.complete(con, sheets, mode, wait=wait, progress=progress))
         left = sum(1 for v in verdicts.values() if v["choice"] is None)
         undecided = len(facts) - len(verdicts)
+        store.save_settings(con, review_left={"sport": sport, "mode": mode, "start": start_ms, "end": end_ms, "f": f} if undecided and llm.paused_until(con) else None)
         activity.finish(con, aid, "error" if undecided else "done",
                         f"{len(verdicts)} of {len(facts)} games decided, {left} left out" + (f". {note}" if note else ""))
         return note if undecided else None

@@ -53,10 +53,10 @@ def test_an_unsure_answer_is_a_decision_the_second_time(con, monkeypatch):
     assert note is None and out["g0"]["choice"] == 0 and out["g0"]["confidence"] == "low" and "system's own pick stays" in out["g0"]["reason"]
 
 
-def test_a_batch_that_was_mostly_passed_on_is_looked_at_again(con, monkeypatch):
+def test_passes_that_stand_on_a_stat_are_believed_the_first_time(con, monkeypatch):
     calls = _groq(monkeypatch, lambda g, size, n: {"choice": None, "reason": "key player out", "confidence": "high"})
     out, note = review.complete(con, _g(3), "value")
-    assert note is None and len(out) == 3 and all(v["choice"] is None for v in out.values()) and len(calls) == 3
+    assert note is None and len(out) == 3 and all(v["choice"] is None for v in out.values()) and len(calls) == 1
 
 
 def test_a_used_up_limit_is_waited_for(con, monkeypatch):

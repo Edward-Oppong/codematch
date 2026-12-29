@@ -60,6 +60,7 @@ happens in your own browser, with your own SportyBet session; the app never cont
   <table class="plain">{% for mdl in models %}<tr><td>{{ mdl.id }}<td class="muted small">{{ mdl.context or '' }}
     <td><form method="post" action="{{ url_for('imports.groq_model') }}" style="display:inline"><input type="hidden" name="model" value="{{ mdl.id }}"><button class="secondary small">Use for review</button></form></tr>{% endfor %}</table>
   {% endif %}
+  <p class="small" id="ai-use">Used today (UTC): Groq {{ ai_use.groq.requests }} request{{ 's' if ai_use.groq.requests != 1 }}{% if ai_use.groq.tokens %}, {{ '{:,}'.format(ai_use.groq.tokens) }} tokens{% endif %}, {{ ai_use.groq.decided }} game{{ 's' if ai_use.groq.decided != 1 }} decided. OpenRouter {{ ai_use.standin.requests }} request{{ 's' if ai_use.standin.requests != 1 }}, {{ ai_use.standin.decided }} decided.</p>
   {% if groq.from_env %}<p class="muted small">A key is set in the GROQ_API_KEY environment variable and is used first.</p>{% endif %}
 </section>
 

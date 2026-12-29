@@ -200,7 +200,7 @@ def test_a_batch_where_groq_leaves_out_most_games_is_not_trusted(app, monkeypatc
              for i in range(3)]
     monkeypatch.setattr(llm, "_call", lambda cfg, m, **kw: json.dumps({"games": [
         {"id": g["id"], "choice": None, "reason": "A warning.", "confidence": "high"} for g in games]}))
-    out, note = llm.judge(con, games, "safe")
+    out, note = llm.judge(con, games, "safe", "slip")
     assert out == {} and "not trusted" in note
 
 
@@ -755,7 +755,8 @@ def test_unreviewed_games_are_reviewed_when_the_rest_is_over(client, app, loaded
     import time
     _save(app, groq_key="test-key", groq_on=True, groq_research=False)
     con = connect(app.config["DB_PATH"])
-    store.save_settings(con, groq_retry_pending=True, groq_pause_until=time.time() + 600)
+    store.save_settings(con, groq_retry_pending=True, groq_pause_until=time.time() + 600,
+                        review_left={"sport": "fb", "mode": "cost", "start": 0, "end": int(time.time() * 1000) + 10**12, "f": None})
     monkeypatch.setattr(llm, "_call", _verdict_all(1, "ok"))
     client.get("/activity")                                            # still resting: nothing starts
     assert client.get("/activity").get_json()["items"] == []

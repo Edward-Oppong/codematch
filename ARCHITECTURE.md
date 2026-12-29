@@ -311,3 +311,16 @@ The app only uses sources it can fetch by itself. None of them can add a pick; t
 3. The picks page reads only bets near the filters (`bet_types.load(near=...)`), looks up moved odds only for the games it shows, and works out the wording of a bet once.
    Measured on 200 full games: 1.8 s a page before, 0.6 s after, 481 MB before, 173 MB after.
 4. The AI's own time is Groq's free limit, 8,000 tokens a minute. Nothing in the app can shorten that; picks appear batch by batch.
+
+## The free limits are spent on decisions (v64)
+
+A replay of one page of 20 games against stand ins with Groq's real limit a minute (every fourth answer quoting a wrong number): v63 decided 14 games with 3 Groq and
+14 OpenRouter requests, or 4 games with 6 and 12 when the OpenRouter models could not follow the format. v64 decides all 20 with 7 and 0.
+
+1. Groq's limit a minute is sat out. The stand in is asked only when Groq is out for over 3 minutes (`review.STAND_IN_AFTER`) or does not work, and once a review.
+2. An answer the checker refuses is settled at once (`llm.settle`) and kept, never asked again. A wrong number: the AI's choice stands, without its reason. News, a promise or
+   too dear: the system's first pick stays. In a check of a slip or a code a refused answer still approves nothing.
+3. A decision holds after a refresh while the same bet is on the list, its odds moved under 5%, no stats came in and the outside price did not turn bad (`review._still`).
+4. After a rest only the page left unfinished is taken up again (`review_left`), not every game of both sports.
+5. An OpenRouter model that gives no usable answer twice in a day rests until tomorrow or "Save and test" (`council.GIVE_UP`).
+6. Groq's "could not make valid JSON" error carries the answer; it is read. `llm.tally` counts requests, tokens and decided games, shown in Settings.
