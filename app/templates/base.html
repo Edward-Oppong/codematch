@@ -91,7 +91,7 @@
     {% block body %}{% endblock %}
     <div class="floating-dock" id="cm-floating-dock" role="region" aria-label="Selected Picks">
       <div class="dock-stats"><span><b>0</b> picks</span></div>
-      <button type="button" class="dock-action" id="cm-dock-submit">⚡ Make Booking Code</button>
+      <button type="button" class="dock-action" id="cm-dock-submit">Make booking code</button>
       <button type="button" class="dock-clear" id="cm-dock-clear">Clear</button>
     </div>
     </main>
@@ -151,6 +151,7 @@
       el.textContent = new Date(+el.dataset.ms).toLocaleString("en-GB", o).replace(",", "");
     });
   }
+  document.addEventListener("cm-times", paint);
   tz.addEventListener("change", () => { mode = tz.value; try { localStorage.setItem("cm-tz", mode); } catch (e) {} paint(); });
   paint();
 
@@ -217,7 +218,7 @@
       const activeForm = document.querySelector("form.picker:has(input[name=sel]:checked)") || document.querySelector("form.picker");
       if (activeForm) {
         const btn = activeForm.querySelector("[data-cm-queue]");
-        if (btn) btn.click();
+        if (btn) { btn.click(); if (btn.hidden) btn.closest(".fetch").scrollIntoView({ block: "center", behavior: "smooth" }); }
       }
     });
   }
@@ -271,6 +272,13 @@
     if (c) c.textContent = q ? n + " matching" : "";
   }));
 
+  document.addEventListener("click", async ev => {
+    const b = ev.target.closest("[data-copy]"); if (!b) return;
+    try { await navigator.clipboard.writeText(b.dataset.copy); }
+    catch (e) { const i = document.body.appendChild(document.createElement("input")); i.value = b.dataset.copy; i.select(); document.execCommand("copy"); i.remove(); }
+    b.textContent = "Copied"; setTimeout(() => { b.textContent = "Copy"; }, 1600);
+  });
+
   // "Fetch with the CodeMatch button": queue the fetch here, open SportyBet, then watch for the result.
   // A button carries its fetch list (data-cm-job), or asks a URL to build one from its form (data-cm-queue).
   const esc = t => t.replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
@@ -283,8 +291,10 @@
       ? fetch(btn.dataset.cmQueue, { method: "POST", body: new FormData(btn.form) })
       : fetch("{{ url_for('bridge.queue') }}", { method: "POST", headers: { "content-type": "application/json" },
           body: JSON.stringify({ label: btn.dataset.label, requests: JSON.parse(btn.dataset.cmJob) }) });
-    const tab = window.open("about:blank", "cm-sportybet");        // opened now, while the click still counts
+    let quiet = !!window.cmListening;          // a CodeMatch button is waiting on an open SportyBet tab: it does this by itself
+    let tab = quiet ? null : window.open("about:blank", "cm-sportybet");        // opened now, while the click still counts
     btn.disabled = true;
+    out.innerHTML = "<span class='cm-busy'>Checking…</span>";
     let job;
     try {
       const r = await queue;
@@ -296,13 +306,18 @@
       btn.disabled = false;
       return;
     }
+    if (quiet) {
+      try { quiet = !!(await (await fetch("{{ url_for('bridge.status') }}?job=" + job.id)).json()).listening; } catch (e) { quiet = false; }
+      if (!quiet) tab = window.open("about:blank", "cm-sportybet");
+    }
     const tabBlocked = !tab || tab.closed || typeof tab.closed === "undefined";
     const targetUrl = job.url || btn.dataset.cmUrl || "https://www.sportybet.com/gh/";
     if (tab && !tabBlocked) {
       try { tab.location = targetUrl; } catch (e) {}
     }
     const renderWaiting = (sec) => {
-      let hint = "";
+      if (quiet && sec < 8) { out.innerHTML = "<div class='cm-callout quiet'>" + (job.notes || []).map(esc).concat("Sending it to your open SportyBet tab…").join("<br>") + "</div>"; return; }
+      let hint = quiet ? "<div style='margin-top:6px'>The open SportyBet tab is not answering.</div>" : "";
       if (sec >= 10) {
         hint = `<div style="margin-top:6px; padding-top:6px; border-top:1px dashed var(--rule); color:var(--med); font-size:12px;">
           <b>Still waiting?</b> Make sure to click <b>CodeMatch</b> in your bookmarks bar on the SportyBet tab. If Chrome asked to access your local network, click <b>Allow</b>.
@@ -312,10 +327,10 @@
       const weighed = (job.notes || []).length ? `<div style="margin-bottom:6px;color:var(--med);font-size:12px;">${(job.notes || []).map(esc).join("<br>")}</div>` : "";
       out.innerHTML = `${weighed}<div class="cm-callout" style="margin-top:8px; padding:10px 14px; background:var(--surface); border:1px solid var(--accent); border-radius:var(--r-md); font-size:13px; line-height:1.5;">
         <div style="font-weight:700; color:var(--accent); font-size:14px; margin-bottom:4px;">Now on the SportyBet tab</div>
-        ${tabBlocked ? `<div>Your browser blocked the new tab. <a href="${targetUrl}" target="cm-sportybet" style="font-weight:700; color:var(--accent);">Open SportyBet here</a></div>` : ""}
+        ${quiet ? `<div><a href="${targetUrl}" target="cm-sportybet" style="font-weight:700; color:var(--accent);">Open SportyBet again</a></div>` : tabBlocked ? `<div>Your browser blocked the new tab. <a href="${targetUrl}" target="cm-sportybet" style="font-weight:700; color:var(--accent);">Open SportyBet here</a></div>` : ""}
         ${job.need_pass ? "<div>Click <b>CodeMatch</b> in your bookmarks bar. It opens the stats by itself, then fetches everything.</div>"
                         : "<div>Click <b>CodeMatch</b> in your bookmarks bar.</div>"}
-        <div>Then come back here. This page moves on by itself.</div>
+        <div>Then come back here and leave that tab open: after this click, everything you press here runs by itself.</div>
         ${hint}
       </div>`;
     };
@@ -335,12 +350,12 @@
       } else if (s.status === "fetching") {
         const srTxt = s.sr_total ? ` (+ ${s.sr_received || 0}/${s.sr_total} stats)` : "";
         out.innerHTML = `<div style="margin-top:8px; padding:10px 14px; background:var(--surface); border:1px solid var(--accent); border-radius:var(--r-md); font-weight:600; color:var(--accent);">
-          ⏳ Fetching: ${s.received} of ${s.total} items${srTxt} received...
+          <span class="cm-busy">Fetching: ${s.received} of ${s.total} in${srTxt}</span>
         </div>`;
       }
       if (s.status === "done" && s.skipped && !s.check_html) {        // no stats pass: the next click on a Statistics tab gets them
         btn.disabled = false;
-        out.innerHTML = "<span class='msg err' role='alert' style='display:block'><b>" + (s.picks_url ? "The markets are in, but the stats did not come." : "The stats did not come.") + "</b> " + (s.old_button ? "The bookmark you clicked is an old one. <a href='{{ url_for('imports.index') }}#button'>Get the new button in Settings</a>, delete the old one, then fetch again. " : "") + "On SportyBet, open a match, click the small <b>chart icon</b> beside its name (<b>Stats</b> on the phone site), wait for the stats to show, then click <b>CodeMatch</b> again. This page is still watching." + (s.picks_url ? " No game gives a pick until its stats are in." : "") + "</span>";
+        out.innerHTML = "<span class='msg err' role='alert' style='display:block'><b>" + (s.picks_url ? "The markets are in, but the stats did not come." : "The stats did not come.") + "</b> " + (s.old_button ? "The bookmark you clicked is an old one. <a href='{{ url_for('imports.index') }}#button'>Get the new button in Settings</a>, delete the old one, then fetch again. " : "") + "On SportyBet, open a match, click the small <b>chart icon</b> beside its name (<b>Stats</b> on the phone site), wait for the stats to show, then click <b>CodeMatch</b> again. This page is still watching." + "</span>";
         if (Date.now() - started < 15 * 60 * 1000) setTimeout(tick, 2000);
         return;
       }
@@ -349,9 +364,10 @@
         const list = (s.msgs || []).slice(-6).map(m => "<li class='" + (m[0] ? "" : "bad") + "'>" + esc(m[1]) + "</li>").join("");
         if (s.check_html) { out.innerHTML = s.check_html; return; }       // a code was made: show what moved
         if (s.empty) {
-          out.innerHTML = "<span class='msg' role='alert' style='display:block'><b>Sportradar has no stats for the games you ticked.</b> Tick other games, or open \"A game has no stats?\" on Value Singles and let the AI look them up. <a href='" + location.pathname + "?step=2'>Show the list again</a></span>";
+          out.innerHTML = "<span class='msg' role='alert' style='display:block'><b>Sportradar has no stats for the games you ticked.</b> Their picks come from the odds. <a href='" + location.pathname + "?step=2'>Show the list again</a></span>";
           return;
         }
+        if (s.nothing) { out.innerHTML = "<span class='msg err' role='alert' style='display:block'>" + (s.msgs || []).filter(m => !m[0]).slice(-1).map(m => esc(m[1])).join("") + "</span>"; return; }
         if (s.redirect_to) {
           out.innerHTML = "<div style='margin-top:8px; padding:10px 14px; background:var(--surface); border:1px solid var(--accent); border-radius:var(--r-md); font-weight:600; color:var(--accent);'>✅ " + esc(s.summary) + " Moving on…</div>";
           setTimeout(() => { location.href = s.redirect_to; }, 1200);

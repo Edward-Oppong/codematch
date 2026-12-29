@@ -198,7 +198,7 @@ def test_restructured_quant_ui_surfaces(client, app, arsenal):
     # 1. The picks page has its filters and each card its break-even (the internal workflow bar is no longer shown)
     s_html = client.get("/quick?minp=1&lo=1.01&hi=50").get_data(as_text=True)
     assert 'class="quant-pipeline"' not in s_html
-    assert 'id="pick-filters"' in s_html and "More options" in s_html
+    assert 'id="pick-filters"' in s_html and "Wins at least" in s_html
     assert "Cost per 100" in s_html
 
     # 2. Match lab shows Section 02 Shin vs Proportional vs Power normalization table

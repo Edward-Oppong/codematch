@@ -39,15 +39,15 @@ def _tick(client, *eids):
 
 
 def test_the_open_step_follows_where_you_are(client, app, arsenal):
-    assert _open(client.get("/quick").get_data(as_text=True)) == ["Get the games"]
+    assert _open(client.get("/quick").get_data(as_text=True)) == ["Your leagues"]
     con = _con(app)
     _game(con, arsenal, 30)
     html = client.get("/quick").get_data(as_text=True)
-    assert _open(html) == ["Choose your leagues"] and "Waiting for stats: 1 game" in html
+    assert _open(html) == ["Your leagues"] and "Waiting for stats: 1 game" in html
     _seed_sportradar_stats(con)
     html = client.get("/quick?days=3&mode=value").get_data(as_text=True)
     assert _open(html) == ["Your picks"] and "Stats in for 1 of 1" in html
-    assert _open(client.get("/quick?step=1").get_data(as_text=True)) == ["Get the games"]
+    assert _open(client.get("/quick?step=1").get_data(as_text=True)) == ["Your leagues"]
 
 
 def test_leagues_are_listed_and_nothing_is_ticked_for_you(client, app, arsenal):
@@ -117,7 +117,7 @@ def test_many_games_are_capped_at_thirty_ticks(client, app, arsenal):
 
 def test_basketball_has_the_same_steps(client):
     html = client.get("/quick?sport=bb").get_data(as_text=True)
-    assert _open(html) == ["Get the games"] and "/basketball/#get-leagues" in html
+    assert _open(html) == ["Your leagues"] and "every basketball game" in html
 
 
 def test_games_without_any_stats_are_named_not_left_hanging(client, app):

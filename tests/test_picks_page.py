@@ -104,12 +104,12 @@ def test_the_likeliest_set_reaches_the_total_odds(client, con, arsenal):
 
 
 def test_filters_are_remembered_per_sport_and_can_be_cleared(client, con):
+    kept = lambda sport: choice.saved(store.settings(con), sport) or {}
     client.get("/quick?f=1&zone=medium&dir=no_unders&days=7")
-    html = client.get("/quick").get_data(as_text=True)
-    assert 'value="medium" selected' in html and 'value="no_unders" selected' in html and 'value="7" selected' in html
-    assert 'value="medium" selected' not in client.get("/quick?sport=bb").get_data(as_text=True)
+    client.get("/quick")
+    assert (kept("fb")["zone"], kept("fb")["dir"], kept("fb")["days"]) == ("medium", "no_unders", "7") and not kept("bb").get("zone")
     client.get("/quick?f=1&days=3")
-    assert 'value="medium" selected' not in client.get("/quick").get_data(as_text=True)
+    assert not kept("fb")["zone"]
 
 
 def test_nonsense_filters_do_no_harm(client, con):

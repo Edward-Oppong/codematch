@@ -824,7 +824,7 @@ def test_league_window_leaves_out_leagues_with_no_game_soon(app, loaded):
 
 def test_buttons_for_leagues_soon_show(client, loaded):
     assert "Fetch only leagues with games in the next 2 days" in client.get("/leagues/").get_data(as_text=True)
-    assert "Get all upcoming games" in client.get("/quick").get_data(as_text=True)      # the calendar took its place here
+    assert "List the games again" in client.get("/quick").get_data(as_text=True)        # the calendar took its place here
 
 
 # ---- empty Sportradar answers are "no data", not "could not parse" (real shapes from Data health) ----

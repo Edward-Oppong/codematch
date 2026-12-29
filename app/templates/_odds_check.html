@@ -1,6 +1,10 @@
 {# Shown under a "Make a SportyBet booking code" button once the code is made: the picks' odds when the code was
    built and just before it was made. #}
 <div class="odds-check">
+{% if not c.code and c.dropped and not c.rows %}
+<p><b class="bad">No code was made, because no pick is left.</b></p>
+<ul class="cm-msgs">{% for d in c.dropped %}<li class="bad"><b>{{ d.match }}:</b> {{ d.label }} was left out, because {{ d.why }}.</li>{% endfor %}</ul>
+{% else %}
 {% if not c.code %}
 <p><b class="bad">SportyBet didn't make the code.</b>
 {% if c.problems %}Its answer:</p>
@@ -10,12 +14,14 @@ has more picks than SportyBet allows. Untick the picks it names (or the earliest
 {% elif c.failed %}The request failed in the browser before SportyBet answered ({{ c.failed }} of {{ c.n_requests }} requests failed).
 Check that you're logged in on SportyBet and try again.</p>
 {% else %}SportyBet answered, but not with a code the app recognises.</p>{% endif %}
-<p>{% elif c.codes|length > 1 %}<p><b>Codes {{ c.codes|join(', ') }}</b>{% if c.codes|length < c.n_make %}
+<p>{% elif c.codes|length > 1 %}{% for x in c.codes %}<p class="made-code"><b>Code {{ x }}</b> <button type="button" class="small" data-copy="{{ x }}">Copy</button> <a class="btn small" href="{{ c.links[x] }}" target="_blank" rel="noopener">Open it on SportyBet</a></p>{% endfor %}<p>{{ c.codes|length }} codes made{% if c.codes|length < c.n_make %}
 <span class="bad">(SportyBet made {{ c.codes|length }} of the {{ c.n_make }} codes asked for; its answers are listed below)</span>{% endif %}.
-{% else %}<p><b>Code {{ c.code }}</b>{% if c.n_make > 1 %} <span class="bad">(only 1 of the {{ c.n_make }} codes asked for was made)</span>{% endif %}. {% endif %}
+{% else %}<p class="made-code"><b>Code {{ c.code }}</b> <button type="button" class="small" data-copy="{{ c.code }}">Copy</button> <a class="btn small" href="{{ c.links[c.code] }}" target="_blank" rel="noopener">Open it on SportyBet</a></p><p>{% if c.n_make > 1 %} <span class="bad">Only 1 of the {{ c.n_make }} codes asked for was made.</span>{% endif %} {% endif %}
+{% if c.swaps or c.dropped %}</p><ul class="cm-msgs">{% for s in c.swaps %}<li><b>{{ s.match }}:</b> {% if s.same %}kept {{ s.to }} at {{ '%.2f'|format(s.odds) }}. Its odds had moved, and it is still the best bet of this game{% else %}{{ s.from }} was swapped for <b>{{ s.to }}</b> at {{ '%.2f'|format(s.odds) }}, because {{ s.why }}{% endif %}.{% if not s.seen %} Not reviewed by the AI.{% endif %}</li>{% endfor %}
+{% for d in c.dropped %}<li class="bad"><b>{{ d.match }}:</b> {{ d.label }} was left out, because {{ d.why }}.</li>{% endfor %}</ul><p>{% endif %}
 {% if c.gone %}<span class="bad">{{ c.gone }} pick{{ 's are' if c.gone != 1 else ' is' }} no longer on offer</span>, so SportyBet may
 have left {{ 'them' if c.gone != 1 else 'it' }} out. {% endif %}
-{% if c.moved %}{{ c.moved }} pick{{ 's' if c.moved != 1 }} moved since you built it.{% elif not c.gone and not c.unchecked %}No odds moved since you built it.{% endif %}
+{% if c.moved %}{{ c.moved }} pick{{ 's' if c.moved != 1 }} moved since you built it.{% elif not c.gone and not c.unchecked %}The odds were checked just before the code was made.{% endif %}
 {% if c.unchecked %}{{ c.unchecked }} game{{ 's' if c.unchecked != 1 }} couldn't be fetched again, so {{ 'their' if c.unchecked != 1 else 'its' }} odds weren't checked.{% endif %}
 Check {{ 'each code' if c.codes|length > 1 else 'the code' }} on SportyBet before you decide.</p>
 {% if c.code and c.problems %}<ul class="cm-msgs">{% for m in c.problems %}<li class="bad">{{ m }}</li>{% endfor %}</ul>{% endif %}
@@ -29,5 +35,6 @@ chance {{ c.prob_then|pct(1) }} → {{ c.prob_now|pct(1) }} on SportyBet's numbe
 <td data-label="Chance" class="num">{% if r.prob_now is not none and r.prob_then is not none %}{{ r.prob_then|pct(1) }} → {{ r.prob_now|pct(1) }}{% else %}-{% endif %}
 </tr>{% endfor %}</table></div>
 <p class="muted">Higher odds on the same pick mean SportyBet now rates it less likely, not that it's better value.</p>
+{% endif %}
 {% endif %}
 </div>

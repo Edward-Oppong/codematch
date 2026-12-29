@@ -259,3 +259,17 @@ Groq's free plan for `openai/gpt-oss-120b` allows 8,000 tokens a minute, so a re
 Groq has retired is replaced by its successor (`llm.RETIRED`).
 
 A database saved by an older version gets the tables that came later when it is opened (`db._add_missing`, `tests/test_older_data.py`).
+
+## One click a session, and odds checked before the code (v60)
+1. `simple._setup` shows a card on Value Singles until the bookmark has worked once and a Groq key is saved or put off.
+2. The ticked leagues and their days are kept in the setting `my_leagues`. `POST /bridge/my-leagues` is a fetch in two rounds: the calendar, then every game
+   of those leagues. `POST /bridge/done` answers with the requests of the second round (`_next_round`), so the button goes on by itself.
+3. The button (v10) stays on the SportyBet tab. It asks `GET /bridge/wait`, held open 10 seconds because Chrome slows timers in a hidden tab, not answers. A waiting
+   fetch is only offered there; `POST /bridge/take` takes it, so a tab that was just closed loses nothing. `listening()` tells the page whether a new tab is needed.
+   Stats need a pass, or the open tab to be on a match page.
+4. A booking code is a fetch in two rounds as well (`_code_round`). The games are fetched again first. Odds that moved up to 5% go on. A bigger move, or a bet that is
+   gone, is replaced by the game's next best bet that wins at most 10 points less often (`SWAP_CHANCE`), chosen by the AI. With none, the pick is left out. The
+   page says what was swapped or left out. An old bookmark knows one round only: its codes are made at once and checked after, as before.
+5. Each code made is kept with its picks (`made_code:<code>`), for the results line of part 3.
+6. The picks page has one odds range and "Wins at least" (`choice.simple`); filters saved by older versions no longer count. While the AI works the page reads
+   itself again and shows each batch, with the ticks kept. There is one code button, in the bar at the bottom.

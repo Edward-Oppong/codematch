@@ -337,7 +337,7 @@ def test_sr_singles_signal_bounded():
 
 
 def test_bookmarklet_v4_and_sidebar_links(tmp_path):
-    assert snippets.BUTTON_VERSION == "9"
+    assert snippets.BUTTON_VERSION == "10"
     bm = snippets.BOOKMARKLET
     assert "lmt.fn.sportradar.com" in bm
     assert "season_livetable" in bm
