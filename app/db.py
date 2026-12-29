@@ -2,6 +2,8 @@
 import json
 import os
 import sqlite3
+import time
+import zlib
 import threading
 
 from flask import current_app, g
@@ -337,12 +339,42 @@ def _add_missing(con, have):
         con.commit()
 
 
+def pack(text):
+    """A game's file as SportyBet sent it is about 1.7 MB of text. Squeezed it is a tenth of that, and every page that walks past it is quicker."""
+    return zlib.compress(text.encode("utf-8"), 1)
+
+
+def unpack(body):
+    """The text of a kept file, squeezed or (saved by a version before v63) as it is."""
+    return zlib.decompress(body).decode("utf-8") if isinstance(body, bytes) else body
+
+
+def squeeze(path, part=10):
+    """Squeeze the files kept by an older version, a few at a time, so nothing else waits. Returns how many."""
+    con, n = connect(path), 0
+    try:
+        ids = [r["event_id"] for r in con.execute("SELECT event_id FROM events WHERE typeof(body)='text'")]
+        for i in range(0, len(ids), part):
+            con.execute("BEGIN IMMEDIATE")
+            for e in ids[i:i + part]:
+                r = con.execute("SELECT body FROM events WHERE event_id=? AND typeof(body)='text'", (e,)).fetchone()
+                if r:
+                    con.execute("UPDATE events SET body=? WHERE event_id=?", (pack(r["body"]), e))
+                    n += 1
+            con.commit()
+            time.sleep(0.05)
+    finally:
+        con.close()
+    return n
+
+
 def connect(path):
     folder = os.path.dirname(path)
     if folder:
         os.makedirs(folder, exist_ok=True)
     con = sqlite3.connect(path, timeout=30.0)
     con.row_factory = sqlite3.Row
+    con.create_function("unpack", 1, unpack)
     try:
         con.execute("PRAGMA journal_mode = WAL")
         con.execute("PRAGMA busy_timeout = 30000")

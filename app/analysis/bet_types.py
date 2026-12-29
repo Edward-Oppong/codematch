@@ -106,8 +106,11 @@ def remember(con, ev, rows):
     con.executemany("INSERT INTO type_log VALUES(?,?,?,?,?,?,?,?,?)", [(ev["eventId"], t, r[2], r[4], r[5], r[8], r[9], r[11], int(time.time())) for t, r in best.items()])
 
 
-def load(con, ids):
-    """{event id: [bet]} of the kept bets. A game saved by an older version gets its bets the first time it is asked for."""
+def load(con, ids, near=None):
+    """{event id: [bet]} of the kept bets. A game saved by an older version gets its bets the first time it is asked for.
+    near: {"lo", "hi", "minp"} leaves out bets that cannot pass those filters, whatever an outside price says about their chance."""
+    from . import outside
+    extra, args = ("", []) if not near else (" AND odds>=? AND odds<=? AND prob>=?", [near["lo"] - 1e-6, near["hi"] + 1e-6, near["minp"] / 100 - outside.WRONG_GAME - 0.01])
     have = {r["event_id"] for r in con.execute("SELECT DISTINCT event_id FROM type_bets")}
     todo = [e for e in ids if e not in have]
     for e in todo:
@@ -120,7 +123,7 @@ def load(con, ids):
     out = {e: [] for e in ids}
     for i in range(0, len(ids), 400):
         part = ids[i:i + 400]
-        for r in con.execute(f"SELECT * FROM type_bets WHERE type<>'' AND event_id IN ({','.join('?' * len(part))})", part):
+        for r in con.execute(f"SELECT * FROM type_bets WHERE type<>'' AND event_id IN ({','.join('?' * len(part))}){extra}", [*part, *args]):
             out[r["event_id"]].append({**dict(r), "raw": bool(r["raw"])})
     return out
 

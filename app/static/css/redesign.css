@@ -213,3 +213,5 @@ section.day { width: 100%; margin: 0; }
 .pick .outside.r2 { color: var(--accent); }
 .keys .k { display: inline-block; width: 5px; height: 14px; border-radius: 3px; vertical-align: -2px; margin: 0 4px 0 0; background: var(--low); }
 .keys .k.y { background: var(--orange); margin-left: 10px; }
+.lg-chip .new { margin-left: 4px; padding: 1px 6px; border-radius: 6px; background: var(--low-bg); color: var(--low); font-size: 11px; }
+#flow-games [hidden] { display: none !important; }

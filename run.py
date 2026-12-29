@@ -48,6 +48,8 @@ if __name__ == "__main__":
         from app.routes.bridge import start_clean
         try:
             start_clean(app.config["DB_PATH"])      # no fetch from the last run carries on
+            from app.db import squeeze
+            threading.Thread(target=squeeze, args=(app.config["DB_PATH"],), daemon=True).start()      # games saved by an older version take ten times the space
         except Exception as e:                      # never a reason not to start; the Reset fetch button does the same
             print(f"Couldn't clear the last run's fetch ({type(e).__name__}). Press Reset fetch in the app.")
     try:

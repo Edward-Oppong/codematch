@@ -90,7 +90,8 @@ def _candidate(g, eid, label, v):
 def games(con, sport, start_ms, end_ms, families=None, tids=None, mids=None, types=False):
     """[(game row, [every bet that can be priced, cheapest first])] for games that have not started and whose own page, with every
     market, was fetched. mids: only these kinds of market, any kind SportyBet has, player markets too. types: the best bets of every type of
-    bet (bet_types.py), each marked with its type."""
+    bet (bet_types.py), each marked with its type; {"lo", "hi", "minp"} instead of True reads only bets near those filters. How far odds moved
+    ("move") is filled in later for the few games a page shows (simple.decide)."""
     from . import reasoning, today
     is_bb = sport == "bb"
     sport_id = "sr:sport:2" if is_bb else "sr:sport:1"
@@ -109,9 +110,9 @@ def games(con, sport, start_ms, end_ms, families=None, tids=None, mids=None, typ
     else:
         families = families or (["lines", "totals"] if is_bb else ["goals"])
     from . import bet_types
-    typed = bet_types.load(con, ids) if types and not mids else None
+    typed = bet_types.load(con, ids, types if isinstance(types, dict) else None) if types and not mids else None
     priced = store.load_picks(con, ids, list(families)) if ids and typed is None else {}
-    steam, now, out = store.steam_map(con, ids), int(time.time() * 1000), []
+    now, out = int(time.time() * 1000), []
     for g in rows:
         eid, held, cands = g["event_id"], {}, []
         options = {label: v for label, v in (priced.get(eid) or {}).items() if not mids or str(v.get("mid")) in mids}
@@ -128,7 +129,7 @@ def games(con, sport, start_ms, end_ms, families=None, tids=None, mids=None, typ
                 held[why] = held.get(why, 0) + 1
                 continue
             c = _candidate(g, eid, label, v)
-            c["move"], c["type"] = steam.get((eid, label)), v.get("type")
+            c["move"], c["type"] = None, v.get("type")
             cands.append(c)
         cands.sort(key=lambda c: (c["cost"], -c["prob"]))
         state = today.stats_state(con, g)[0]

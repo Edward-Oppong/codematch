@@ -825,7 +825,7 @@ def test_league_window_leaves_out_leagues_with_no_game_soon(app, loaded):
 
 def test_buttons_for_leagues_soon_show(client, loaded):
     assert "Fetch only leagues with games in the next 2 days" in client.get("/leagues/").get_data(as_text=True)
-    assert "List the games again" in client.get("/quick").get_data(as_text=True)        # the calendar took its place here
+    assert 'id="get-list"' in client.get("/quick").get_data(as_text=True)        # the calendar took its place here
 
 
 # ---- empty Sportradar answers are "no data", not "could not parse" (real shapes from Data health) ----
@@ -915,8 +915,7 @@ def test_waiting_card_and_games_page_have_tick_boxes(client, loaded):
 @pytest.mark.stats_required
 def test_today_waiting_card_lets_you_tick_leagues(client, loaded):
     html = client.get("/quick?days=3").get_data(as_text=True)
-    assert "Waiting for stats" in html
-    assert 'name="tid"' in html and "/bridge/fetch-leagues" in html
+    assert "Waiting for stats" in html and 'data-cm-queue="/bridge/calendar"' in html
 
 
 def test_fetch_soon_names_the_next_game_when_none_are_close(client, app, loaded):

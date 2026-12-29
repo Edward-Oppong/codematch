@@ -274,7 +274,8 @@ def test_dates_leagues_and_empty_days_are_checked(client, con):
     assert "no games left" in fetch(client, ["sr:tournament:17"], now + 9 * DAY).get_json()["error"]
     assert fetch(client, ["sr:tournament:17"], now, now + 6 * DAY).get_json()["n"] == 1
     assert fetch(client, ["sr:tournament:17"], now, now + 30 * DAY).get_json()["n"] == 2
-    assert (bridge.my_leagues(con, "fb")["tids"], bridge.my_leagues(con, "fb")["days"]) == (["sr:tournament:17"], 31)
+    a, z = bridge.usual_span(con, "fb")
+    assert (z - a).days == 30                                   # the days are kept, the leagues are not
     assert "date=" in bridge._job(con)["redirect_to"] and ".." in bridge._job(con)["redirect_to"]
 
 

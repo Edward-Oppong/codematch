@@ -1,4 +1,4 @@
-"""The workflow agreed on 29 Dec 2026: set up once, leagues remembered, one bookmark click a session, odds checked before a code is made."""
+"""The workflow agreed on 29 Dec 2026: set up once, a fresh list of leagues, one bookmark click a session, odds checked before a code is made."""
 import datetime
 import json
 import re
@@ -88,50 +88,83 @@ def test_the_setup_form_only_answers_this_app(client):
     assert client.post("/setup", data={"groq_key": "x"}, headers={"Origin": "https://evil.example"}).status_code == 403
 
 
-# ---- leagues are remembered ----
+# ---- the league list is fetched fresh, never remembered (Eddie, 29 Dec 2026: new tournaments come up) ----
 
-def test_ticked_leagues_are_remembered_and_one_press_does_it_all(client, con, arsenal, button):
-    ev = future(arsenal, 30)
-    calendar(con, listed(ev, 1))
-    r = client.post("/bridge/fetch-leagues", data={"sport": "fb", "tid": [PL], **_days(ev["estimateStartTime"])}, headers=HERE).get_json()
-    assert bridge.my_leagues(con, "fb")["tids"] == [PL] and r["id"]
-    r = client.post("/bridge/my-leagues", data={"sport": "fb", **_days(ev["estimateStartTime"])}, headers=HERE).get_json()
+CUP = "sr:tournament:900"
+
+
+def _list(client, button, ev, *more):
+    """Press Get today's leagues and let the button answer: the Premier League, and more leagues."""
+    r = client.post("/bridge/calendar", data={"sport": "fb"}, headers=HERE).get_json()
     j = button.click()
-    assert len(j["requests"]) == 1 and "pcUpcomingEvents" in j["requests"][0]["url"] and j["want_stats"]
-    button.send(r["id"], _cal(ev, [1, 2]))
-    add = button.done(r["id"])["add"]                                        # the second round: the games, one of them new since last time
-    assert [re.search(r"(\d+)$", q["url"]).group(1) for q in add] == ["1", "2"]
-    assert button.status(r["id"])["status"] == "fetching"
-    for i, home in ((1, "Arsenal"), (2, "Chelsea")):
-        button.send(r["id"], {"bizCode": 10000, "data": {**game(ev, i), "homeTeamName": home}})
-    end = button.done(r["id"])
-    s = button.status(r["id"])
-    assert "add" not in end and "2 games in" in end["summary"] and s["status"] == "done" and "step=3" in s["redirect_to"] and "date=" in s["redirect_to"]
+    assert len(j["requests"]) == 1 and "pcUpcomingEvents" in j["requests"][0]["url"]
+    obj = _cal(ev, [1])
+    for n, (tid, name) in enumerate(more, 50):
+        obj["data"]["tournaments"].append({"id": tid, "name": name, "categoryName": "International", "events": [listed(ev, n, league=tid)]})
+    obj["data"]["totalNum"] = 1 + len(more)
+    button.send(r["id"], obj)
+    button.done(r["id"])
+    return client.get("/quick?step=2").get_data(as_text=True)
+
+
+def test_the_list_comes_first_then_the_picks(client, con, arsenal, button):
+    ev = future(arsenal, 30)
     html = client.get("/quick").get_data(as_text=True)
-    assert "Change leagues" in html and html.count('<article class="pick') == 2
-
-
-def test_leagues_without_a_game_say_so(client, con, arsenal, button):
-    store.save_settings(con, my_leagues={"fb": {"tids": ["sr:tournament:99"], "days": 1}})
-    ev = future(arsenal, 30)
-    r = client.post("/bridge/my-leagues", data={"sport": "fb", **_days()}, headers=HERE).get_json()
+    assert "Get today&#39;s leagues" in html or "Get today's leagues" in html
+    assert 'name="tid"' not in html
+    html = _list(client, button, ev)
+    assert f'value="{PL}"' in html and 'id="get-ticked"' in html
+    r = client.post("/bridge/fetch-leagues", data={"sport": "fb", "tid": [PL], **_days(ev["estimateStartTime"])}, headers=HERE).get_json()
     button.click()
-    button.send(r["id"], _cal(ev, [1]))
-    assert "add" not in button.done(r["id"])
-    s = button.status(r["id"])
-    assert s["nothing"] and "no games left" in s["msgs"][-1][1]
+    button.send(r["id"], {"bizCode": 10000, "data": game(ev, 1)})
+    assert "1 game in" in button.done(r["id"])["summary"] and "step=3" in button.status(r["id"])["redirect_to"]
+    html = client.get("/quick").get_data(as_text=True)
+    assert html.count('<article class="pick') == 1
+    assert not re.search(r'name="tid"[^>]*checked', html)                                    # no league is ticked for him
+    assert "my_leagues" not in store.settings(con)
 
 
-def test_a_league_resting_on_these_days_is_not_forgotten(client, con, arsenal):
+def test_the_list_opens_a_match_page_so_one_click_is_enough(client, con, arsenal, button):
+    first = client.post("/bridge/calendar", data={"sport": "fb"}, headers=HERE).get_json()
+    assert not first.get("url")                                                             # nothing known yet: the ordinary page
+    _list(client, button, future(arsenal, 30))
+    con.execute("DELETE FROM blobs WHERE key='sr_token'")
+    con.commit()
+    r = client.post("/bridge/calendar", data={"sport": "fb"}, headers=HERE).get_json()
+    assert "sr:match:1" in r["url"] and r["need_pass"]
+    assert button.click()["want_stats"]
+
+
+def test_an_old_list_must_be_fetched_again(client, con, arsenal, button):
     ev = future(arsenal, 30)
-    calendar(con, listed(ev, 1))
-    store.save_settings(con, my_leagues={"fb": {"tids": ["sr:tournament:7"], "days": 3}})
-    client.post("/bridge/fetch-leagues", data={"sport": "fb", "tid": [PL], **_days(ev["estimateStartTime"])}, headers=HERE)
-    assert bridge.my_leagues(con, "fb")["tids"] == [PL, "sr:tournament:7"]
+    assert 'name="tid"' in _list(client, button, ev)
+    con.execute("UPDATE fixtures SET seen_at=seen_at-3700")
+    meta = store.get_blob(con, "calendar:sr:sport:1")[0]
+    store.put_blob(con, "calendar:sr:sport:1", "meta", {**meta, "started": meta["started"] - 3700})
+    con.commit()
+    html = client.get("/quick").get_data(as_text=True)
+    assert 'name="tid"' not in html and "Get today" in html
 
 
-def test_no_leagues_yet(client):
-    assert client.post("/bridge/my-leagues", data={"sport": "fb", **_days()}, headers=HERE).status_code == 400
+def test_a_new_tournament_is_shown_and_marked(client, con, arsenal, button):
+    ev = future(arsenal, 30)
+    assert 'class="new"' not in _list(client, button, ev)                                     # the first list: nothing to compare with
+    con.execute("UPDATE fixtures SET seen_at=seen_at-10")
+    old = store.get_blob(con, "leagues_seen:sr:sport:1")[0]
+    store.put_blob(con, "leagues_seen:sr:sport:1", "meta", {**old, "started": 1})
+    con.commit()
+    html = _list(client, button, ev, (CUP, "New Cup"))
+    chip = lambda tid: re.search(r'<label class="lg-chip"(?:(?!</label>).)*value="' + tid + r'"(?:(?!</label>).)*</label>', html, re.S).group(0)
+    assert 'class="new"' in chip(CUP) and 'class="new"' not in chip(PL)
+    from app import fixtures
+    fixtures.finish(con, "sr:sport:1")                                                         # the same list again changes nothing
+    assert fixtures.new_leagues(con, "sr:sport:1") == {CUP}
+
+
+def test_remembered_leagues_of_an_older_version_are_not_used(client, con, arsenal, button):
+    store.save_settings(con, my_leagues={"fb": {"tids": [PL], "days": 1}})
+    assert "checked" not in "".join(re.findall(r'<input type="checkbox" name="tid"[^>]*>', _list(client, button, future(arsenal, 30))))
+    assert client.post("/bridge/my-leagues", data={"sport": "fb", **_days()}, headers=HERE).status_code == 404
 
 
 # ---- one click a session ----
@@ -262,15 +295,11 @@ def test_the_ai_chooses_the_swap_and_strict_review_holds(client, con, arsenal, b
     assert "add" not in button.done(j) and "could not check another bet" in button.status(j)["check_html"]
 
 
-def test_an_old_bookmark_still_makes_codes_but_not_two_round_fetches(client, con, arsenal):
+def test_an_old_bookmark_still_makes_codes(client, con, arsenal):
     old = Button(client, con, v="9")
     ev = _ready(con, arsenal, 1)
     client.post("/codes/make", data={"sel": [json.dumps(_sel(ev, 1))]})
     assert [("orders/share" in q["url"]) for q in old.click()["requests"]] == [False, True]
-    store.save_settings(con, my_leagues={"fb": {"tids": [PL], "days": 1}})
-    client.post("/bridge/my-leagues", data={"sport": "fb", **_days()}, headers=HERE)
-    got = old.click()
-    assert got["requests"] == [] and "old one" in got["message"]
 
 
 # ---- one odds range, nothing hidden ----
@@ -304,7 +333,7 @@ def test_a_bet_can_be_asked_to_win_often(client, con, arsenal):
 
 def test_the_days_of_the_last_fetch_are_shown_until_they_are_over(client, con):
     day = lambda n: datetime.datetime.now(datetime.timezone.utc).date() + datetime.timedelta(days=n)
-    keep = lambda a, z: store.save_settings(con, my_leagues={"fb": {"tids": [PL], "days": (z - a).days + 1, "from": a.isoformat(), "to": z.isoformat()}})
+    keep = lambda a, z: store.save_settings(con, last_days={"fb": {"from": a.isoformat(), "to": z.isoformat()}})
     keep(day(2), day(3))
     assert bridge.usual_span(con, "fb") == (day(2), day(3))
     keep(day(-1), day(1))
