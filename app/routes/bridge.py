@@ -510,7 +510,7 @@ SWAP_CHANCE = 0.10        # a bet that takes the place of a ticked one wins at m
 def _next_best(con, r, taken):
     """The bet that takes the place of a pick whose odds moved a lot or that is gone: the AI chooses it from the game's best priced bets, as on the page.
     Returns (candidate or None, why there is none or None, reviewed)."""
-    from ..analysis import choice, llm, ranking, review
+    from ..analysis import bet_types, choice, llm, ranking, review
     from . import simple
     eid = r["sel"]["eventId"]
     if eid in taken:
@@ -519,11 +519,12 @@ def _next_best(con, r, taken):
     if not ev or not ev["start_ms"]:
         return None, "the game is not saved here", True
     sport = "bb" if ev["sport_id"] == "sr:sport:2" else "fb"
-    own = r.get("family") in choice.FAMILIES[sport]              # a bet from the Markets page is replaced inside its own market
-    f = choice.parse({}, choice.saved(store.settings(con), sport), sport) if own else {**choice.DEFAULTS, **choice.MARKET_DEFAULTS}
-    rows = ranking.games(con, sport, ev["start_ms"], ev["start_ms"] + 1, families=choice.FAMILIES[sport], mids=None if own else [str(r["sel"]["marketId"])])
+    f = {**choice.DEFAULTS, **choice.MARKET_DEFAULTS}
+    mine = bet_types.of_market(con, eid, r["sel"]["marketId"])
+    rows = ranking.games(con, sport, ev["start_ms"], ev["start_ms"] + 1, types=True)
     floor = (r["prob"] or 0) - SWAP_CHANCE                       # never a clearly riskier bet than the one that was ticked
     rows = [(g, [c for c in cands if c["prob"] >= floor]) for g, cands in rows if g["event_id"] == eid]
+    rows = [(g, [c for c in cands if c["type"] == mine] or cands) for g, cands in rows]        # the same type of bet when there is one
     plan, _ = ranking.plan(rows, "cost", {**f, "goal": None, "show": 1})
     if not plan:
         return None, "this game has no other bet that is about as likely to win", True

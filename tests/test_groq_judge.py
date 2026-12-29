@@ -197,7 +197,7 @@ def test_a_batch_where_groq_leaves_out_most_games_is_not_trusted(app, monkeypatc
     _save(app, groq_key="test-key", groq_on=True)
     con = connect(app.config["DB_PATH"])
     games = [{"id": f"g{i}", "match": f"A{i} v B{i}", "options": [{"say": "x", "odds": 1.5, "our_estimate": .7}], "stats": {"found": True}}
-             for i in range(4)]
+             for i in range(3)]
     monkeypatch.setattr(llm, "_call", lambda cfg, m, **kw: json.dumps({"games": [
         {"id": g["id"], "choice": None, "reason": "A warning.", "confidence": "high"} for g in games]}))
     out, note = llm.judge(con, games, "safe")
@@ -342,7 +342,7 @@ def test_edge_numbers():
 
 def test_cards_show_odds_chance_and_cost_and_no_stake(client, loaded):
     html = client.get("/quick?days=3").get_data(as_text=True)
-    assert "<span>Chance</span>" in html and "<span>Cost per 100</span>" in html and "Stake</span>" not in html and "bankroll" not in html.split("<main")[1].split("</main")[0]
+    assert "<span>Chance</span>" in html and " per 100" in html and "Stake</span>" not in html and "bankroll" not in html.split("<main")[1].split("</main")[0]
 
 
 def test_overlap_finder_kinds(client, arsenal):

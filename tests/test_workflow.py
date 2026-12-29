@@ -279,7 +279,7 @@ def test_filters_saved_by_an_older_version_hide_nothing(client, con, arsenal):
     _ready(con, arsenal, 1)
     store.save_settings(con, picks_filters={"fb": {"fam": "corners", "zone": "high", "minp": 95, "dir": "over", "tid": ["x"], "goal": 900, "lo": 1.2, "hi": 10}}, rank_order="pays")
     html = client.get("/quick").get_data(as_text=True)
-    assert html.count('<article class="pick') == 1 and "cheapest first" in html and 'name="fam"' not in html and 'name="days"' not in html
+    assert html.count('<article class="pick') == 1 and "the likeliest to win first" in html and 'name="fam"' not in html and 'name="days"' not in html
 
 
 def test_long_odds_can_be_asked_for(client, con, arsenal):

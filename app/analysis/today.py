@@ -63,7 +63,7 @@ def one_of_each_bet(cands):
     return list(best.values())
 
 
-def games_with_candidates(con, sport, start_ms, end_ms, cal_adj=None, limit=80, families=None, tids=None, mids=None):
+def games_with_candidates(con, sport, start_ms, end_ms, cal_adj=None, limit=80, families=None, tids=None, mids=None, types=False):
     """[(game row, [candidate, ...])] for games that haven't started. Picks the engine marks AVOID or CAUTION are
     left out. 'prob' is SportyBet's own chance; the engine's adjusted figure is kept as 'adjusted'.
 
@@ -71,7 +71,7 @@ def games_with_candidates(con, sport, start_ms, end_ms, cal_adj=None, limit=80, 
     of this function is the older way, which the tests of single layers still use."""
     if STRONG:
         from . import ranking
-        return ranking.games(con, sport, start_ms, end_ms, families, tids, mids)
+        return ranking.games(con, sport, start_ms, end_ms, families, tids, mids, types)
     is_bb = sport == "bb"
     sport_id = "sr:sport:2" if is_bb else "sr:sport:1"
     imported = {l["tournament_id"] for l in store.imported_leagues(con, sport_id=sport_id)}

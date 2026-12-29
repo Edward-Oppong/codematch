@@ -199,7 +199,7 @@ def test_restructured_quant_ui_surfaces(client, app, arsenal):
     s_html = client.get("/quick?minp=1&lo=1.01&hi=50").get_data(as_text=True)
     assert 'class="quant-pipeline"' not in s_html
     assert 'id="pick-filters"' in s_html and "Wins at least" in s_html
-    assert "Cost per 100" in s_html
+    assert " per 100" in s_html
 
     # 2. Match lab shows Section 02 Shin vs Proportional vs Power normalization table
     g_html = client.get(f"/games/{ev['eventId']}").get_data(as_text=True)

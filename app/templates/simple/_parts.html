@@ -14,9 +14,9 @@
   <header><b>{{ c.match }}</b><span class="muted small">{{ c.start_ms|kickoff }}</span></header>
   <p class="say">{{ c.say }}</p>
   <div class="pick-strip">
-    <div><span>Odds</span><b>{{ '%.2f'|format(c.odds) }}</b></div>
     <div><span>Chance</span><b>{{ c.prob|pct }}</b></div>
-    {% if c.cost is defined and c.cost is not none %}<div><span>Cost per 100</span><b>{{ '%.1f'|format([c.cost, 0]|max) }}</b></div>{% endif %}
+    <div><span>Odds</span><b>{{ '%.2f'|format(c.odds) }}</b></div>
+    {% if c.type_name %}<div><span>Type of bet</span><b>{{ c.type_name }}</b></div>{% endif %}
   </div>
   <p class="line">Wins <b>{{ c.in_ten }}</b>{% if c.push %} · stake back {{ in_ten(c.push) }}{% endif %}{% if c.nostats %} · <span class="muted">odds only, no team stats</span>{% endif %}
     {% if c.move and c.move <= -1 %}<span class="muted" title="Odds have fallen since first seen"> · ▼ {{ '%.0f'|format(-c.move) }}%</span>
@@ -26,7 +26,7 @@
   {% if c.ai %}<p class="ai{{ ' flag' if c.ai.flag }}"><b>{{ 'Not reviewed by the AI' if c.ai.unreviewed else ('The AI would leave it out' if c.ai.flag else ('The AI agrees' if c.ai.agrees else 'Chosen by the AI')) }}</b>{% if c.ai.was %} (the system's first pick was {{ c.ai.was }}){% endif %}{% if c.ai.reason %}: {{ c.ai.reason }}{% endif %}{% if c.ai.by and c.ai.by != 'Groq' %} <span class="muted small">Decided by the stand in, {{ c.ai.by }}.</span>{% endif %}</p>{% endif %}
   {% if c.why %}<p class="why">Why: {{ c.why|join('. ') }}</p>{% endif %}
   {% if c.watch %}<p class="watch">Watch out: {{ c.watch|join('. ') }}</p>{% endif %}
-  <p class="muted small">SportyBet's name for it: {{ c.label }}</p>
+  <p class="muted small">SportyBet's name for it: {{ c.label }}{% if c.cost is defined and c.cost is not none %} · cost {{ '%.1f'|format([c.cost, 0]|max) }} per 100{% endif %}</p>
   </div>
 </article>
 {% endmacro %}

@@ -51,11 +51,12 @@ def market_name(m):
 def _raw_label(m, o):
     """A name for a bet the app has no wording for, from SportyBet's own words. A player's market carries his name in desc."""
     spec, name = m.get("specifier") or "", market_name(m)
-    if "player=" in spec and m.get("desc"):
+    filled = bool(m.get("desc") and ("player=" in spec or re.search(r"\b[xX](th)?\b|competitor[12]", name, re.I)))
+    if filled:                                          # "Competitor1 to lead by x" is written out in full there: "LA Clippers to lead by 12"
         name = m["desc"].strip()
     out = str(o.get("desc") or "").strip()
     line = re.search(r"(?:total|hcp|goalnr|cornernr|pointnr|quarternr|mapnr|minute|from|to)=([^|]+)", spec)
-    if line and "player=" not in spec and line.group(1) not in out and "variant" not in spec:
+    if line and not filled and line.group(1) not in out and "variant" not in spec:
         name = f"{name} ({line.group(1)})"
     return f"{name.replace(': ', ' ')}: {out}"
 
@@ -86,9 +87,10 @@ def _candidate(g, eid, label, v):
             "sel": {"eventId": eid, "marketId": v.get("mid"), "specifier": v.get("spec") or "", "outcomeId": v.get("oid")}}
 
 
-def games(con, sport, start_ms, end_ms, families=None, tids=None, mids=None):
+def games(con, sport, start_ms, end_ms, families=None, tids=None, mids=None, types=False):
     """[(game row, [every bet that can be priced, cheapest first])] for games that have not started and whose own page, with every
-    market, was fetched. mids: only these kinds of market, any kind SportyBet has, player markets too."""
+    market, was fetched. mids: only these kinds of market, any kind SportyBet has, player markets too. types: the best bets of every type of
+    bet (bet_types.py), each marked with its type."""
     from . import reasoning, today
     is_bb = sport == "bb"
     sport_id = "sr:sport:2" if is_bb else "sr:sport:1"
@@ -106,7 +108,9 @@ def games(con, sport, start_ms, end_ms, families=None, tids=None, mids=None):
         families = basketball.FAMILIES if is_bb else markets.FAMILIES
     else:
         families = families or (["lines", "totals"] if is_bb else ["goals"])
-    priced = store.load_picks(con, ids, list(families)) if ids else {}
+    from . import bet_types
+    typed = bet_types.load(con, ids) if types and not mids else None
+    priced = store.load_picks(con, ids, list(families)) if ids and typed is None else {}
     steam, now, out = store.steam_map(con, ids), int(time.time() * 1000), []
     for g in rows:
         eid, held, cands = g["event_id"], {}, []
@@ -115,7 +119,7 @@ def games(con, sport, start_ms, end_ms, families=None, tids=None, mids=None):
             known = {(str(v.get("mid")), v.get("spec") or "", str(v.get("oid"))) for v in options.values()}
             ev = (store.get_event(con, eid) or ({},))[0]
             options.update({v["label"]: v for k, v in raw_options(ev, mids).items() if k not in known and v["label"] not in options})
-        for label, v in options.items():
+        for label, v in [(v["label"], v) for v in typed[eid]] if typed is not None else options.items():
             if v.get("cond") or not v.get("ret") or v.get("prob") is None:
                 continue
             why = gate.check({"odds": v["odds"], "prob": v["prob"], "push": v.get("push_prob"), "start_ms": g.get("start_ms")}, now,
@@ -124,7 +128,7 @@ def games(con, sport, start_ms, end_ms, families=None, tids=None, mids=None):
                 held[why] = held.get(why, 0) + 1
                 continue
             c = _candidate(g, eid, label, v)
-            c["move"] = steam.get((eid, label))
+            c["move"], c["type"] = steam.get((eid, label)), v.get("type")
             cands.append(c)
         cands.sort(key=lambda c: (c["cost"], -c["prob"]))
         state = today.stats_state(con, g)[0]
@@ -158,6 +162,24 @@ def shortlist(inside, mode="cost", k=K):
     return out[:k]
 
 
+DEARER = 2.0            # a bet that costs this much more per 100 than the game's cheapest needs a reason from the sheet (llm._trust_rules)
+
+
+def one_of_each_type(inside):
+    """The best priced bet of every type of bet in a game, cheapest first: what the AI chooses from. With fewer than three types, other bets
+    close to the cheapest fill the list. A type that is too dear (bet_types.CEILING) sits out, unless the whole game is."""
+    from . import bet_types
+    out, seen = [], set()
+    inside = [c for c in inside if c["cost"] <= bet_types.CEILING] or inside
+    for c in sorted(inside, key=lambda c: (c["cost"], -c["prob"])):
+        if c["type"] not in seen:
+            seen.add(c["type"])
+            out.append(c)
+    if len(out) < 3:
+        out += [c for c in shortlist(inside) if all(c["label"] != o["label"] for o in out)][:3 - len(out)]
+    return sorted(out, key=lambda c: (c["cost"], -c["prob"]))
+
+
 def plan(rows, mode, f):
     """([(game, bets)], games left over): the best priced games first. With total odds asked for, the likeliest set of bets that reaches
     them leads; at the same total odds the likeliest set is also the cheapest."""
@@ -172,6 +194,8 @@ def plan(rows, mode, f):
         want = aim.get(g["event_id"])
         if want:
             o = [want] + [c for c in shortlist(x, mode) if c is not want and c["odds"] >= want["odds"] * 0.98 and c["prob"] >= want["prob"] - 0.03][:K - 1]
+        elif x and x[0].get("type"):
+            o = one_of_each_type(x)
         else:
             o = shortlist(x, mode)
         if o:
@@ -199,6 +223,8 @@ def save_kinds(con, ev, saved_at):
     guide.save_rules(con, ev)
     con.execute("DELETE FROM market_kinds WHERE event_id=?", (ev["eventId"],))
     con.executemany("INSERT INTO market_kinds VALUES(?,?,?,?,?,?)", [(ev["eventId"], mid, *kinds[mid], best[mid][1], saved_at) for mid in best])
+    from . import bet_types
+    bet_types.save(con, ev, saved_at)
 
 
 def _ensure_kinds(con, ids):
