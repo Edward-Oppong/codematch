@@ -9,7 +9,7 @@ from flask import Blueprint, current_app, render_template, request, send_file
 
 from .. import store
 from ..db import get_db
-from ..analysis import council, features, llm
+from ..analysis import council, features, llm, outside
 from ..sources.sportybet import importer, snippets
 
 bp = Blueprint("imports", __name__, url_prefix="/import")
@@ -26,7 +26,7 @@ def _page(msgs=(), models=None, or_list=None):
     cc = council.config(con)
     cncl = {"saved": bool(cc["key"]), "tail": cc["key"][-4:], "models": cc["models"], "on": cc["on"], "from_env": cc["from_env"],
             "left": council.left_today(con), "cap": council.DAILY_CAP}
-    return render_template("imports/index.html", msgs=msgs, groq=groq, council=cncl, or_list=or_list, health=health, directory_snippet=snippets.directory_snippet(),
+    return render_template("imports/index.html", msgs=msgs, groq=groq, council=cncl, odds=_odds_state(con), or_list=or_list, health=health, directory_snippet=snippets.directory_snippet(),
                            bb_directory_snippet=snippets.basketball_directory_snippet(),
                            counts=store.counts(con), undo=_undo_time(), models=models, bookmarklet=snippets.bookmarklet(request.host_url, key(con)),
                            bridge_pinned=is_key_pinned(), samples=store.unread_samples(con), need_stats=bool(store.settings(con).get("stats_first")),
@@ -48,6 +48,23 @@ def index():
         if not msgs:
             msgs = [(False, "Nothing to import: choose a file or paste a response.")]
     return _page(msgs)
+
+
+def _odds_state(con):
+    c = outside.config(con)
+    return {"saved": bool(c["key"]), "tail": c["key"][-4:], "left": c["left"], "from_env": c["from_env"], "cap": outside.DAY_CAP, "cost": outside.COST}
+
+
+@bp.post("/outside")
+def outside_save():
+    """The Odds API key: saved in this app's own settings, tested with a request that costs no credits, never shown again."""
+    con, key_ = get_db(), (request.form.get("odds_key") or "").strip()
+    if request.form.get("forget"):
+        store.save_settings(con, odds_key="", odds_left=None)
+        return _page([(True, "The Odds API key was removed.")])
+    if key_:
+        store.save_settings(con, odds_key=key_, odds_left=None)
+    return _page([outside.test_connection(con)])
 
 
 def _groq_store():

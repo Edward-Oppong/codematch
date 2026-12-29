@@ -44,6 +44,11 @@ CREATE TABLE IF NOT EXISTS type_bets(event_id TEXT, type TEXT, label TEXT, famil
     oid TEXT, odesc TEXT, raw INTEGER, mkt_at INTEGER, saved_at INTEGER);
 CREATE INDEX IF NOT EXISTS type_bets_ev ON type_bets(event_id);
 CREATE TABLE IF NOT EXISTS type_log(event_id TEXT, type TEXT, label TEXT, odds REAL, prob REAL, mid TEXT, spec TEXT, odesc TEXT, ts INTEGER, PRIMARY KEY(event_id, type));
+CREATE TABLE IF NOT EXISTS outside_odds(event_id TEXT, market TEXT, line REAL, side TEXT, chance REAL, odds REAL, source TEXT, at INTEGER, PRIMARY KEY(event_id, market, line, side));
+CREATE TABLE IF NOT EXISTS outside_gap(event_id TEXT, league TEXT, type TEXT, label TEXT, odds REAL, gap REAL, at INTEGER, PRIMARY KEY(event_id, label));
+CREATE TABLE IF NOT EXISTS match_counts(event_id TEXT PRIMARY KEY, hc INTEGER, ac INTEGER, hy INTEGER, ay INTEGER, hr INTEGER, ar INTEGER, at INTEGER);
+CREATE TABLE IF NOT EXISTS season_goals(season_id TEXT, match_id INTEGER, at INTEGER, team_id INTEGER, player TEXT, said TEXT, minute INTEGER, own INTEGER, pen INTEGER);
+CREATE INDEX IF NOT EXISTS season_goals_team ON season_goals(team_id, at);
 CREATE TABLE IF NOT EXISTS market_rules(sport TEXT, mid TEXT, rule TEXT, PRIMARY KEY(sport, mid));
 CREATE TABLE IF NOT EXISTS season_strength(season_id TEXT, team_id INTEGER, rating REAL, games INTEGER, fetched_at INTEGER, PRIMARY KEY(season_id, team_id));
 CREATE TABLE IF NOT EXISTS made_codes(code TEXT PRIMARY KEY, made_at INTEGER);

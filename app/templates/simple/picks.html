@@ -69,7 +69,8 @@
 {% endif %}
 <section class="card flow{{ ' now' if step == 3 or markets_page }}" id="picks">
   <h3><span class="n">2</span> Your picks</h3>
-  {% if cards %}<p class="small" id="checked-line"><b>{{ n_checked }} game{{ 's' if n_checked != 1 }} checked.</b> {{ cards|length }} pick{{ 's' if cards|length != 1 }} below, the likeliest to win first. <span class="muted">Each game shows one bet, chosen from its best priced bet of every type.</span></p>{% endif %}
+  {% if cards %}<p class="small" id="checked-line"><b>{{ n_checked }} game{{ 's' if n_checked != 1 }} checked.</b> {{ cards|length }} pick{{ 's' if cards|length != 1 }} below, the likeliest to win first. <span class="muted">Each game shows one bet, chosen from its best priced bet of every type.</span>{% if outside_on %} {{ backed }} of them {{ 'are' if backed != 1 else 'is' }} paid about as well as other bookmakers say is fair, and {{ 'those come' if backed != 1 else 'that one comes' }} first.{% endif %}</p>
+  {% if not outside_on and not markets_page %}<p class="small muted">Want every pick checked against other bookmakers? Add a free key from the-odds-api.com in <a href="{{ url_for('imports.index') }}#outside">Settings</a>.</p>{% endif %}{% endif %}
   {% if unstatted %}<form class="fetch" id="missing-stats" onsubmit="return false">{% for e in unstatted %}<input type="hidden" name="eid" value="{{ e }}">{% endfor %}
     <span class="small muted">{{ unstatted|length }} of these picks come{{ 's' if unstatted|length == 1 }} from the odds only.</span>
     <button type="button" class="secondary small" data-cm-queue="{{ url_for('bridge.stats_games') }}" data-label="Team stats">Get their team stats</button>
@@ -85,7 +86,8 @@
 
   <div id="pick-wait">
   {% if cards and not ai_on %}<p class="small muted">The AI is off, so these are the system's own picks. Add a Groq key in <a href="{{ url_for('imports.index') }}#groq">Settings</a> to have it decide.</p>
-  {% elif cards %}<p class="small muted">Every pick below was decided by the AI, from the best bet of every type in its game: <b>{{ summary.agreed }}</b> kept, <b>{{ summary.swapped }}</b> changed{% if summary.left_out %}, <b>{{ summary.left_out }}</b> left out{% endif %}.</p>{% endif %}
+  {% elif cards %}<p class="small muted">Every pick below was decided by the AI, from the best bet of every type in its game: <b>{{ summary.agreed }}</b> kept, <b>{{ summary.swapped }}</b> changed{% if summary.left_out %}, <b>{{ summary.left_out }}</b> left out{% endif %}.</p>
+  <p class="small muted keys"><i class="k g"></i> Green side: the AI agrees with the system's first pick. <i class="k y"></i> Yellow side: the AI chose another bet in that game. It is no warning.</p>{% endif %}
   {% if undecided %}
   <section class="msg{{ ' err' if not reviewing }}" id="undecided"{% if reviewing %} data-review="{{ url_for('activity.review_status') }}"{% endif %}>
     {% if reviewing %}<b>The AI is looking at {{ undecided|length }} more game{{ 's' if undecided|length != 1 }}.</b> <span id="review-count" aria-live="polite"></span> Each one appears below as soon as it is decided.

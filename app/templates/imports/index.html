@@ -63,6 +63,19 @@ happens in your own browser, with your own SportyBet session; the app never cont
   {% if groq.from_env %}<p class="muted small">A key is set in the GROQ_API_KEY environment variable and is used first.</p>{% endif %}
 </section>
 
+<section class="card" id="outside">
+  <h2>Other bookmakers: The Odds API</h2>
+  <p class="muted">Checks what SportyBet pays against Pinnacle, the sharpest bookmaker, or the average of others. In our test on 48,018 past football games, bets on who wins that paid
+  over 5% less than that gave back about 90 of every 100, and those that paid about the same gave back about 100: break even, not a profit. A free key is at the-odds-api.com: 500 credits a month.
+  One league costs {{ odds.cost }} credits, so CodeMatch uses about {{ odds.cap }} a day and asks for a league at most once in 6 hours.</p>
+  <form method="post" action="{{ url_for('imports.outside_save') }}" class="stack">
+    <label>The Odds API key <input type="password" name="odds_key" autocomplete="off" placeholder="{{ 'saved, ends ' + odds.tail if odds.saved else 'paste your key' }}"></label>
+    {% if odds.left is not none and odds.saved %}<p class="muted small">Credits left this month: {{ odds.left }}.</p>{% endif %}
+    {% if odds.from_env %}<p class="muted small">A key is set in the ODDS_API_KEY environment variable and is used first.</p>{% endif %}
+    <p><button>Save and test</button>{% if odds.saved and not odds.from_env %} <button name="forget" value="1" class="secondary">Remove the key</button>{% endif %}</p>
+  </form>
+</section>
+
 <section class="card" id="council">
   <h2>Stand in: OpenRouter</h2>
   <p class="muted">One AI decides every game: Groq. When Groq is at its free limit or does not answer, the first OpenRouter model below decides instead,

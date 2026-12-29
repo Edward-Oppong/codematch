@@ -286,3 +286,26 @@ Cheapest first over all bets gave the same bet in every game, because SportyBet 
 5. `type_log` keeps one bet of each type for every fetched game, shown or not. `record.by_type` settles them on My results. A final score settles who wins, goals,
    halves and points; the other types wait until their own results are fetched. This is the history a model of our own could learn from later.
 Requests hold 3 games now (`llm.BATCH`), because the sheet of a game grew to about 1,100 tokens.
+
+## Outside prices and our own facts (v62)
+
+The app only uses sources it can fetch by itself. None of them can add a pick; they change what is known about a bet.
+
+| Source | Code | What it gives |
+|---|---|---|
+| The Odds API (free key, Settings or `ODDS_API_KEY`) | `analysis/outside.py` | what other bookmakers say a bet is worth |
+| football-data.co.uk (no key) | `analysis/counts.py` | corners and cards of finished games, 18 European divisions |
+| SportyBet's stats service (already used) | `analysis/goal_log.py` | who scored and when, half time and final scores |
+| SportyBet's calendar (already fetched) | `goal_log.next_game` | a next match within four days |
+
+1. `bridge.done` calls `outside.fetch` before the AI reviews. One request a league: who wins, totals, handicap, 3 credits. A league is kept 6 hours, about 18 credits
+   go in a day, and 10 are always left. A failure is told on the Activity panel and stops nothing.
+2. The bookmaker's cut is taken out of Pinnacle's odds (power method), else out of at least 4 others, averaged. A game must match on both teams and the
+   kick-off within 90 minutes. Prices older than 12 hours, or more than 15 points away from SportyBet's own chance, are not used.
+3. `outside.apply` runs in `ranking.games`, so every page sees the same chance and cost. Within a type of bet, one the outside price backs (2% too little at most)
+   goes first, then bets without an outside price, then those that pay too little. The pages sort the same way.
+4. Covered: 1X2, double chance, draw no bet, half and whole goal totals, half and whole Asian handicaps; basketball winner, total and handicap. Everything
+   else says "No outside price for this bet."
+5. The backtest behind it: 48,018 games, 1X2 only. Bets over 5% below the outside price gave back about 90 per 100, bets about level gave back about 100. No profit was proven.
+6. `outside_gap` keeps how SportyBet pays by league and type, shown on My results.
+7. Corner bets settle from `match_counts`. Card bets with a red card in the game stay open, because the rules count it as one or two.

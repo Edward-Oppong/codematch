@@ -8,7 +8,7 @@ import datetime
 import functools
 import json
 
-from . import features, strength
+from . import features, goal_log, strength
 
 
 def _r(x, n=1):
@@ -96,6 +96,11 @@ def build(con, home, away, sport_id, event_id=None, want=(), start_ms=None):
             d["second_game_in_two_days"] = True
         names = [str(m.get("name") or m.get("player") or m)[:40] if isinstance(m, dict) else str(m)[:40] for m in ((intel.get("missing_stars") or {}).get(side) or [])][:4]
         d["not_in_the_named_lineup"] = names
+        if not bb and "players" in want and t.get("team_id"):
+            d["scorers"] = goal_log.scorers(con, t["team_id"], t.get("top_scorers"))
+        after = goal_log.next_game(con, home if side == "home" else away, start_ms, sport_id)
+        if after:
+            d["next_game"] = f"{after['competition']}, in {after['in_days']} day{'s' if after['in_days'] != 1 else ''}"
         d = _keep(d)
         out[side] = d
         for k, name in (("last_results_newest_last", "recent results"), ("table", "league table"), ("strength", "strength")):

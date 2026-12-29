@@ -12,7 +12,7 @@ Groq is layer 8 and decides last. The code in `app/analysis/llm.py` is the safet
 - A new output that shows or builds picks must pass through `analysis/supervisor.py`. A new route that makes booking codes must call `supervisor.vet_selections`.
 - Groq may only choose among options the engine already priced and gated. Do not give it a way to add a pick or change a number.
 - Anything unreviewed is shown as "Not reviewed", never as approved.
-- No outside reference odds source. The user ruled that out.
+- Outside odds are allowed since 29 Dec 2026 (`analysis/outside.py`, The Odds API). FBref and other sites that forbid it are not scraped.
 - Honest limits over polish: if a layer is starved of data (no stats, no results), say so on the page and in the reply.
 
 ## Writing style for the user

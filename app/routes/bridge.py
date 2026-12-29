@@ -1320,6 +1320,15 @@ def done():
     if j and stats_skipped(j):                  # keep them, so one click on a match's Statistics tab gets them all
         store.put_blob(con, "sr_pending", "meta", {"urls": list(j.get("sr_queued") or [])[:MAX_STATS_QUEUE], "ts": int(time.time()),
                                                 "job": j["id"], "redirect_to": j.get("redirect_to")})
+    if j.get("span") and j.get("price_first"):          # before the AI: the outside price is part of what it reads
+        from ..analysis import outside
+        try:
+            said = outside.fetch(con, j.get("sport") or "fb", *j["span"])
+        except Exception:
+            current_app.logger.exception("The outside price check failed")
+            said = "The outside price check stopped on a fault."
+        if said:
+            j = _update_job(con, job_id, lambda x: x.update(outside=said))[0] or j
     from ..analysis import today as today_rules
     stats_in = j.get("sr_received", 0) > 0 or not today_rules.needs_stats(con)
     if not made_codes(j) and (j.get("received") or j.get("sr_received")) and stats_in:   # games with their stats, then the review
@@ -1353,6 +1362,8 @@ def _league_summary(j):
         out += f". Stats asked for the {fair} best priced" if fair != 1 else ". Stats asked for the best priced one"
     if j.get("sr_received"):
         out += f". {j['sr_received']} stats answers saved"
+    if j.get("outside"):
+        out += ". " + j["outside"].rstrip(".")
     return out + "." + (" " + (OLD_BUTTON if j.get("old_button") else STATS_SKIPPED) if stats_skipped(j) else "")
 
 
