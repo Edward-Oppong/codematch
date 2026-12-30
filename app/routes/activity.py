@@ -188,11 +188,14 @@ def why_undecided(job):
 @bp.get("/review/status")
 def review_status():
     con, ask = get_db(), request.args.get("job")
-    mine = not ask or _STATE["now"] is not None and _STATE.get("id") == ask
-    queued = bool(ask) and any(job_id(j) == ask for j in list(_STATE["want"]))
-    busy = _STATE["now"] is not None
-    return jsonify(running=busy and mine or queued, waiting=queued and not mine, other=busy and not mine and not queued, done=_STATE["done"] if mine else 0,
-                   total=_STATE["total"] if mine else 0, paused_until=int(llm.paused_until(con)) or None)
+    with _LOCK:                                              # one look at it all, so a list between queued and started never reads as gone
+        now, own, want = _STATE["now"], _STATE.get("id"), [job_id(j) for j in _STATE["want"]]
+        done, total = _STATE["done"], _STATE["total"]
+    busy = now is not None or bool(want)
+    mine = not ask or now is not None and own == ask
+    queued = bool(ask) and ask in want
+    return jsonify(running=busy and mine or queued, waiting=queued and not mine, other=busy and not mine and not queued, done=done if mine else 0,
+                   total=total if mine else 0, paused_until=int(llm.paused_until(con)) or None)
 
 
 def review_after_fetch(app, con, sport=None, span=None):

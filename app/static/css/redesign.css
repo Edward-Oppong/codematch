@@ -234,3 +234,4 @@ section.day { width: 100%; margin: 0; }
 .parlay { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; } .parlay input[name=odds] { width: 8em; }
 .ways { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; } .way { display: grid; padding: 6px 12px; border: 1px solid var(--rule-2); border-radius: 8px; text-decoration: none; color: var(--ink); } .way small { color: var(--ink-2); } .way.on { border-color: var(--accent); background: var(--accent-soft); }
 .pick-filters .pair { display: flex; gap: 6px; align-items: center; } .pick-filters .pair input { width: 8.4em; flex: 0 0 auto; }
+.pick-filters [hidden] { display: none !important; } .pick-filters .pair.odds input { width: 5em; } .pick-filters .wide { flex-basis: 100%; }

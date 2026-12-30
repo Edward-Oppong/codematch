@@ -167,6 +167,7 @@ def test_a_review_that_cannot_finish_does_not_start_over_and_over(app, client, c
         tries.append(1)
         raise llm.LLMError("the key was refused")
     monkeypatch.setattr(llm, "_call", call)
+    nap = time.sleep                                         # the next line switches off every sleep, this test's own too
     monkeypatch.setattr(review.time, "sleep", lambda s: None)
     monkeypatch.setattr(review.complete, "__defaults__", ("pick", False, None, lambda s: None))
     activity._STATE["last"].clear()
@@ -174,8 +175,8 @@ def test_a_review_that_cannot_finish_does_not_start_over_and_over(app, client, c
     for _ in range(100):
         if not client.get("/review/status").get_json()["running"]:
             break
-        time.sleep(0.1)
+        nap(0.1)
     n = len(tries)
     html = client.get("/quick").get_data(as_text=True)
-    time.sleep(0.3)
+    nap(0.5)
     assert len(tries) == n and "the key was refused" in html and "Review them again" in html

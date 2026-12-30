@@ -337,3 +337,10 @@ A replay of one page of 20 games against stand ins with Groq's real limit a minu
    of its own list only (`/review/status?job=`).
 7. After a refresh a decided game keeps its place and its bet while the odds moved under 5%, it fits the filter and its best price is not over 2 per 100 dearer than the page's last
    (`simple._steady`). Decisions are held per filter (`slot`).
+
+## Odds as one number, and 9 and 10 times in 10 (v66)
+
+1. The odds filter is a range or one number (`how=one&at=1.5`). One number takes in 2% either way, at least 0.02 (`choice.around`), because a game rarely has a bet at exactly 1.50.
+2. "Wins at least" goes to 9 (90%) and 10 (95%). Such bets pay about 1.01 to 1.10, so `bet_types.EDGES` now starts at 1.01 and `bet_types.refill` works out the coming games of an
+   older version once, in the background after a start.
+3. When wins and odds cannot both be had, the lowest odds give way for 9 and 10 in 10 (to 1.05 and 1.02), and `choice.note` says so on the page. For one number the wins give way.

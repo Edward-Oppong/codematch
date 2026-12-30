@@ -69,13 +69,19 @@
   <form method="get" class="pick-filters" id="pick-filters">
     <input type="hidden" name="f" value="1"><input type="hidden" name="sport" value="{{ sport }}">{% if date_val %}<input type="hidden" name="date" value="{{ date_show }}">{% endif %}
     {% for v in f.mids %}<input type="hidden" name="mids" value="{{ v }}">{% endfor %}
-    <span class="range">Odds from <input name="lo" value="{{ '%g'|format(f.lo) }}" inputmode="decimal" size="4" aria-label="Lowest odds"> to <input name="hi" value="{{ '%g'|format(f.hi) }}" inputmode="decimal" size="4" aria-label="Highest odds"></span>
-    <label>Wins at least <select name="minp">{% for w in wins %}<option value="{{ '%g'|format(w) }}"{{ ' selected' if w == f.minp or (loop.first and f.minp not in wins) }}>{{ (w / 10)|int }} time{{ 's' if w > 10 }} in 10</option>{% endfor %}</select></label>
+    <label>Odds <select name="how" id="odds-how"><option value="range">A range</option><option value="one"{{ ' selected' if f.at }}>One number</option></select></label>
+    <label data-how="range"{{ ' hidden' if f.at }}>From, to <span class="pair odds"><input name="lo" value="{{ '%g'|format(f_base.lo if f.at else f.lo) }}" inputmode="decimal" aria-label="Lowest odds"> to <input name="hi" value="{{ '%g'|format(f_base.hi if f.at else f.hi) }}" inputmode="decimal" aria-label="Highest odds"></span></label>
+    <label data-how="one"{{ ' hidden' if not f.at }}>Odds of about <span class="pair odds"><input name="at" value="{{ '%g'|format(f.at) if f.at else '' }}" inputmode="decimal" placeholder="1.50" aria-label="Odds of about"></span></label>
+    <label>Wins at least <select name="minp">{% for w in wins %}<option value="{{ '%g'|format(w) }}"{{ ' selected' if w == f.minp or (loop.first and f.minp not in wins) }}>{{ w|wins }}</option>{% endfor %}</select></label>
     <label>Games of <span class="pair"><input name="from" value="{{ from_day }}" size="10" inputmode="numeric" aria-label="Games from"> to <input name="to" value="{{ to_day }}" size="10" inputmode="numeric" aria-label="Games to"></span></label>
     <label>Games to look at <select name="show">{% for n in counts %}<option value="{{ n }}"{{ ' selected' if n == how_many }}>{{ n }}</option>{% endfor %}{% if how_many not in counts %}<option value="{{ how_many }}" selected>{{ how_many }}</option>{% endif %}</select></label>
     <button class="secondary small">Show</button>{% if f.lo != f_base.lo or f.hi != f_base.hi or f.minp != f_base.minp %} <a class="small" href="{{ url_for(request.endpoint, sport=sport, f=1, date=date_show or None, mids=f.mids) }}">Clear</a>{% endif %}
     {% if ai_on %}<span class="small muted">The AI looks at 20 games in about 4 minutes. Groq's free day covers about 130 games.</span>{% endif %}
+    {% if f.at %}<span class="small muted wide">Bets at {{ '%.2f'|format(f.lo) }} to {{ '%.2f'|format(f.hi) }} count as {{ '%g'|format(f.at) }}.</span>{% endif %}
   </form>
+  {% if odds_note %}<p class="msg small" id="odds-note">{{ odds_note }}</p>{% endif %}
+  {% if f.minp >= 90 %}<p class="small muted">These win very often but pay little, and no bet wins every time. At 95%, ten of them in one slip all win about 6 times in 10.</p>{% endif %}
+  <script>(() => { const s = document.getElementById("odds-how"), f = document.getElementById("pick-filters"); s.addEventListener("change", () => { f.querySelectorAll("[data-how]").forEach(x => { x.hidden = x.dataset.how !== s.value; }); const i = f.querySelector('[data-how="' + s.value + '"] input'); if (i) i.focus(); }); })();</script>
 
   <div id="pick-wait">
   {% if cards and not ai_on %}<p class="small muted">The AI is off, so these are the system's own picks. Add a Groq key in <a href="{{ url_for('imports.index') }}#groq">Settings</a> to have it decide.</p>
