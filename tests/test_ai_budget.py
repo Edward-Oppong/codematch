@@ -224,5 +224,5 @@ def test_a_refresh_of_the_odds_keeps_the_games_and_the_bets(client, con, arsenal
         return dict(re.findall(r'"eventId": "(sr:match:\d+)", "marketId": "(\d+)"', html.replace("&#34;", '"')))
     first, n = put(0), len(ai.groq)
     again = put(0.02)
-    assert len(first) == 20 and len(set(again) & set(first)) >= 18 and len(ai.groq) - n <= 1
-    assert sum(first[g] == again.get(g) for g in first) >= 16
+    assert len(first) == 25 and len(set(again) & set(first)) >= 23 and len(ai.groq) - n <= 1
+    assert sum(first[g] == again.get(g) for g in first) >= 20

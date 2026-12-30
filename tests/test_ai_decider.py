@@ -180,17 +180,17 @@ def test_the_sheet_the_ai_gets(client, app, con, arsenal, monkeypatch):
     assert row["choice_odds"] == s["options"][1]["odds"] and row["first_odds"] == s["options"][0]["odds"] and row["choice_prob"] and row["first_prob"]
 
 
-def test_games_left_out_are_replaced_by_the_next_best(con, monkeypatch):
-    games = [{"event_id": f"g{i}"} for i in range(8)]
-    monkeypatch.setattr(simple.choice, "plan", lambda g, mode, f: ([(x, []) for x in g[:f["show"]]], len(g[f["show"]:])))
+def test_every_good_game_goes_to_the_ai_once_and_none_is_put_in_to_fill_up(con, monkeypatch):
+    games = [{"event_id": f"g{i}"} for i in range(75)]
+    monkeypatch.setattr(simple.choice, "plan", lambda g, mode, f: (g, 0))
     monkeypatch.setattr(simple, "_facts", lambda con, g, opts, bb: {"id": g["event_id"]})
     asked = []
 
     def ask(sheets):
         asked.append([s["id"] for s in sheets])
         return {s["id"]: {"choice": None if s["id"] in ("g0", "g1") else 0} for s in sheets}, None
-    plan, more, sheets, verdicts, _ = simple.decide(con, "fb", "cost", games, {"show": 3}, ask)
-    assert asked == [["g0", "g1", "g2"], ["g3", "g4"]] and sum(v["choice"] == 0 for v in verdicts.values()) == 3 and len(sheets) == len(plan) == 5
+    plan, dear, sheets, verdicts, _ = simple.decide(con, "fb", "cost", [(g, []) for g in games], {}, ask)
+    assert len(asked) == 1 and len(asked[0]) == len(plan) == len(sheets) == 75 and sum(v["choice"] == 0 for v in verdicts.values()) == 73 and dear == 0
 
 
 # ---- did the AI do better than the system? ----
