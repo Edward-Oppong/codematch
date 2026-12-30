@@ -112,6 +112,24 @@ def create_app(config=None):
             abort(403)
         return None
 
+    @app.errorhandler(405)
+    def pressed_only(e):
+        """An address that only a button may use, opened or refreshed by hand: go to the page the button is on."""
+        from flask import redirect, request
+        from werkzeug.exceptions import HTTPException
+        if request.method != "GET" or request.path.startswith("/bridge/"):
+            return e
+        path, find = request.path.rstrip("/"), app.url_map.bind("")
+        while "/" in path[1:]:
+            path = path.rsplit("/", 1)[0]
+            for p in (path, path + "/"):
+                try:
+                    find.match(p, method="GET")
+                    return redirect(p)
+                except HTTPException:
+                    continue
+        return redirect("/")
+
     @app.errorhandler(sqlite3.OperationalError)
     def busy(e):
         """A busy database is a short wait, not a broken app: say so. Anything else is still a real error."""

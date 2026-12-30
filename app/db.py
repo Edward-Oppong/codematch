@@ -82,6 +82,7 @@ CREATE TABLE IF NOT EXISTS rollover_steps(
     note TEXT,
     played_at INTEGER);
 CREATE INDEX IF NOT EXISTS rollover_steps_rid ON rollover_steps(rollover_id);
+CREATE TABLE IF NOT EXISTS shown_marks(event_id TEXT, label TEXT, status TEXT, PRIMARY KEY(event_id, label));
 CREATE TABLE IF NOT EXISTS shown_picks(
     event_id TEXT, label TEXT, sport TEXT, home TEXT, away TEXT, start_ms INTEGER, mid TEXT, spec TEXT, odesc TEXT,
     verdict TEXT, odds REAL, prob REAL, adjusted REAL, shown_at INTEGER, PRIMARY KEY(event_id, label));
