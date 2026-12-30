@@ -3,7 +3,7 @@ import logging
 import sqlite3
 import time
 
-from . import devig, settle
+from . import devig, settle, words
 from .. import store
 
 
@@ -20,20 +20,59 @@ def remember(con, picks, sport, now_ms):
         logging.getLogger("codematch").warning("The database was busy, so these suggestions were not written down this time.")
 
 
+def outcomes(con, where=""):
+    """(row, status) of every pick shown: won, lost, void, pending (no score yet) or manual (only the person can say). What he marked himself comes first,
+    then the score, then the corners and cards of counts.py."""
+    from . import counts
+    results, periods = store.results(con), store.result_periods(con)
+    marks = {(r["event_id"], r["label"]): r["status"] for r in con.execute("SELECT * FROM shown_marks")}
+    counted = {r["event_id"]: dict(r) for r in con.execute("SELECT * FROM match_counts")}
+    for r in con.execute(f"SELECT * FROM shown_picks {where}").fetchall():
+        leg = {"match": f'{r["home"]} v {r["away"]}', "market_id": r["mid"], "specifier": r["spec"], "pick": r["odesc"], "market": r["label"].split(": ", 1)[0],
+               "sport_id": "sr:sport:2" if r["sport"] == "bb" else "sr:sport:1"}
+        status = marks.get((r["event_id"], r["label"])) or settle.leg_status(leg, results.get(r["event_id"]), periods=periods.get(r["event_id"]))
+        if status == "manual":
+            status = counts.status(leg, counted.get(r["event_id"])) or "manual"
+        yield r, status
+
+
+def mark(con, event_id, label, status):
+    """The person says how a pick ended. An empty status takes that back."""
+    con.execute("DELETE FROM shown_marks WHERE event_id=? AND label=?", (event_id, label))
+    if status in ("won", "lost", "void"):
+        con.execute("INSERT INTO shown_marks SELECT event_id, label, ? FROM shown_picks WHERE event_id=? AND label=?", (status, event_id, label))
+    con.commit()
+
+
+def picks(con, now_ms, days=14):
+    """The picks shown for games that have started, by day, the newest first: [{day, rows, n, won, promised, back}]. back: what 100 on each settled pick gave back."""
+    results = store.results(con)
+    marks = {(r["event_id"], r["label"]) for r in con.execute("SELECT * FROM shown_marks")}
+    by_day = {}
+    for r, status in outcomes(con, f"WHERE start_ms>{int(now_ms) - days * 86400000} AND start_ms<={int(now_ms)} ORDER BY start_ms DESC, home"):
+        s = results.get(r["event_id"])
+        over = (r["start_ms"] or 0) + settle.AFTER_KICKOFF_MS < now_ms
+        by_day.setdefault(time.strftime("%d/%m/%Y", time.gmtime(r["start_ms"] / 1000)), []).append(
+            {**dict(r), "match": f'{r["home"]} v {r["away"]}', "status": status if over or status in ("won", "lost", "void") else "playing", "marked": (r["event_id"], r["label"]) in marks,
+             "score": f"{s[0] + s[2]}:{s[1] + s[3]}" if s else None, "say": words.say(r["label"], r["home"], r["away"], dict(r), r["sport"] == "bb")})
+    out = []
+    for day, rows in by_day.items():
+        done = [x for x in rows if x["status"] in ("won", "lost")]
+        paid = [x for x in rows if x["status"] in ("won", "lost", "void") and x["odds"]]
+        out.append({"day": day, "rows": rows, "n": len(done), "won": sum(x["status"] == "won" for x in done), "promised": sum(x["prob"] or 0 for x in done),
+                    "back": sum(100 * x["odds"] if x["status"] == "won" else 100 if x["status"] == "void" else 0 for x in paid) / len(paid) if paid else None})
+    return out
+
+
 def summary(con):
     """{'strong' / 'all': {won, lost, expected}} over settled suggestions, and the games still awaiting a score.
     'expected' is how many SportyBet's own chances said would win, so the two can be compared."""
-    results, periods = store.results(con), store.result_periods(con)
     groups = {k: {"won": 0, "lost": 0, "expected": 0.0} for k in ("strong", "all")}
     waiting = {}
     started = int(time.time() * 1000) - settle.AFTER_KICKOFF_MS
-    for r in con.execute("SELECT * FROM shown_picks"):
-        leg = {"match": f'{r["home"]} v {r["away"]}', "market_id": r["mid"], "specifier": r["spec"],
-               "pick": r["odesc"], "market": r["label"].split(": ", 1)[0],
-               "sport_id": "sr:sport:2" if r["sport"] == "bb" else "sr:sport:1"}
-        status = settle.leg_status(leg, results.get(r["event_id"]), periods=periods.get(r["event_id"]))
+    for r, status in outcomes(con):
         if status == "pending" and (r["start_ms"] or 0) < started:
-            waiting[r["event_id"]] = leg["match"]
+            waiting[r["event_id"]] = f'{r["home"]} v {r["away"]}'
         if status not in ("won", "lost"):
             continue
         for key in ("all", "strong") if r["verdict"] == "STRONG" else ("all",):
@@ -119,12 +158,8 @@ BANDS = ((0.0, 0.6, "under 60%"), (0.6, 0.7, "60 to 70%"), (0.7, 0.8, "70 to 80%
 def calibration(con):
     """Settled suggestions grouped by the chance they were shown with: how many won against how many the chance
     promised. A band that wins clearly less than it promised is a band the estimates cannot be trusted in."""
-    results, periods = store.results(con), store.result_periods(con)
     rows = [{"band": b[2], "n": 0, "won": 0, "expected": 0.0} for b in BANDS]
-    for r in con.execute("SELECT * FROM shown_picks"):
-        leg = {"match": f'{r["home"]} v {r["away"]}', "market_id": r["mid"], "specifier": r["spec"], "pick": r["odesc"],
-               "market": r["label"].split(": ", 1)[0], "sport_id": "sr:sport:2" if r["sport"] == "bb" else "sr:sport:1"}
-        status = settle.leg_status(leg, results.get(r["event_id"]), periods=periods.get(r["event_id"]))
+    for r, status in outcomes(con):
         if status not in ("won", "lost") or not r["prob"]:
             continue
         for b, row in zip(BANDS, rows):

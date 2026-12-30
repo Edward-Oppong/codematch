@@ -43,6 +43,19 @@
 </div>
 {% endif %}
 
+<h2 id="picks">Your picks, one by one</h2>
+{% if days %}
+<p class="muted small">Every pick the page showed you, for games that have started in the last 14 days. Press Won or Lost where the app can't tell.</p>
+{% for d in days %}<details class="card day-picks"{{ ' open' if loop.first }}>
+  <summary><b>{{ d.day }}</b> {% if d.n %}<b>{{ d.won }} of {{ d.n }} won</b> <span class="muted small">The odds promised about {{ '%.0f'|format(d.promised) }}. For every 100 played, {{ '%.0f'|format(d.back) }} came back.</span>{% else %}<span class="muted small">{{ d.rows|length }} pick{{ 's' if d.rows|length != 1 }}, no result yet</span>{% endif %}</summary>
+  <ul class="plain day-list">{% for r in d.rows %}<li class="{{ r.status }}">
+    <b class="res">{{ {'won': 'Won', 'lost': 'Lost', 'void': 'Stake back', 'pending': 'No score yet', 'playing': 'Playing', 'manual': 'You say'}[r.status] }}</b>
+    <span class="what">{{ r.match }}{% if r.score %} <b>{{ r.score }}</b>{% endif %}<br>{{ r.say }} <small class="muted">at {{ '%.2f'|format(r.odds) }}, wins {{ r.prob|pct }}</small></span>
+    {% if r.status == 'manual' or r.marked %}<form method="post" action="{{ url_for('simple.mark_pick') }}"><input type="hidden" name="event" value="{{ r.event_id }}"><input type="hidden" name="label" value="{{ r.label }}">
+      {% if r.marked %}<button class="link" name="status" value="">Undo</button>{% else %}<button class="secondary small" name="status" value="won">Won</button> <button class="secondary small" name="status" value="lost">Lost</button>{% endif %}</form>{% endif %}</li>{% endfor %}</ul>
+</details>{% endfor %}
+{% else %}<p class="muted">Picks appear here once their games have started.</p>{% endif %}
+
 <h2>Does the chance shown match what happens?</h2>
 {% if bands|sum(attribute='n') %}
 <table class="plain"><tr><th>Chance shown<th>Settled<th>Won<th>Promised<th>Actual</tr>

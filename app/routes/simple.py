@@ -428,7 +428,7 @@ def today_page(markets=False):
                "agreed": sum(1 for c in cards if c["ai"] and c["ai"].get("agrees")),
                "swapped": sum(1 for c in cards if c["ai"] and c["ai"].get("was")),
                "both": sum(1 for v in verdicts.values() if " and " in (v.get("by") or "")), "reviewed": len(verdicts)}
-    record.remember(con, [c for c in chosen if c.get("family") in choice.SETTLED], sport, now)
+    record.remember(con, [c for c in chosen if today.STRONG or c.get("family") in choice.SETTLED], sport, now)
     shown = [(c["event_id"], c["match"]) for c in cards][:40]
     soon = record.closing_soon(con, now)
     return render_template(
@@ -507,7 +507,7 @@ def parlay():
             legs.append(leg)
         total = target.totals(got)
         for s in ("fb", "bb"):
-            record.remember(con, [c for c in got if bb_of[c["event_id"]] == (s == "bb") and c.get("family") in choice.SETTLED], s, now)
+            record.remember(con, [c for c in got if bb_of[c["event_id"]] == (s == "bb")], s, now)
     n_saved = con.execute("SELECT COUNT(*) AS n FROM events WHERE full_at IS NOT NULL AND start_ms>?", (now,)).fetchone()["n"]
     return render_template("simple/parlay.html", legs=legs, ways=ways, total=total, goal=goal, sport=sport, minp=minp, wins=list(choice.WINS), asked=asked, wrong=wrong, dropped=dropped,
                            n_games=n_games, n_saved=n_saved, ai_note=ai_note, from_day=dates.show(first.isoformat()), to_day=dates.show(last.isoformat()))
@@ -773,8 +773,9 @@ def _fill_counts(con):
 
 
 @bp.get("/my-results")
-def my_results(msgs=()):
+def my_results():
     con = get_db()
+    msgs = _said(con)
     _fill_counts(con)
     groups, waiting = record.summary(con)
     res, manual, periods = store.results(con), store.manual_results(con), store.result_periods(con)
@@ -796,7 +797,7 @@ def my_results(msgs=()):
                 waiting[leg["event_id"]] = leg["match"]
     shown_clv = record.clv_summary(con)
     return render_template(
-        "simple/results.html", groups=groups, money=money["total"], month=money["this_month"], bets=money["rows"],
+        "simple/results.html", days=record.picks(con, now), groups=groups, money=money["total"], month=money["this_month"], bets=money["rows"],
         shown_clv=shown_clv, bands=record.calibration(con), scorecard=record.groq_scorecard(con), by_type=record.by_type(con), gaps=outside.summary(con), outside_on=outside.active(con),
         codes=[c["code"] for c in store.codes(con)], limit=store.settings(con).get("monthly_limit"), msgs=msgs,
         scores=snippets.events_snippet(sorted(waiting.items())[:40]) if waiting else None, n_waiting=len(waiting))
@@ -808,14 +809,36 @@ def add_bet():
     code = (request.form.get("code") or "").upper()
     stake = _amount(request.form.get("stake"))
     if not code or not stake:
-        return my_results(msgs=[(False, "Choose a code and enter the stake.")])
+        return redirect(url_for("simple.my_results", said="missing"))
     store.add_bet(con, code, stake)
+    return redirect(url_for("simple.my_results", said="bet", code=code))      # a refresh of the page must not record it twice
+
+
+def _said(con):
+    """What to say after a button on this page, read from the address, so the page can be opened again without pressing it again."""
+    said = request.args.get("said")
+    if said == "missing":
+        return [(False, "Choose a code and enter the stake.")]
+    if said != "bet":
+        return []
+    bet = next((b for b in store.bets(con) if b["code"] == request.args.get("code")), None)
+    if not bet:
+        return []
+    code, stake = bet["code"], bet["stake"]
     msgs = [(True, f"Recorded {stake:g} on {code}.")]
     limit = store.settings(con).get("monthly_limit")
     spent = settle.money(store.bets(con), {}, {}, int(time.time() * 1000))["this_month"]["staked"]
     if limit and spent > limit:
         msgs.append((False, f"This month you've now staked {spent:g}, over your own limit of {limit:g}."))
-    return my_results(msgs=msgs)
+    return msgs
+
+
+@bp.post("/my-results/mark")
+def mark_pick():
+    """Won or lost, from the person, for a pick no score can settle."""
+    f = request.form
+    record.mark(get_db(), f.get("event") or "", f.get("label") or "", f.get("status"))
+    return redirect(url_for("simple.my_results") + "#picks")
 
 
 @bp.post("/my-results/bet/<int:bet_id>")

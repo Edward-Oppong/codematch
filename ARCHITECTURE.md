@@ -344,3 +344,10 @@ A replay of one page of 20 games against stand ins with Groq's real limit a minu
 2. "Wins at least" goes to 9 (90%) and 10 (95%). Such bets pay about 1.01 to 1.10, so `bet_types.EDGES` now starts at 1.01 and `bet_types.refill` works out the coming games of an
    older version once, in the background after a start.
 3. When wins and odds cannot both be had, the lowest odds give way for 9 and 10 in 10 (to 1.05 and 1.02), and `choice.note` says so on the page. For one number the wins give way.
+
+## My results, pick by pick (v67)
+
+1. Every pick shown is kept in `shown_picks`, of every type (before v67 only the ones a score can settle). `record.outcomes` is the one place that says how a pick ended: his own
+   mark (`shown_marks`), the score, then corners and cards. `record.picks` lists them by day.
+2. An address only a button may use, opened or refreshed by hand, leads to the page of that button (`pressed_only` in `app/__init__.py`). Recording a bet redirects, so a refresh
+   cannot record it twice.
