@@ -77,16 +77,15 @@ def test_no_stats_no_wait_and_the_cheapest_bet_comes_first(client, con, arsenal)
     g, bets = found(con)[0]
     assert [c["cost"] for c in bets] == sorted(c["cost"] for c in bets) and bets[0]["cost"] == pytest.approx(100 * (1 - bets[0]["odds"] * bets[0]["prob"] - bets[0]["push"]))
     html = page(client, "?sport=fb&step=3")
-    assert cards(html) == 1 and "1 game checked." in html and "odds only, no team stats" in html and " per 100" in html
+    assert cards(html) == 1 and "1 game checked, 1 with a good bet." in html and "odds only, no team stats" in html and " per 100" in html
     assert "Stake" not in html.split("<main")[1].split("</main")[0] and "still wait" not in html
 
 
-def test_a_page_is_never_empty_because_bets_are_dear(client, con, arsenal):
-    ev = dear(future(arsenal, 30))
-    put(con, ev)
+def test_a_game_with_only_dear_bets_is_not_a_good_game(client, con, arsenal):
+    """Eddie, 30 Dec 2026: only good games, however few. Before, a dear one was shown so that the page was never empty."""
+    put(con, dear(future(arsenal, 30)))
     html = page(client, "?sport=fb&step=3&f=1&minp=30")
-    cost = float(re.search(r"cost ([\d.]+) per 100", html).group(1))
-    assert cards(html) == 1 and cost > 5                                  # shown, with its real cost
+    assert cards(html) == 0 and "In 1 of 1 games every bet that fits costs more than 7 per 100" in html
 
 
 def test_a_short_list_of_markets_gives_no_pick(client, con, arsenal):
@@ -111,15 +110,15 @@ def test_the_ai_chooses_among_different_bets_close_to_the_cheapest(con, arsenal)
     assert len({(m, b["family"]) for m, b in zip(same, bets)}) == len(bets)
 
 
-def test_best_priced_games_lead_and_the_rest_is_one_press_away(client, con, arsenal):
+def test_every_good_game_is_on_the_page_the_likeliest_first(client, con, arsenal):
     ev = future(arsenal, 30)
     for i in range(1, 24):
         put(con, {**(dear(ev) if i < 6 else ev), "eventId": f"sr:match:{i}", "homeTeamName": f"H{i}", "awayTeamName": f"A{i}"})
     html = page(client, "?sport=fb&step=3&f=1&minp=30")
     costs = [float(x) for x in re.findall(r"cost ([\d.]+) per 100", html)]
     chances = [float(x) for x in re.findall(r'data-prob="([\d.]+)"', html)]
-    assert cards(html) == 20 and chances == sorted(chances, reverse=True) and sum(c > 5 for c in costs) == 2 and "3 more games have a pick, at a higher cost" in html
-    assert cards(page(client, "?sport=fb&step=3&show=40&f=1&minp=30")) == 23
+    assert cards(html) == 18 and chances == sorted(chances, reverse=True) and max(costs) <= 7 and "5 games left out: every bet there costs more than 7 per 100." in html
+    assert "Show more" not in html
 
 
 def test_basketball_goes_by_the_same_rules(client, con):

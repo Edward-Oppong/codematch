@@ -358,3 +358,9 @@ A replay of one page of 20 games against stand ins with Groq's real limit a minu
 2. Picks of a code come from what CodeMatch saved (`selections`, or the blob `made_code:CODE` for a code it made). Only a code it never saw is asked from SportyBet, first; then the games that are over (2.5 hours after kick-off) and have no score. When nothing is missing, `POST /slips/check` answers `{go}` and no fetch is made.
 3. A code SportyBet does not send is said to be not known. It is never shown as lost.
 4. It settles with `settle.leg_status` and `counts.status`, the same rules as My results. A check never starts an AI review.
+
+## No number of games (v69)
+
+1. There is no "Games to look at" and no page size. Every game with a good bet goes to the AI, the best priced first. A game the AI leaves out is not replaced.
+2. A good bet is inside the person's filters and costs at most 7 per 100 (`bet_types.CEILING`). A game whose every bet costs more is left out and counted on the page (`ranking.plan` with `good`). This replaces the older rule that a page is never empty. The Markets page keeps no ceiling, because there the person names the market.
+3. The AI decides about 5 games a minute and about 130 a day on Groq's free limit. What the day does not cover stays undecided, is said so, and is taken up again when the limit is over.

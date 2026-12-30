@@ -14,7 +14,7 @@ import time
 from . import council, llm
 
 LONGEST_REST = 20 * 60          # a longer rest than this is not waited for; the page says when to come back
-LONGEST_RUN = 45 * 60
+LONGEST_RUN = 90 * 60          # a long list: about 5 games a minute
 STAND_IN_AFTER = 180            # Groq's limit a minute is over sooner than this; the stand in is for when its day is used up
 SAME_ODDS = 0.05                # a decision holds while the odds of the chosen bet moved less than this
 MOVED = "The AI chose this bet earlier. Its odds have hardly moved since."

@@ -18,8 +18,6 @@ from . import gate, target
 MODES = {"cost": "Lowest cost", "safe": "Highest chance", "pays": "Pays more"}
 CLOSE = 1.0             # a supervisor may take another bet that costs at most this much more per 100 staked
 K = 5                   # bets a supervisor sees for one game
-SHOWN = 20              # picks on the page at first; more on request
-MAX_SHOWN = 100
 SAME_CHANCE = 0.015     # two names for one bet carry the same stated chance; more apart than this and they are not taken as the same
 
 
@@ -184,10 +182,17 @@ def one_of_each_type(inside):
 
 
 def plan(rows, mode, f):
-    """([(game, bets)], games left over): the best priced games first. With total odds asked for, the likeliest set of bets that reaches
+    """([(game, bets)], games left out for their price): every game with a bet inside the filters, the best priced first. There is no number to reach and none to stop
+    at. f["good"]: a game whose every bet costs more than bet_types.CEILING is left out. f["show"]: only the first so many (a swap needs one). With total odds asked for, the likeliest set of bets that reaches
     them leads; at the same total odds the likeliest set is also the cheapest."""
-    from . import choice
-    inside = [(g, [c for c in cands if choice.fits(c, f)]) for g, cands in rows]
+    from . import bet_types, choice
+    inside, dear = [], 0
+    for g, cands in rows:
+        x = [c for c in cands if choice.fits(c, f)]
+        if f.get("good") and x and x[0].get("type") and all(c["cost"] > bet_types.CEILING for c in x):
+            dear += 1
+            continue
+        inside.append((g, x))
     aim = {}
     if f.get("goal"):
         got = target.best_for_odds([x for _, x in inside], f["goal"]) or []
@@ -205,8 +210,7 @@ def plan(rows, mode, f):
             out.append((g, o))
     lead = {"safe": lambda c: -c["prob"], "pays": lambda c: -c["odds"]}.get(mode, lambda c: c["cost"])
     out.sort(key=lambda x: (x[0]["event_id"] not in aim, lead(x[1][0])))
-    n = max(f.get("show") or SHOWN, len(aim))
-    return out[:n], max(0, len(out) - n)
+    return out[:max(f["show"], len(aim))] if f.get("show") else out, dear
 
 
 # ---------- every kind of market ----------

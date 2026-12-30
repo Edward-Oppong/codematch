@@ -355,12 +355,22 @@ def test_the_filter_row_takes_a_range_of_days(client, con, arsenal):
     assert client.get("/quick?f=1&from=rubbish").status_code == 200
 
 
-def test_he_chooses_how_many_games_the_ai_looks_at(client, con, arsenal):
-    for i in range(1, 13):
-        ev = future(arsenal, 30)
-        from app.sources.sportybet import importer
+def test_there_is_no_number_of_games_to_choose_or_reach(client, con, arsenal):
+    """Eddie, 30 Dec 2026: "as long as the games are good, it should process them"."""
+    from app.sources.sportybet import importer
+    from test_calendar import dear
+    store.save_settings(con, how_many={"fb": 10})                                             # left by an older version
+    for i in range(1, 32):
+        ev = future(dear(arsenal) if i > 28 else arsenal, 30)
         importer.import_text(con, json.dumps({"bizCode": 10000, "data": {**game(ev, i), "homeTeamName": f"Alpha{i}", "awayTeamName": f"Beta{i}"}}))
-    assert client.get("/quick").get_data(as_text=True).count('<article class="pick') == 12
-    assert client.get("/quick?f=1&show=10").get_data(as_text=True).count('<article class="pick') == 10
-    html = client.get("/quick").get_data(as_text=True)                                         # remembered
-    assert html.count('<article class="pick') == 10 and '<option value="10" selected>' in html
+    html = client.get("/quick?f=1&show=10&minp=30").get_data(as_text=True)
+    assert html.count('<article class="pick') == 28 and "Games to look at" not in html and "31 games checked, 28 with a good bet." in html
+    assert "3 games left out: every bet there costs more than 7 per 100." in html
+
+
+def test_when_no_game_is_good_nothing_is_shown_and_it_says_why(client, con, arsenal):
+    from app.sources.sportybet import importer
+    from test_calendar import dear
+    importer.import_text(con, json.dumps({"bizCode": 10000, "data": game(future(dear(arsenal), 30), 1)}))
+    html = client.get("/quick?f=1&minp=30").get_data(as_text=True)
+    assert html.count('<article class="pick') == 0 and "No good bet in these games." in html
