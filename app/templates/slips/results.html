@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}Check results · CodeMatch{% endblock %}
+{% set word = {'won': 'Won', 'lost': 'Lost', 'void': 'Stake back', 'pending': 'No score yet', 'playing': 'Playing', 'coming': 'Not started', 'manual': 'You say'} %}
+{% block body %}
+<a class="back" href="{{ url_for('slips.index') }}">&larr; Codes</a>
+<h1>Check results</h1>
+<section class="card">
+  <form class="fetch slips-get" onsubmit="return false">
+    <label>Booking codes, match numbers or links of match pages <textarea name="what" rows="2" placeholder="40JGEB, 72221518"></textarea></label>
+    <button type="button" data-cm-queue="{{ url_for('slips.ask_results') }}" data-label="Results">Check</button>
+    <span class="cm-status muted small" aria-live="polite"></span>
+  </form>
+  <p class="small muted">Up to {{ most }} at a time. What CodeMatch already knows shows at once.</p>
+  {% if n_made %}<form class="fetch" onsubmit="return false"><input type="hidden" name="how" value="made">
+    <button type="button" class="secondary" data-cm-queue="{{ url_for('slips.ask_results') }}" data-label="Results">Check the {{ n_made }} code{{ 's' if n_made != 1 }} I made in the last 14 days</button>
+    <span class="cm-status muted small" aria-live="polite"></span></form>{% endif %}
+</section>
+{% if lost_codes %}<p class="msg err" role="alert"><b>{{ lost_codes|join(', ') }}: picks not known.</b> CodeMatch has not saved {{ 'this code' if lost_codes|length == 1 else 'these codes' }} and SportyBet did not send {{ 'it' if lost_codes|length == 1 else 'them' }}. SportyBet may close a code once its games start, so fetch a code before then if you want to check it later.</p>{% endif %}
+{% if missing and (codes or matches) %}<form class="fetch" onsubmit="return false"><input type="hidden" name="how" value="again">
+  <p class="small">{{ missing }} finished game{{ 's have' if missing != 1 else ' has' }} no score yet.</p>
+  <button type="button" class="secondary" data-cm-queue="{{ url_for('slips.ask_results') }}" data-label="Results">Get the scores</button> <span class="cm-status muted small" aria-live="polite"></span></form>{% endif %}
+{% for c in codes %}
+<section class="card fixed" id="{{ c.code }}">
+  <header><h2>{{ c.code }}</h2><b class="{{ {'won': 'good', 'lost': 'warn'}[c.status] if c.status != 'open' }}">{{ {'won': 'Won', 'lost': 'Lost', 'open': 'Not decided yet'}[c.status] }}</b></header>
+  <div class="pick-strip">
+    <div><span>Picks right</span><b>{{ c.n.won }} of {{ c.total }}</b></div>
+    <div><span>Total odds</span><b>{{ '%.2f'|format(c.odds) }}</b></div>
+    <div><span>100 gave back</span><b>{{ '%.0f'|format(c.back) if c.back is not none else 'not known yet' }}</b></div>
+  </div>
+  {% if c.status == 'lost' %}<p class="small">{{ c.n.lost }} pick{{ 's' if c.n.lost != 1 }} lost it.</p>{% elif c.status == 'won' and c.n.void %}<p class="small">{{ c.n.void }} pick{{ 's' if c.n.void != 1 }} gave the stake back, so the total odds went down.</p>{% endif %}
+  <ul class="plain day-list">{% for r in c.rows %}<li class="{{ r.status }}">
+    <b class="res">{{ word[r.status] }}</b>
+    <span class="what">{{ r.match }}{% if r.score %} <b>{{ r.score }}</b>{% endif %}<br>{{ r.say }} <small class="muted">at {{ '%.2f'|format(r.odds) }}{% if r.prob %}, wins {{ r.prob|pct }}{% endif %}</small></span>
+    {% if r.status == 'manual' or r.marked %}<form method="post" action="{{ url_for('results.set_leg') }}"><input type="hidden" name="code" value="{{ c.code }}"><input type="hidden" name="sel_key" value="{{ r.sel_key }}"><input type="hidden" name="back" value="{{ url_for('slips.results', code=one) }}">
+      {% if r.marked %}<button class="link" name="status" value="">Undo</button>{% else %}<button class="secondary small" name="status" value="won">Won</button> <button class="secondary small" name="status" value="lost">Lost</button>{% endif %}</form>{% endif %}</li>{% endfor %}</ul>
+  {% if c.n.manual %}<p class="small muted">A score alone can't settle the picks marked You say. Look them up and press Won or Lost.</p>{% endif %}
+</section>
+{% endfor %}
+{% for g in matches %}
+<section class="card">
+  <h2>{{ g.match }} {% if g.score %}{{ g.score }}{% endif %}</h2>
+  <p class="small muted">Match {{ g.id }}{% if g.start_ms %}, {{ g.start_ms|kickoff }}{% endif %}. {% if g.half %}Half time {{ g.half }}.{% else %}No final score yet.{% endif %}</p>
+  {% if g.picks %}<ul class="plain day-list">{% for r in g.picks %}<li class="{{ r.status }}"><b class="res">{{ word[r.status] }}</b><span class="what">{{ r.say }} <small class="muted">at {{ '%.2f'|format(r.odds) }}</small></span></li>{% endfor %}</ul>
+  {% else %}<p class="small muted">CodeMatch showed you no pick for this match.</p>{% endif %}
+</section>
+{% endfor %}
+{% endblock %}

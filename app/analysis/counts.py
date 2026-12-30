@@ -27,6 +27,7 @@ def wanted(con):
     """{(file, season): [game]} of finished games with a corner or card bet kept and no counts yet."""
     out, now = {}, int(time.time() * 1000)
     for r in con.execute("SELECT DISTINCT e.event_id, e.tournament_id, e.home, e.away, e.start_ms FROM (SELECT event_id FROM type_log WHERE type IN ('corners', 'cards') "
+                         "UNION SELECT event_id FROM selections WHERE market LIKE '%corner%' OR market LIKE '%booking%' OR market LIKE '%card%' "
                          "UNION SELECT event_id FROM shown_picks WHERE label LIKE '%corner%' OR label LIKE '%booking%' OR label LIKE '%card%') t JOIN events e ON e.event_id=t.event_id "
                          "LEFT JOIN match_counts m ON m.event_id=t.event_id WHERE m.event_id IS NULL AND e.start_ms<? AND e.start_ms>?",
                          (now - WAIT, now - 60 * 86400000)):

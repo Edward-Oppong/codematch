@@ -23,12 +23,13 @@
     <span class="cm-status muted small" aria-live="polite"></span>
   </form>
 </details>
-{% if rows %}
-<nav class="tabs" aria-label="Views">
+<nav class="tabs" aria-label="Views">{% if rows %}
   <a href="{{ url_for('slips.index', which=which) }}" class="{{ 'on' if view == 'codes' }}">The codes ({{ rows|length }})</a>
   <a href="{{ url_for('slips.index', which=which, view='games') }}" class="{{ 'on' if view == 'games' }}">Games they share</a>
-  <a href="{{ url_for('slips.fix', which=which) }}">Fix them all</a>
+  <a href="{{ url_for('slips.fix', which=which) }}">Fix them all</a>{% endif %}
+  <a href="{{ url_for('slips.results') }}">Check results</a>
 </nav>
+{% if rows %}
 <p class="small muted">{% if which == 'last' %}These are the codes of your last fetch.{% if n_all > rows|length %} <a href="{{ url_for('slips.index', which='all', view=view) }}">Use all {{ n_all }} saved codes</a>{% endif %}{% else %}These are all your saved codes.{% if at %} <a href="{{ url_for('slips.index', view=view) }}">Only the last fetch</a>{% endif %}{% endif %}</p>
 {% endif %}
 {% if view == 'codes' %}
@@ -36,7 +37,7 @@
 <article class="card slip-code">
   <header><b>{{ r.code }}</b><span class="muted small">{{ r.first|kickoff }}</span></header>
   <div class="pick-strip"><div><span>Total odds</span><b>{{ '%.2f'|format(r.total_odds) }}</b></div><div><span>Picks</span><b>{{ r.n_legs }}</b></div><div><span>Wins</span><b>{{ r.joint_prob|one_in if r.joint_prob is not none else 'not known' }}</b></div></div>
-  {% if r.over %}<p class="small muted">All its games have started.</p>{% else %}
+  {% if r.over %}<p class="small muted">All its games have started.</p><p class="slip-go"><a class="button secondary small" href="{{ url_for('slips.results', code=r.code) }}">Result</a></p>{% else %}
   {% if r.started %}<p class="small muted">{{ r.started }} of its games started already.</p>{% endif %}
   {% if r.weakest %}<p class="small">Weakest pick: {{ r.weakest[0].match }}, {{ r.weakest[0].market }}: {{ r.weakest[0].pick }}{% if r.weakest[0].prob %} ({{ r.weakest[0].prob|pct }}){% endif %}</p>{% endif %}
   <p class="slip-go"><a class="button secondary small" href="{{ url_for('simple.check_code', code=r.code) }}">Audit</a> <a class="button secondary small" href="{{ url_for('slips.fix', code=r.code) }}">Fix</a></p>{% endif %}

@@ -451,6 +451,10 @@ def _handle(con, obj):
             code = obj["data"]["shareCode"].upper()
             sels = parse_code(obj)
             store.save_code(con, code, sels)
+            for o in obj["data"].get("outcomes") or []:             # a code whose games are over can bring their scores along
+                if final_score(o):
+                    from .parse import detailed_score
+                    store.save_result(con, o["eventId"], *final_score(o), periods=detailed_score(o))
             msgs.append((True, f"Booking code {code}: saved {len(sels)} selections"))
         elif kind == "hub":
             names = store.league_names(con)
@@ -468,6 +472,8 @@ def _handle(con, obj):
             if score:
                 from .parse import detailed_score
                 store.save_result(con, ev["eventId"], *score, periods=detailed_score(ev))
+                if not con.execute("SELECT 1 FROM events WHERE event_id=?", (ev["eventId"],)).fetchone():       # so a checked match has its name
+                    store.put_blob(con, f'match_name:{ev["eventId"]}', "meta", {"match": f'{ev.get("homeTeamName")} v {ev.get("awayTeamName")}', "start_ms": ev.get("estimateStartTime")})
                 msgs.append((True, f'{ev.get("homeTeamName")} v {ev.get("awayTeamName")}: final score '
                                    f'{score[0] + score[2]}:{score[1] + score[3]} saved (half time {score[0]}:{score[1]})'))
             if ev.get("markets") or not score:

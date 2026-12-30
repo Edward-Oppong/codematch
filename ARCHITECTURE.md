@@ -351,3 +351,10 @@ A replay of one page of 20 games against stand ins with Groq's real limit a minu
    mark (`shown_marks`), the score, then corners and cards. `record.picks` lists them by day.
 2. An address only a button may use, opened or refreshed by hand, leads to the page of that button (`pressed_only` in `app/__init__.py`). Recording a bet redirects, so a refresh
    cannot record it twice.
+
+## Check results (v68)
+
+1. `/slips/results` (`routes/slips.py`, `analysis/check.py`) takes booking codes, match numbers and links of match pages, up to 50, and says for each pick: won, lost, stake back, playing, not started, no score yet, or You say.
+2. Picks of a code come from what CodeMatch saved (`selections`, or the blob `made_code:CODE` for a code it made). Only a code it never saw is asked from SportyBet, first; then the games that are over (2.5 hours after kick-off) and have no score. When nothing is missing, `POST /slips/check` answers `{go}` and no fetch is made.
+3. A code SportyBet does not send is said to be not known. It is never shown as lost.
+4. It settles with `settle.leg_status` and `counts.status`, the same rules as My results. A check never starts an AI review.
