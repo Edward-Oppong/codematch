@@ -14,13 +14,39 @@ MARKETS = {"fb": [("", "All markets"), ("winner", "Winner and double chance"), (
                   ("team_totals", "Team points"), ("halves", "Halves"), ("quarters", "Quarters")]}
 ZONES = {"low": (1.10, 1.50), "medium": (1.50, 2.00), "high": (2.00, 10.0)}
 DIRS = [("all", "Overs and unders"), ("no_unders", "No unders"), ("over", "Overs only"), ("under", "Unders only")]
-DEFAULTS = {"fam": "", "zone": "", "lo": 1.20, "hi": 10.0, "minp": 30.0, "dir": "all", "tid": [], "goal": None, "days": "3", "mids": [], "show": 0}
+DEFAULTS = {"fam": "", "zone": "", "lo": 1.20, "hi": 10.0, "minp": 30.0, "dir": "all", "tid": [], "goal": None, "days": "3", "mids": [], "show": 0, "at": None}
 MARKET_DEFAULTS = {"lo": 1.20, "hi": 50.0, "minp": 10.0}     # the Markets page: a player to score is a fair wish at 30%, so the net is wider
 MAX_GAMES = 80              # games given to the supervisors, all of them reviewed
-WINS = (10.0, 30.0, 50.0, 60.0, 70.0, 80.0)   # "wins at least so many times in 10" on the page, in percent
+WINS = (10.0, 30.0, 50.0, 60.0, 70.0, 80.0, 90.0, 95.0)   # "wins at least so many times in 10" on the page, in percent
 CLOSE = 0.03                # options this near the best price are worth the supervisors' look
 _HALF = re.compile(r"\b(1H|2H|1st half|2nd half|halves|half|HT)\b", re.I)
 _WINNER = ("1X2", "Double Chance", "Draw No Bet", "Home No Bet", "Away No Bet", "Winner")
+
+
+def win_words(w):
+    """90 -> '9 times in 10'. Nothing wins every time, so 10 in 10 says what it means."""
+    return "10 times in 10 (95% or more)" if w >= 95 else f"{int(w / 10)} time{'s' if w > 10 else ''} in 10"
+
+
+def around(at):
+    """The odds that count as one number: 2% either way, at least 0.02. A game rarely has a bet at exactly 1.50."""
+    gap = max(0.02, at * 0.02)
+    return round(max(1.01, at - gap), 2), round(at + gap, 2)
+
+
+def note(args, f):
+    """What to tell the person when the odds and the wins he asked for cannot both be had, or None."""
+    want, lo = _number(args.get("minp"), 1, 99, None), _number(args.get("lo"), 1.01, 1000, None)
+    if want is None:
+        return None
+    pays = f"A bet that wins {win_words(want).split(' (')[0]} pays about {100 / want:.2f} at most"
+    if f["at"] and f["minp"] < want:
+        return f"{pays}, so none is at {f['at']:g}. These win at least {win_words(f['minp'])}."
+    if not f["at"] and lo and f["lo"] < min(lo, _number(args.get("hi"), 1.01, 1000, lo)):
+        return f"{pays}, so the odds start from {f['lo']:g} here."
+    if f["minp"] < want:
+        return f"{pays}, so none is at these odds. These win at least {win_words(f['minp'])}."
+    return None
 
 
 def _number(v, lo, hi, default):
@@ -37,7 +63,10 @@ def parse(args, saved=None, sport="fb", base=None):
         got = {**base, **{k: v for k, v in (saved or {}).items() if k in DEFAULTS}}
     else:
         lo, hi = _number(args.get("lo"), 1.01, 1000, base["lo"]), _number(args.get("hi"), 1.01, 1000, base["hi"])
-        got = {**base, "mids": [m for m in args.getlist("mids") if re.fullmatch(r"\w{1,20}", m)][:400], "fam": args.get("fam") or "", "zone": args.get("zone") or "", "lo": min(lo, hi), "hi": max(lo, hi),
+        at = _number(args.get("at"), 1.01, 1000, None) if args.get("how") == "one" else None
+        if at:
+            lo, hi = around(at)
+        got = {**base, "mids": [m for m in args.getlist("mids") if re.fullmatch(r"\w{1,20}", m)][:400], "fam": args.get("fam") or "", "zone": args.get("zone") or "", "lo": min(lo, hi), "hi": max(lo, hi), "at": at,
                "minp": _number(args.get("minp"), 1, 99, base["minp"]), "dir": args.get("dir") or "all",
                "tid": [t for t in args.getlist("tid") if t][:200], "goal": _number(args.get("goal"), 1.01, 1000, None)}
         got["days"] = (saved or {}).get("days") or DEFAULTS["days"]
@@ -57,9 +86,12 @@ def simple(f, base):
     """The page asks for an odds range and how often a bet should win, so nothing else filters: a choice saved by an older version must not
     hide games unseen."""
     minp = f["minp"] if f["minp"] in WINS else base["minp"]
-    if 100 / f["lo"] <= minp:                       # no bet at these odds wins that often, so the odds asked for lead
-        minp = max([w for w in WINS if w < 80 / f["lo"]], default=1.0)
-    return {**base, "lo": f["lo"], "hi": f["hi"], "mids": f["mids"], "days": f["days"], "show": f["show"], "goal": f["goal"], "minp": minp}
+    lo, at = f["lo"], f.get("at")
+    if 100 / lo <= minp and minp >= 90 and not at and lo <= 1.5:      # he asks for bets that nearly always win: the lowest odds give way, not the wins
+        lo = 1.02 if minp >= 95 else 1.05           # 1.01 pays next to nothing; he can still type it
+    elif 100 / lo <= minp:                          # no bet at these odds wins that often, so the odds asked for lead
+        minp = max([w for w in WINS if w < 80 / lo], default=1.0)
+    return {**base, "lo": lo, "at": at, "hi": f["hi"], "mids": f["mids"], "days": f["days"], "show": f["show"], "goal": f["goal"], "minp": minp}
 
 
 def _odds(f):

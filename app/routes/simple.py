@@ -432,7 +432,7 @@ def today_page(markets=False):
     shown = [(c["event_id"], c["match"]) for c in cards][:40]
     soon = record.closing_soon(con, now)
     return render_template(
-        "simple/picks.html", job_id=reviews.job_id(job) if reviewing else None, how_many=f["show"] or ranking.SHOWN, counts=HOW_MANY, outside_on=outside_on, backed=sum(1 for c in cards if c["outside_rank"] == 0), setup=_setup(con), key_said=request.args.get("key"), cards=cards, unstatted=unstatted, strong=today.STRONG, markets_page=markets, kinds=kinds, n_kind_games=n_kind_games,
+        "simple/picks.html", odds_note=choice.note(request.args, f) if today.STRONG and "f" in request.args else None, job_id=reviews.job_id(job) if reviewing else None, how_many=f["show"] or ranking.SHOWN, counts=HOW_MANY, outside_on=outside_on, backed=sum(1 for c in cards if c["outside_rank"] == 0), setup=_setup(con), key_said=request.args.get("key"), cards=cards, unstatted=unstatted, strong=today.STRONG, markets_page=markets, kinds=kinds, n_kind_games=n_kind_games,
         n_checked=ready, more_show=min(ranking.MAX_SHOWN, (f["show"] or ranking.SHOWN) + ranking.SHOWN),
         date_show=dates.show(date_val), from_day=dates.show(span[0].isoformat()), to_day=dates.show(span[1].isoformat()), sport=sport, mode=mode, days=days, date_val=date_val, 
         flow=flow, board=board, step=step, f=f, wins=list(choice.WINS), f_base=choice.parse({}, None, sport, choice.MARKET_DEFAULTS if markets else None), combo=combo, more=more,
@@ -475,12 +475,12 @@ def parlay():
     if asked:
         goal = min(goal, 10000.0)
         start, end = dates.window(first, last)
-        pool, bb_of = [], {}
+        pool, bb_of, low = [], {}, 1.10 if minp < 90 else 1.01          # a bet that wins 9 times in 10 pays about 1.10 at most
         for s in (("fb", "bb") if sport == "both" else (sport,)):
-            f = {**choice.parse({}, None, s), "lo": 1.10, "hi": 1000.0, "minp": minp}
+            f = {**choice.parse({}, None, s), "lo": low, "hi": 1000.0, "minp": minp}
             for g, cands in find(con, s, max(start, now), end, f):
                 n_games += 1
-                good = [c for c in cands if not c["push"] and c["odds"] >= 1.10 and c["prob"] * 100 >= minp and c["cost"] <= bet_types.CEILING]
+                good = [c for c in cands if not c["push"] and c["odds"] >= low and c["prob"] * 100 >= minp and c["cost"] <= bet_types.CEILING]
                 if good:
                     bb_of[g["event_id"]] = s == "bb"
                     pool.append(good)

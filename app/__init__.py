@@ -79,7 +79,8 @@ def create_app(config=None):
     if config:
         app.config.update(config)
     app.teardown_appcontext(close_db)
-    app.jinja_env.filters.update(kickoff=kickoff, ago=ago, pct=pct, one_in=one_in, league=league)
+    from .analysis import choice
+    app.jinja_env.filters.update(kickoff=kickoff, ago=ago, pct=pct, one_in=one_in, league=league, wins=choice.win_words)
     from .routes import date_presets
     app.jinja_env.globals.update(now_ms=lambda: int(time.time() * 1000), date_presets=date_presets)
 

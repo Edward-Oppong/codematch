@@ -16,7 +16,7 @@ NAMES = {"result": "Who wins", "goals": "Goals", "team_goals": "Goals of one tea
          "points": "Points", "team_points": "Points of one team", "quarters": "Quarters", "specials": "Specials"}
 CEILING = 7.0           # a type whose best bet costs more than this per 100 sits the game out
 SURE = 0.60             # what remember() keeps wins at least this often, like the page at its start
-EDGES = (1.15, 1.2, 1.3, 1.4, 1.5, 1.65, 1.8, 2.0, 2.5, 3.0, 4.0, 6.0, 10.0, 50.0)
+EDGES = (1.01, 1.04, 1.08, 1.15, 1.2, 1.3, 1.4, 1.5, 1.65, 1.8, 2.0, 2.5, 3.0, 4.0, 6.0, 10.0, 50.0)
 KEEP = 4                # bets kept of one type between two of these odds
 _HALF = re.compile(r"\b(1st|2nd|first|second|both|either|scoring) (h|half|halves)\b|\bHT\b|\b[12]H\b|halftime", re.I)
 _RESULT = re.compile(r"1x2|double chance|no bet|\bdnb\b|handicap|winning margin|win marg|to lead by|^winner|overtime\b.*\?|will there be overtime", re.I)
@@ -92,6 +92,31 @@ def save(con, ev, saved_at):
     con.execute("DELETE FROM type_bets WHERE event_id=?", (ev["eventId"],))
     con.executemany(f"INSERT INTO type_bets VALUES({','.join('?' * 15)})", rows or [(ev["eventId"], "", *[None] * 12, saved_at)])
     remember(con, ev, rows)
+
+
+FILLED = "bets_from_101"         # set once the games of an older version have their bets below 1.15 too
+
+
+def refill(path):
+    """Games saved before v66 kept no bet under 1.15, so none that wins 9 times in 10. Work out the coming ones again, once, in the background."""
+    from ..db import connect
+    con, n = connect(path), 0
+    try:
+        if store.get_blob(con, FILLED):
+            return 0
+        for r in con.execute("SELECT event_id FROM events WHERE start_ms>? ORDER BY start_ms", (time.time() * 1000,)).fetchall():
+            row = store.get_event(con, r["event_id"])
+            if row:
+                store.ensure_picks(con, [r["event_id"]])
+                save(con, row[0], row[1])
+                con.commit()
+                n += 1
+                time.sleep(0.05)
+        store.put_blob(con, FILLED, "meta", {"n": n})
+        con.commit()
+    finally:
+        con.close()
+    return n
 
 
 def remember(con, ev, rows):

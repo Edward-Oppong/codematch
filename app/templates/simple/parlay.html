@@ -8,7 +8,7 @@
 <form method="get" class="card goal parlay">
   <label>Total odds I want <input name="odds" type="number" min="1.01" max="10000" step="0.01" value="{{ '%g'|format(goal) if goal else '' }}" placeholder="5.00" required></label>
   <label>Sport <select name="sport">{% for v, t in [('both', 'Both'), ('fb', 'Football'), ('bb', 'Basketball')] %}<option value="{{ v }}"{{ ' selected' if v == sport }}>{{ t }}</option>{% endfor %}</select></label>
-  <label>Each pick wins at least <select name="minp">{% for w in wins %}<option value="{{ '%g'|format(w) }}"{{ ' selected' if w == minp }}>{{ (w / 10)|int }} time{{ 's' if w > 10 }} in 10</option>{% endfor %}</select></label>
+  <label>Each pick wins at least <select name="minp">{% for w in wins %}<option value="{{ '%g'|format(w) }}"{{ ' selected' if w == minp }}>{{ w|wins }}</option>{% endfor %}</select></label>
   <label>From <input name="from" value="{{ from_day }}" size="11" inputmode="numeric"></label>
   <label>To <input name="to" value="{{ to_day }}" size="11" inputmode="numeric"></label>
   <button>Build it</button>
