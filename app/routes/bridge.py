@@ -433,7 +433,19 @@ def fetch_leagues():
 
 def _next_round(con, j):
     """A fetch in two rounds (a booking code) has its first one in. Returns the requests of the second, or [] when there is none."""
-    return _code_round(con, j) if j.get("next") == "code" else _slips_round(con, j) if j.get("next") == "slips" else []
+    return _code_round(con, j) if j.get("next") == "code" else _slips_round(con, j) if j.get("next") == "slips" else _results_round(con, j) if j.get("next") == "results" else []
+
+
+def _results_round(con, j):
+    """The codes to check are in: now the scores of their games."""
+    from . import slips
+    reqs = slips.scores_left(con, j)
+
+    def go(job):
+        job.pop("next", None)
+        job["requests"] = job["requests"] + reqs
+        return reqs
+    return _update_job(con, j["id"], go)[1] or []
 
 
 def _slips_round(con, j):
@@ -802,7 +814,7 @@ def job():
         return jsonify(requests=[], sr_token=sr_token, sr_base=base,
                        message="nothing queued. In CodeMatch, press a \"Fetch with the CodeMatch "
                                "button\" button first, or open a match page here and click again.")
-    if outdated and j.get("next") == "slips":
+    if outdated and j.get("next") in ("slips", "results"):
         return jsonify(requests=[], sr_token=sr_token, sr_base=base, message="this bookmark is an old one. In CodeMatch, open Settings, drag the new "
                        "button to your bookmarks bar, delete this one, then click the new one here.")
     return jsonify(sr_token=sr_token, sr_base=base, **(_hand_out(con, outdated) or {"requests": []}))
@@ -1294,7 +1306,7 @@ def done():
             j = _update_job(con, job_id, lambda x: x.update(outside=said))[0] or j
     from ..analysis import today as today_rules
     stats_in = j.get("sr_received", 0) > 0 or not today_rules.needs_stats(con)
-    if not made_codes(j) and not j.get("slips") and (j.get("received") or j.get("sr_received")) and stats_in:   # games with their stats, then the review
+    if not made_codes(j) and not j.get("slips") and not j.get("results") and (j.get("received") or j.get("sr_received")) and stats_in:   # games with their stats, then the review
         try:
             from .activity import review_after_fetch
             review_after_fetch(current_app._get_current_object(), con, j.get("sport") if j.get("span") else None, j.get("span"))
@@ -1335,6 +1347,9 @@ OLD_BUTTON = ("Team stats were NOT fetched: the CodeMatch bookmark you clicked i
 
 
 def summary(j, con=None):
+    if j.get("results"):
+        n = sum(ok and "final score" in m for ok, m in j["msgs"])
+        return f"{n} score{'s' if n != 1 else ''} in."
     if j.get("price_first"):
         return _league_summary(j)
     if j.get("calendar") and con is not None:
@@ -1405,6 +1420,8 @@ def status():
     if j["status"] == "done" and j.get("check") is not None:
         from flask import render_template
         out["check_html"] = render_template("_odds_check.html", c=odds_check(get_db(), j))
+    if j["status"] == "done" and j.get("results"):                      # also when SportyBet knew nothing: the page says so
+        out["redirect_to"] = j["redirect_to"]
     if j["status"] == "done" and j.get("ticked") and j.get("received") and not j.get("nothing"):           # with or without stats: the odds are enough for picks
         out["redirect_to"] = j["redirect_to"]
     if j["status"] == "done" and j.get("league_import") and not j.get("check") and (j.get("received") or not j.get("calendar")):

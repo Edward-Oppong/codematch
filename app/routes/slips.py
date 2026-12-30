@@ -6,6 +6,7 @@ import time
 from flask import Blueprint, jsonify, redirect, render_template, request, url_for
 
 from .. import store
+from ..analysis import check
 from ..analysis import codes as review
 from ..analysis import shared, today
 from ..db import get_db
@@ -18,6 +19,7 @@ BANDS = ((1, 10), (10, 100), (100, None))         # small, middle and big total 
 PER_PAGE = 14                                     # a Code Hub page holds about 20, of which some cannot be used
 MAX_GAMES = 100                                   # games fetched in full after the codes, the most shared first
 SET = "slips_set"
+CHECKED = "slips_checked"
 
 
 def _set(con):
@@ -104,6 +106,61 @@ def fetch():
                redirect_to=url_for("slips.index", view="games"))
     _save(con, job)
     return jsonify(id=job["id"], n=len(reqs), notes=[])
+
+
+@bp.get("/slips/results")
+def results():
+    """How codes and matches ended."""
+    from .simple import _fill_counts
+    con, now = get_db(), now_ms()
+    got = store.get_blob(con, CHECKED)
+    asked = got[0] if got else {}
+    one = (request.args.get("code") or "").upper()
+    if one:
+        asked = {"codes": [one], "matches": []}
+    _fill_counts(con)
+    saved = check.load(con)
+    codes = [(c, check.code(con, c, now, saved)) for c in asked.get("codes") or []]
+    return render_template("slips/results.html", codes=[r for _, r in codes if r], lost_codes=[c for c, r in codes if not r], matches=[m for m in (check.match(con, e, saved) for e in asked.get("matches") or []) if m],
+                           asked=asked, one=one or None, n_made=len(check.made(con)), most=check.MOST, missing=len(check.need(con, asked.get("codes") or [], asked.get("matches") or [], now)))
+
+
+@bp.post("/slips/check")
+def ask_results():
+    """Keep what the person wants checked, and queue only what is not known yet: codes never fetched, and games that are over without a score."""
+    from .bridge import _save, make_job
+    con, f = get_db(), request.form
+    how = f.get("how")
+    if how == "made":
+        codes, matches, bad = check.made(con), [], []
+    elif how == "again":
+        got = store.get_blob(con, CHECKED)
+        codes, matches, bad = (got[0].get("codes") or [], got[0].get("matches") or [], []) if got else ([], [], [])
+    else:
+        codes, matches, bad = check.read(f.get("what", ""))
+    codes, matches = codes[:check.MOST], matches[:check.MOST]
+    if not codes and not matches:
+        return jsonify(error=f"\"{bad[0]}\" is not a booking code or a match number." if bad else "Paste a booking code, a match number or the link of a match page."), 400
+    store.put_blob(con, CHECKED, "meta", {"codes": codes, "matches": matches, "at": int(time.time())})
+    page = url_for("slips.results")
+    unknown = [c for c in codes if not check.legs_of(con, c)]
+    games = check.need(con, codes, matches, now_ms())
+    if not unknown and not games:
+        return jsonify(go=page)
+    reqs = (list(snippets.codes_snippet(unknown).requests) if unknown else []) + (list(snippets.events_snippet(games).requests) if games else [])
+    job = make_job(con, "results", reqs)
+    job.update(results={"codes": codes, "matches": matches, "asked": [g[0] for g in games]}, redirect_to=page)
+    if unknown:
+        job["next"] = "results"
+    _save(con, job)
+    return jsonify(id=job["id"], n=len(reqs), notes=[])
+
+
+def scores_left(con, job):
+    """The codes are in: the requests for the games in them that are over and have no score yet."""
+    r = job["results"]
+    games = [g for g in check.need(con, r["codes"], r["matches"], now_ms()) if g[0] not in r["asked"]]
+    return list(snippets.events_snippet(games).requests) if games else []
 
 
 def _spread(rows, want):

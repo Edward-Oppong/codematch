@@ -299,6 +299,7 @@
       const r = await queue;
       job = await r.json();
       if (!r.ok) throw Error(job.error || r.status);
+      if (job.go) { if (tab) tab.close(); location.href = job.go; return; }          // everything was known already
     } catch (e) {
       if (tab) tab.close();
       out.innerHTML = "<span class='msg err' role='alert' style='display:block'>Couldn't start the fetch: " + esc(e.message) + "</span>";
