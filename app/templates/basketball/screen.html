@@ -1,21 +1,19 @@
 {% extends "base.html" %}
 {% import "_macros.html" as m with context %}
-{% block title %}Basketball Market Screener · CodeMatch{% endblock %}
+{% block title %}One bet, find the games · CodeMatch{% endblock %}
 {% block body %}
-{{ m.basketball_flow_tracker(2) }}
 
-<h1>Basketball Market Screener</h1>
-<p class="lede">Choose the bet, find the teams: every basketball team or game in your leagues and dates that offers the bets you pick, ranked, and the code with the highest chance for the total odds you want.</p>
+<h1>Markets</h1>
 {{ m.basketball_tabs('screen', start, end) }}
+<p class="muted">Choose one bet, like 2 or more goals, and see the games where it is likeliest. <b>This list comes from the odds alone.</b> The AI checks your ticks when you make the code.</p>
 
 {% if not imported %}
-<p class="msg">No basketball leagues imported yet. Fetch some from <a href="{{ url_for('basketball.index') }}">Basketball Leagues</a> first.</p>
+<p class="msg">No games fetched yet. <a href="{{ url_for('simple.today_page', sport='bb', step=2) }}">Fetch your leagues</a> first.</p>
 {% else %}
 <form method="get" class="card filters" id="screen">
   <input type="hidden" name="mode" value="screen"><input type="hidden" name="sent" value="1">
   <div class="row" style="align-items:center; justify-content:space-between;">
     <span><b>Filter by League:</b> <small class="muted">({{ imported|length }} imported)</small></span>
-    <span class="small"><a href="{{ url_for('basketball.index') }}#get-leagues" style="color:var(--accent); font-weight:600;">+ Get More Leagues</a></span>
   </div>
   <div class="league-filter-box" role="group" aria-label="Leagues">
     {% for l in imported %}<label class="chip"><input type="checkbox" name="tid" value="{{ l.tournament_id }}"
@@ -57,11 +55,6 @@
     <label><input type="checkbox" name="one" value="1" {{ 'checked' if one }}> One selection per match</label>
     <label><input type="checkbox" name="noconf" value="1" {{ 'checked' if noconf }}> Leave out selections that contradict another from the same match</label>
     <label>List by <select name="rank">{% for k, v in ranks.items() %}<option value="{{ k }}" {{ 'selected' if rank == k }}>{{ v }}</option>{% endfor %}</select></label>
-  </div>
-  <div class="row goal">
-    <b>Find the highest-chance selections for total odds of at least</b>
-    <input name="todds" value="{{ '%g'|format(goal) if goal else '' }}" size="5" placeholder="e.g. 3" inputmode="decimal" aria-label="Target total odds">
-    <label>with at most <input name="maxlegs" value="{{ max_legs }}" size="3" inputmode="numeric"> selections</label>
   </div>
   <button>Show</button>
 </form>
@@ -125,7 +118,7 @@ document.querySelectorAll(".bet-find").forEach(box => box.addEventListener("inpu
 <td data-label="Market margin" class="num">{{ r.mkt_kept|pct(1) if r.mkt_kept is not none else '-' }}
 </tr>{% endfor %}
 </table></div>
-{{ m.make_bar("Make SportyBet booking codes from the ticked selections", split=True) }}
+{{ m.make_bar("Make SportyBet booking codes from the ticked selections") }}
 </form>
 {% endif %}
 {% endif %}

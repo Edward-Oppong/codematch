@@ -35,11 +35,14 @@
       <label>To <input name="to" id="day-to" value="{{ to_day }}" inputmode="numeric" size="11" placeholder="31/12/2026"></label></div>
     <p id="day-bad" class="msg err" role="alert" hidden></p>
     {% if board.chips %}
-    <p class="small muted">Tick the leagues you want. This is what SportyBet has now, listed {{ board.cal_at|ago }}.</p>
+    <p class="small muted">The leagues where SportyBet keeps the least are ticked for you. Change them if you like. This is what SportyBet has now, listed {{ board.cal_at|ago }}.</p>
     <div class="flow-tools"><input type="search" id="find-game" placeholder="Search a league or country" aria-label="Search a league or country">
       <button type="button" class="secondary small" id="only-new" aria-pressed="false" hidden></button>
+      <button type="button" class="secondary small" id="tick-good">Tick the good ones</button>
       <button type="button" class="secondary small" id="untick">Untick all</button></div>
-    <div class="chips" id="lg-chips">{% for l in board.chips %}<label class="lg-chip" data-text="{{ l.category }} {{ l.name }}" data-days='{{ l.days|tojson }}'{% if l.new %} data-new{% endif %}><input type="checkbox" name="tid" value="{{ l.tid }}"> <span>{{ l.category }}{{ ', ' if l.category }}{{ l.name }}{% if l.new %} <b class="new">New</b>{% endif %} <small></small></span></label>{% endfor %}</div>
+    <div id="lg-chips">{% for key, name, what in [('good', 'Good price', 'SportyBet keeps up to %g of every 100 on who wins'|format(price_good)), ('fair', 'Fair', 'up to %g'|format(price_fair)), ('dear', 'Expensive', 'more than that, so every bet here costs you more'), ('unknown', 'Price not known', 'the list came without odds for these')] %}{% set these = board.chips|selectattr('price', 'equalto', key)|list %}{% if these %}
+      <div class="price-group {{ key }}" data-price><h4>{{ name }} <span class="muted small">{{ what }}</span></h4>
+      <div class="chips">{% for l in these %}<label class="lg-chip" data-text="{{ l.category }} {{ l.name }}" data-price="{{ key }}" data-days='{{ l.days|tojson }}'{% if l.new %} data-new{% endif %}><input type="checkbox" name="tid" value="{{ l.tid }}"> <span>{{ l.category }}{{ ', ' if l.category }}{{ l.name }}{% if l.new %} <b class="new">New</b>{% endif %} <small></small>{% if l.cut is not none %} <small class="cut">keeps {{ '%.1f'|format(l.cut) }}</small>{% endif %}</span></label>{% endfor %}</div></div>{% endif %}{% endfor %}</div>
     <p id="find-none" class="muted" hidden>No league has games on these days. Try other days or clear the search.</p>
     <div class="flow-go"><button type="button" data-cm-queue="{{ url_for('bridge.fetch_leagues') }}" data-label="Games of the ticked leagues" id="get-ticked">Get the picks</button>
       <span class="muted small" id="flow-count" aria-live="polite"></span>
@@ -53,29 +56,38 @@
     {% endif %}
     {% if board.saved %}<details class="small"><summary>Games already in ({{ board.saved }})</summary><ul class="plain flow-list">{% for d in board.days %}{% for l in d.leagues %}{% for g in l.games if g.state != 'listed' %}<li><b>{{ g.name }}</b> <small class="muted">{{ l.category }}{{ ', ' if l.category }}{{ l.name }} · {{ g.start_ms|kickoff('%d/%m/%Y %H:%M') }} · <span class="{{ 'good' if g.state == 'in' }}">{{ g.words }}</span></small></li>{% endfor %}{% endfor %}{% endfor %}</ul></details>{% endif %}
   </form>
+  {% if board.fresh and board.chips %}<form class="fetch soon" onsubmit="return false"><input type="hidden" name="sport" value="{{ sport }}"><input type="hidden" name="soon" value="1">
+    <button type="button" class="secondary small" data-cm-queue="{{ url_for('bridge.fetch_leagues') }}" data-label="Games of the next 3 hours" id="get-soon">Next 3 hours</button>
+    <span class="cm-status muted small" aria-live="polite">Only games that start soon, from the leagues with the best price.</span></form>{% endif %}
   {% if board.cal_missing %}<p class="msg err"><b>{{ board.cal_missing }} of SportyBet's {{ board.cal_total }} games did not arrive.</b> Get the list again to get them.</p>{% endif %}
   {% if board.hidden %}<p class="small muted">{{ board.hidden }} simulated game{{ 's are' if board.hidden != 1 else ' is' }} left out. A computer plays them, so team stats mean nothing there.</p>{% endif %}
   {{ m.reset_fetch_button() }}
 </details>
 {% endif %}
-<section class="card flow{{ ' now' if step == 3 or markets_page }}" id="picks">
-  <h3><span class="n">2</span> Your picks</h3>
-  {% if cards %}<p class="small" id="checked-line"><b>{{ n_checked }} game{{ 's' if n_checked != 1 }} checked, {{ n_good }} with a good bet.</b> {{ cards|length }} pick{{ 's' if cards|length != 1 }} below, the likeliest to win first. <span class="muted">Each game shows one bet, chosen from its best priced bet of every type.</span>{% if outside_on %} {{ backed }} of them {{ 'are' if backed != 1 else 'is' }} paid about as well as other bookmakers say is fair, and {{ 'those come' if backed != 1 else 'that one comes' }} first.{% endif %}</p>
+{% if not markets_page or n_kind_games %}<section class="card flow{{ ' now' if step == 3 or markets_page }}" id="picks">
+  <h3><span class="n">2</span> {{ 'The best bet of every type' if f.each else 'Your picks' }}</h3>
+  {% if soon %}<p class="msg small" id="soon-line"><b>Only games that start before {{ soon_end|kickoff('%H:%M') }}.</b> <a href="{{ url_for('simple.today_page', sport=sport) }}">Show all games</a></p>{% endif %}
+  <div id="pick-head">{% if cards %}<p class="small" id="checked-line"><b>{{ n_checked }} game{{ 's' if n_checked != 1 }} checked, {{ n_good }} with a good bet.</b> {{ cards|length }} pick{{ 's' if cards|length != 1 }} below, the likeliest to win first. <span class="muted">Each game shows one bet, chosen from its best priced bet of every type.</span>{% if outside_on %} {{ backed }} of them {{ 'are' if backed != 1 else 'is' }} paid about as well as other bookmakers say is fair, and {{ 'those come' if backed != 1 else 'that one comes' }} first.{% endif %}</p>
   {% if not outside_on and not markets_page %}<p class="small muted">Want every pick checked against other bookmakers? Add a free key from the-odds-api.com in <a href="{{ url_for('imports.index') }}#outside">Settings</a>.</p>{% endif %}{% endif %}
+  </div>
   {% if unstatted %}<form class="fetch" id="missing-stats" onsubmit="return false">{% for e in unstatted %}<input type="hidden" name="eid" value="{{ e }}">{% endfor %}
     <span class="small muted">{{ unstatted|length }} of these picks come{{ 's' if unstatted|length == 1 }} from the odds only.</span>
     <button type="button" class="secondary small" data-cm-queue="{{ url_for('bridge.stats_games') }}" data-label="Team stats">Get their team stats</button>
     <span class="cm-status muted small" aria-live="polite"></span></form>{% endif %}
   <form method="get" class="pick-filters" id="pick-filters">
-    <input type="hidden" name="f" value="1"><input type="hidden" name="sport" value="{{ sport }}">{% if date_val %}<input type="hidden" name="date" value="{{ date_show }}">{% endif %}
+    <input type="hidden" name="f" value="1"><input type="hidden" name="sport" value="{{ sport }}">
     {% for v in f.mids %}<input type="hidden" name="mids" value="{{ v }}">{% endfor %}
+    {% if soon %}<input type="hidden" name="soon" value="{{ soon }}">{% else %}<label>Games of <span class="pair"><input name="from" value="{{ from_day }}" size="10" inputmode="numeric" aria-label="Games from"> to <input name="to" value="{{ to_day }}" size="10" inputmode="numeric" aria-label="Games to"></span></label>
+    <button class="secondary small">Show</button>{% endif %}
+    <details id="own"{{ ' open' if f.own }}><summary class="small">My own choice <span class="muted">{{ 'in use' if f.own else 'off. Leave it off and the system and the AI find the best bet of each game' }}</span></summary>
+    <div class="own-row">
     <label>Odds <select name="how" id="odds-how"><option value="range">A range</option><option value="one"{{ ' selected' if f.at }}>One number</option></select></label>
-    <label data-how="range"{{ ' hidden' if f.at }}>From, to <span class="pair odds"><input name="lo" value="{{ '%g'|format(f_base.lo if f.at else f.lo) }}" inputmode="decimal" aria-label="Lowest odds"> to <input name="hi" value="{{ '%g'|format(f_base.hi if f.at else f.hi) }}" inputmode="decimal" aria-label="Highest odds"></span></label>
+    <label data-how="range"{{ ' hidden' if f.at }}>From, to <span class="pair odds"><input name="lo" value="{{ '%g'|format(f.lo) if f.own and not f.at }}" placeholder="any" inputmode="decimal" aria-label="Lowest odds"> to <input name="hi" value="{{ '%g'|format(f.hi) if f.own and not f.at and f.hi < 1000 }}" placeholder="any" inputmode="decimal" aria-label="Highest odds"></span></label>
     <label data-how="one"{{ ' hidden' if not f.at }}>Odds of about <span class="pair odds"><input name="at" value="{{ '%g'|format(f.at) if f.at else '' }}" inputmode="decimal" placeholder="1.50" aria-label="Odds of about"></span></label>
-    <label>Wins at least <select name="minp">{% for w in wins %}<option value="{{ '%g'|format(w) }}"{{ ' selected' if w == f.minp or (loop.first and f.minp not in wins) }}>{{ w|wins }}</option>{% endfor %}</select></label>
-    <label>Games of <span class="pair"><input name="from" value="{{ from_day }}" size="10" inputmode="numeric" aria-label="Games from"> to <input name="to" value="{{ to_day }}" size="10" inputmode="numeric" aria-label="Games to"></span></label>
-    <button class="secondary small">Show</button>{% if f.lo != f_base.lo or f.hi != f_base.hi or f.minp != f_base.minp %} <a class="small" href="{{ url_for(request.endpoint, sport=sport, f=1, date=date_show or None, mids=f.mids) }}">Clear</a>{% endif %}
-    {% if ai_on %}<span class="small muted">The AI looks at every game that has a good bet, about 5 a minute. Groq's free day covers about 130.</span>{% endif %}
+    <label>Wins at least <select name="minp"><option value="">The system decides</option>{% for w in wins %}<option value="{{ '%g'|format(w) }}"{{ ' selected' if f.own and w == f.minp and request.args.get('minp') }}>{{ w|wins }}</option>{% endfor %}</select></label>
+    <button class="secondary small">Use my choice</button></div></details>
+    {% if f.own %}<p class="msg small wide" id="own-line"><b>Using your choice: {{ said or 'your own odds' }}.</b> Everything here was looked for with that. <a href="{{ url_for(request.endpoint, sport=sport, date=date_show or None, mids=f.mids, soon=soon) }}">Clear it</a></p>
+    {% elif not f.mids %}<span class="small muted wide">The same rules for every game: odds of at least {{ '%.2f'|format(f.lo) }}, wins at least {{ '%g'|format(f.minp / 10) }} times in 10, costs at most {{ '%g'|format(ceiling) }} per 100.{% if ai_on %} The AI looks at about 5 games a minute, and Groq's free day covers about 130.{% endif %}</span>{% endif %}
     {% if f.at %}<span class="small muted wide">Bets at {{ '%.2f'|format(f.lo) }} to {{ '%.2f'|format(f.hi) }} count as {{ '%g'|format(f.at) }}.</span>{% endif %}
   </form>
   {% if odds_note %}<p class="msg small" id="odds-note">{{ odds_note }}</p>{% endif %}
@@ -90,17 +102,11 @@
   <section class="msg{{ ' err' if not reviewing }}" id="undecided"{% if reviewing %} data-review="{{ url_for('activity.review_status', job=job_id) }}"{% endif %}>
     {% if reviewing %}<b>The AI is looking at {{ undecided|length }} more game{{ 's' if undecided|length != 1 }}.</b> <span id="review-count" aria-live="polite"></span> Each one appears below as soon as it is decided, the best priced games first. This takes about {{ minutes }} minute{{ 's' if minutes != 1 }}.
     {% else %}<b>{{ undecided|length }} game{{ 's' if undecided|length != 1 }} could not be decided by the AI, so {{ 'they are' if undecided|length != 1 else 'it is' }} not shown as {{ 'picks' if undecided|length != 1 else 'a pick' }}.</b> {{ ai_note or '' }}
-    <form method="post" action="{{ url_for('activity.review_start', sport=sport, mode=mode, date=date_val or None) }}"><button class="secondary small">Review them again</button></form>{% endif %}
+    <form method="post" action="{{ url_for('activity.review_start', job=job_id, back=request.full_path) }}"><button class="secondary small">Review them again</button></form>{% endif %}
     <details class="small"><summary>Which games?</summary><p>{{ undecided|join(', ') }}</p></details>
   </section>
   {% endif %}
   </div>
-  {% if closing %}
-  <div class="fetch closing">
-    <button type="button" class="secondary" data-cm-job='{{ closing.requests|tojson }}' data-label="Closing prices">Record closing prices ({{ n_closing }})</button>
-    <span class="cm-status muted small" aria-live="polite">{{ n_closing }} game{{ 's' if n_closing != 1 }} you were shown kick{{ 's' if n_closing == 1 }} off within 3 hours. Fetching the odds now shows whether our picks beat the final price, the quickest test of whether they are any good.</span>
-  </div>
-  {% endif %}
   {% if refresh %}
   <div class="fetch refresh">
     <button type="button" class="secondary" data-cm-job='{{ refresh.requests|tojson }}' data-label="Refresh odds">Refresh odds</button>
@@ -109,12 +115,14 @@
   {% endif %}
 
   <form class="picker" id="pick-form" onsubmit="return false">
+  <div class="tickbar" id="pick-tools" hidden><button type="button" class="secondary small" data-best="3" title="The three likeliest picks of the whole list">Best 3</button> <button type="button" class="secondary small" data-best="5" title="The five likeliest picks of the whole list">Best 5</button> <button type="button" class="link" data-best="0">Untick all</button>
+    <span class="muted small">Tick the picks you want in one code. Fewer picks win more often.</span></div>
+  <nav class="pages" id="pick-pages" aria-label="Pages of picks" data-size="{{ page_size }}" hidden></nav>
   <div id="pick-list">
   {% if cards %}
     {% if combo %}<p class="msg good"><b>{{ combo.n }} pick{{ 's' if combo.n != 1 }} ticked for total odds of {{ '%.2f'|format(combo.odds) }}.</b> The chance that they all win is about {{ combo.prob|one_in if combo.prob < 0.5 else combo.prob|pct }}. They are the likeliest set of these picks that reaches {{ '%g'|format(f.goal) }}.{% if combo.cost > 0 %} On average this costs about <b>{{ '%.0f'|format(combo.cost) }}</b> for every 100 staked{% if combo.n > 1 and combo.cost - combo.single >= 0.5 %}, against {{ '%.0f'|format(combo.single) }} if you play them one by one{% endif %}.{% endif %}</p>
     {% elif f.goal and reviewing %}<p class="msg">Your picks for total odds of {{ '%g'|format(f.goal) }} are chosen when the reviews are done.</p>
     {% elif f.goal %}<p class="msg">These picks can't reach total odds of {{ '%g'|format(f.goal) }}. Ask for less, or widen the filters.</p>{% endif %}
-    {{ s.tickbar() }}
     <div class="picks">{% for c in cards %}
       <div>{{ s.pick_card(c, c.ticked) }}
       </div>
@@ -122,8 +130,7 @@
     {% if dear %}<p class="muted small">{{ dear }} game{{ 's' if dear != 1 }} left out: every bet there costs more than {{ '%g'|format(ceiling) }} per 100.</p>{% endif %}
     {% if held %}<p class="muted small">Held back before showing: {{ held }}.</p>{% endif %}
   {% elif undecided %}
-  {% elif markets_page and not f.mids %}<p class="muted">Tick at least one market above.</p>
-  {% elif not board.saved and not n_games %}<p class="muted">Your picks appear here after you fetch your leagues.</p>
+    {% elif not board.saved and not n_games %}<p class="muted">Your picks appear here after you fetch your leagues.</p>
   {% elif passed %}<p><b>The AI left out every game on this list.</b> Its reasons are below.</p>
   {% elif not n_games %}<p><b>No games with these {{ 'markets' if markets_page else 'days' }}.</b> {% if markets_page %}Tick other markets, or choose more days.{% else %}Choose other days or leagues above.{% endif %}</p>
   {% elif held %}<p><b>The odds need a refresh.</b> {{ n_games }} game{{ 's' if n_games != 1 }} found, but: {{ held }}. Fetch your leagues again.</p>
@@ -137,20 +144,60 @@
     {% for p in passed %}<p>{{ p.match }}: {{ p.reason or 'no reason given' }}</p>{% endfor %}</details>{% endif %}
   {% if ai_note and not undecided %}<p class="muted small">{{ ai_note }}</p>{% endif %}
   </div>
-</section>
+</section>{% endif %}
+<script>
+(function () {
+  // a long list comes in pages of 50; ticks stay when the page changes, also when the AI adds picks
+  const nav = document.getElementById("pick-pages"), tools = document.getElementById("pick-tools"); if (!nav) return;
+  const SIZE = +nav.dataset.size; let at = 0;
+  const boxes = () => [...document.querySelectorAll("#pick-list input[name=sel]")];
+  const draw = () => {
+    const all = [...document.querySelectorAll("#pick-list .picks > div")], n = Math.ceil(all.length / SIZE);
+    at = Math.min(at, Math.max(0, n - 1)); tools.hidden = !all.length; nav.hidden = n < 2;
+    all.forEach((d, i) => { d.hidden = Math.floor(i / SIZE) !== at; });
+    nav.replaceChildren(...Array.from({ length: n }, (_, i) => {
+      const b = document.createElement("button"), a = i * SIZE, on = all.slice(a, a + SIZE).filter(d => d.querySelector("input[name=sel]:checked")).length;
+      b.type = "button"; b.className = i === at ? "on" : ""; b.setAttribute("aria-current", i === at);
+      b.textContent = "Games " + (a + 1) + " to " + Math.min(a + SIZE, all.length) + (on ? " (" + on + " ticked)" : "");
+      b.addEventListener("click", () => { at = i; draw(); nav.scrollIntoView({ block: "start" }); });
+      return b;
+    }));
+  };
+  tools.addEventListener("click", e => {
+    const b = e.target.closest("[data-best]"); if (!b) return;
+    const all = boxes(), n = +b.dataset.best; all.forEach((x, i) => { x.checked = i < n; });
+    if (all.length) all[0].dispatchEvent(new Event("change", { bubbles: true }));
+    if (n) at = 0; draw();
+  });
+  document.getElementById("pick-form").addEventListener("change", draw);
+  document.addEventListener("cm-times", draw);
+  draw();
+})();
+</script>
 <script>
 (function () {
   const f = document.getElementById("flow-games"); if (!f) return;
   if (!document.getElementById("day-from")) return;
   const $ = id => document.getElementById(id), chips = [...f.querySelectorAll(".lg-chip")], MAX = 200, key = "cm-leagues-" + f.dataset.sport + "-" + f.dataset.list;      // ticks last as long as this list
-  let onlyNew = false;
+  const ENOUGH = 100;                                  // games ticked by themselves at most: about 20 minutes for the AI
+  let onlyNew = false, mine = false;                    // mine: he changed the ticks himself, so they are left alone
   chips.forEach(c => { c.days = JSON.parse(c.dataset.days); c.box = c.querySelector("input"); });
   const iso = v => { const m = v.trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/); if (!m) return "";
     const t = m[3] + "-" + m[2].padStart(2, "0") + "-" + m[1].padStart(2, "0"), d = new Date(t + "T00:00:00Z"); return !isNaN(d) && d.toISOString().slice(0, 10) === t ? t : ""; };
+  const played = (c, a, z) => { let n = 0; for (const d in c.days) if (d >= a && d <= z) n += c.days[d][0]; return n; };
+  const auto = (a, z) => {                              // the leagues with a good price, the cheapest first; the fair ones only when there is no good one
+    let left = ENOUGH, any = false;
+    chips.forEach(c => { c.box.checked = false; });
+    for (const word of ["good", "fair"]) {
+      if (any) break;
+      for (const c of chips) if (c.dataset.price === word) { const n = played(c, a, z); if (n && (n <= left || !any)) { c.box.checked = any = true; left -= n; } }
+    }
+  };
   const draw = () => {
     const a = iso($("day-from").value), z = iso($("day-to").value), q = ($("find-game") || { value: "" }).value.trim().toLowerCase(), bad = $("day-bad");
     bad.textContent = !a || !z ? "Write the dates like 27/12/2026." : z < a ? "The first date is after the last one." : ""; bad.hidden = !bad.textContent;
     if (!chips.length) return;
+    if (!mine && !bad.textContent) auto(a, z);
     let seen = 0, games = 0, leagues = 0, fresh = 0;
     chips.forEach(c => {
       let n = 0, got = 0;
@@ -162,19 +209,21 @@
       if (c.box.checked && n) { games += n; leagues++; }
     });
     $("only-new").hidden = !fresh && !onlyNew; $("only-new").textContent = onlyNew ? "Show all leagues" : "Show " + fresh + " new league" + (fresh > 1 ? "s" : ""); $("only-new").setAttribute("aria-pressed", onlyNew);
+    f.querySelectorAll("[data-price].price-group").forEach(g => { g.hidden = ![...g.querySelectorAll(".lg-chip")].some(c => !c.hidden); });
     $("find-none").hidden = !!seen || !!bad.textContent;
     $("flow-count").textContent = !leagues ? "Tick at least one league." : leagues + " league" + (leagues > 1 ? "s" : "") + " ticked, " + games + " game" + (games > 1 ? "s" : "") + (games > MAX ? ". The first " + MAX + " come now, press again for the rest." : "");
-    try { sessionStorage.setItem(key, JSON.stringify([$("day-from").value, $("day-to").value, chips.filter(c => c.box.checked).map(c => c.box.value)])); } catch (e) {}
+    try { sessionStorage.setItem(key, JSON.stringify([$("day-from").value, $("day-to").value, chips.filter(c => c.box.checked).map(c => c.box.value), mine])); } catch (e) {}
   };
   try {
     const had = JSON.parse(sessionStorage.getItem(key) || "null");
     if (had) { if (!new URLSearchParams(location.search).get("date")) { $("day-from").value = had[0]; $("day-to").value = had[1]; }
-      chips.forEach(c => { c.box.checked = had[2].includes(c.box.value); }); }
+      mine = !!had[3]; chips.forEach(c => { c.box.checked = had[2].includes(c.box.value); }); }
   } catch (e) {}
-  f.addEventListener("input", draw); f.addEventListener("change", draw);
+  f.addEventListener("input", draw); f.addEventListener("change", e => { if (e.target.name === "tid") mine = true; draw(); });
   f.addEventListener("keydown", e => { if (e.key === "Enter" && e.target.matches("input")) e.preventDefault(); });
   if ($("only-new")) $("only-new").addEventListener("click", () => { onlyNew = !onlyNew; draw(); });
-  if ($("untick")) $("untick").addEventListener("click", () => { chips.forEach(c => { c.box.checked = false; }); draw(); });
+  if ($("tick-good")) $("tick-good").addEventListener("click", () => { mine = false; draw(); });
+  if ($("untick")) $("untick").addEventListener("click", () => { mine = true; chips.forEach(c => { c.box.checked = false; }); draw(); });
   draw();
 })();
 </script>
@@ -189,7 +238,7 @@
     const page = new DOMParser().parseFromString(await (await fetch(location.href)).text(), "text/html");
     const on = new Set([...document.querySelectorAll("#pick-list input[name=sel]:checked")].map(i => i.value));
     if (!page.getElementById("pick-list")) return false;
-    for (const id of ["pick-list", "pick-foot"]) document.getElementById(id).replaceChildren(...page.getElementById(id).childNodes);
+    for (const id of ["pick-head", "pick-list", "pick-foot"]) document.getElementById(id).replaceChildren(...page.getElementById(id).childNodes);
     const left = page.getElementById("undecided");
     if (!left || !left.dataset.review) document.getElementById("pick-wait").replaceChildren(...page.getElementById("pick-wait").childNodes);
     document.querySelectorAll("#pick-list input[name=sel]").forEach(i => { i.checked = on.has(i.value); });

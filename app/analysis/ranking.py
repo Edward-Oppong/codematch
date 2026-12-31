@@ -181,6 +181,29 @@ def one_of_each_type(inside):
     return sorted(out, key=best)
 
 
+EACH = 2                # games the Markets page shows for a type of bet when nothing is ticked
+
+
+def best_of_types(inside):
+    """[(game, up to 3 bets of one type)]: for every type of bet the EACH games with its best priced bet. A game is used once."""
+    from . import bet_types, outside
+    best, by, used, out = lambda c: (outside.rank(c), c["cost"], -c["prob"]), {}, set(), []
+    for g, x in inside:
+        for t in {c["type"] for c in x if c.get("type")}:
+            mine = sorted((c for c in x if c["type"] == t and c["cost"] <= bet_types.CEILING), key=best)
+            if mine:
+                by.setdefault(t, []).append((g, mine))
+    for t in by:
+        by[t].sort(key=lambda p: best(p[1][0]))
+    for _ in range(EACH):
+        for t in sorted(by, key=lambda t: len(by[t])):               # the type with the fewest games chooses first
+            got = next((p for p in by[t] if p[0]["event_id"] not in used), None)
+            if got:
+                used.add(got[0]["event_id"])
+                out.append((got[0], got[1][:3]))
+    return sorted(out, key=lambda p: p[1][0]["cost"])
+
+
 def plan(rows, mode, f):
     """([(game, bets)], games left out for their price): every game with a bet inside the filters, the best priced first. There is no number to reach and none to stop
     at. f["good"]: a game whose every bet costs more than bet_types.CEILING is left out. f["show"]: only the first so many (a swap needs one). With total odds asked for, the likeliest set of bets that reaches
@@ -193,6 +216,8 @@ def plan(rows, mode, f):
             dear += 1
             continue
         inside.append((g, x))
+    if f.get("each"):
+        return best_of_types(inside), dear
     aim = {}
     if f.get("goal"):
         got = target.best_for_odds([x for _, x in inside], f["goal"]) or []

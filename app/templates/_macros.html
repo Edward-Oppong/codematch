@@ -61,12 +61,10 @@
 
 {# Under a list of picks: a live count of the ticked picks, an optional "picks per code", and the make-code button.
    More picks than one code takes are made as several codes in the same trip. #}
-{% macro make_bar(text="Make a SportyBet booking code from the ticked picks", split=False,
+{% macro make_bar(text="Make a SportyBet booking code from the ticked picks",
                   note="It fetches each game again to check the odds, then makes the code; you check it and decide on SportyBet.") %}
 <p class="picker-sum" aria-live="polite"></p>
 <div class="fetch">
-  {% if split %}<label class="small">Picks per code <input name="per_code" size="3" inputmode="numeric" placeholder="50"
-    title="More ticked picks than this are made as several codes of near-equal size (SportyBet takes 50 at most)"></label>{% endif %}
   <button type="button" data-cm-queue="{{ url_for('codes.make') }}">{{ text }}</button>
   <span class="cm-status muted" aria-live="polite">{{ note }}</span>
 </div>
@@ -140,13 +138,7 @@
 {% endmacro %}
 
 {% macro hunt_tabs(active='singles', start=None, end=None) %}
-{% set qs = {} %}
-{% if start and end %}{% set _ = qs.update({'start': start.isoformat(), 'end': end.isoformat()}) %}{% endif %}
-<nav class="tabs" aria-label="Hunt Views">
-  {% if active != 'singles' %}<a href="{{ url_for('leagues.singles', **qs) }}">🎯 Value Singles</a>{% endif %}
-  <a href="{{ url_for('leagues.index', mode='screen', **qs) }}" class="{{ 'on' if active == 'screen' else '' }}">Choose the bet, find the teams</a>
-  <a href="{{ url_for('leagues.index', **qs) }}#get-leagues" class="{{ 'on' if active == 'leagues' else '' }}" style="margin-left:auto; font-weight:700;">📋 Get Leagues</a>
-</nav>
+<nav class="switch" aria-label="Markets views"><a href="{{ url_for('simple.markets_page', sport='fb') }}">By kind of bet</a><a class="on" href="{{ url_for('leagues.index', mode='screen') }}">One bet, find the games</a></nav>
 {% endmacro %}
 
 {% macro slip_tabs(active='codes') %}
@@ -213,13 +205,7 @@
 {% endmacro %}
 
 {% macro basketball_tabs(active='singles', start=None, end=None) %}
-{% set qs = {} %}
-{% if start and end %}{% set _ = qs.update({'start': start.isoformat(), 'end': end.isoformat()}) %}{% endif %}
-<nav class="tabs" aria-label="Basketball Hunt Views">
-  {% if active != 'singles' %}<a href="{{ url_for('basketball.singles', **qs) }}">🏀 Value Singles</a>{% endif %}
-  <a href="{{ url_for('basketball.index', mode='screen', **qs) }}" class="{{ 'on' if active == 'screen' else '' }}">Choose the bet, find the teams</a>
-  <a href="{{ url_for('basketball.index', **qs) }}#get-leagues" class="{{ 'on' if active == 'leagues' else '' }}" style="margin-left:auto; font-weight:700;">📥 Get Leagues</a>
-</nav>
+<nav class="switch" aria-label="Markets views"><a href="{{ url_for('simple.markets_page', sport='bb') }}">By kind of bet</a><a class="on" href="{{ url_for('basketball.index', mode='screen') }}">One bet, find the games</a></nav>
 {% endmacro %}
 
 {% macro date_filter(start=None, end=None, include_all=False, all_active=False, auto_submit=True) %}

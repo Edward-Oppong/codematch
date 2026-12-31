@@ -64,6 +64,19 @@ def kept_bets(con, ids, mode, slot="", task="pick"):
     return out
 
 
+def passed(con, ids, mode, slot="", task="pick"):
+    """The games among these that the AI left out lately."""
+    if not ids or not llm.active(con):
+        return set()
+    llm._ensure(con)
+    model, out = llm.config(con)["model"], set()
+    for i in ids:
+        row = con.execute("SELECT body FROM llm_cache WHERE key=? AND saved_at>?", (_same_key({"id": i, "slot": slot}, mode, model, task), time.time() - llm.CACHE_SECONDS)).fetchone()
+        if row and (json.loads(row["body"]).get("v") or {}).get("choice", 0) is None:
+            out.add(i)
+    return out
+
+
 def saved(con, games, mode, task="pick"):
     """{game id: verdict} of the finished decisions for these games."""
     if not games or not llm.active(con):

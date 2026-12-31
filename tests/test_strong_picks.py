@@ -84,7 +84,7 @@ def test_no_stats_no_wait_and_the_cheapest_bet_comes_first(client, con, arsenal)
 def test_a_game_with_only_dear_bets_is_not_a_good_game(client, con, arsenal):
     """Eddie, 30 Dec 2026: only good games, however few. Before, a dear one was shown so that the page was never empty."""
     put(con, dear(future(arsenal, 30)))
-    html = page(client, "?sport=fb&step=3&f=1&minp=30")
+    html = page(client, "?sport=fb&step=3")
     assert cards(html) == 0 and "In 1 of 1 games every bet that fits costs more than 7 per 100" in html
 
 
@@ -114,7 +114,9 @@ def test_every_good_game_is_on_the_page_the_likeliest_first(client, con, arsenal
     ev = future(arsenal, 30)
     for i in range(1, 24):
         put(con, {**(dear(ev) if i < 6 else ev), "eventId": f"sr:match:{i}", "homeTeamName": f"H{i}", "awayTeamName": f"A{i}"})
-    html = page(client, "?sport=fb&step=3&f=1&minp=30")
+    own = page(client, "?sport=fb&step=3&f=1&minp=30")
+    assert cards(own) == 23 and own.count("<b>Expensive:</b>") == 5                     # his own choice hides nothing, but says it
+    html = page(client, "?sport=fb&step=3")
     costs = [float(x) for x in re.findall(r"cost ([\d.]+) per 100", html)]
     chances = [float(x) for x in re.findall(r'data-prob="([\d.]+)"', html)]
     assert cards(html) == 18 and chances == sorted(chances, reverse=True) and max(costs) <= 7 and "5 games left out: every bet there costs more than 7 per 100." in html
@@ -149,7 +151,7 @@ def test_every_market_sportybet_offers_can_be_ticked(client, con, arsenal):
     put(con, ev)
     html = markets(client)
     ids = {m["id"] for m in ev["markets"] if any(o["isActive"] == 1 and 0 < float(o["probability"]) < 1 for o in m["outcomes"])}
-    assert html.count('name="mids"') == len(ids) > 300 and "Player shots" in html and "Anytime Goalscorer" in html and "Tick at least one market" in html
+    assert html.count('name="mids"') == len(ids) > 300 and "Player shots" in html and "Anytime Goalscorer" in html and "The best bet of every type" in html and cards(html) == 1
 
 
 def test_a_player_market_gives_a_pick_that_can_go_into_a_code(client, con, arsenal):
@@ -159,7 +161,7 @@ def test_a_player_market_gives_a_pick_that_can_go_into_a_code(client, con, arsen
     sel = json.loads(html.split("name=\"sel\" value='")[1].split("'")[0].replace("&#34;", '"'))
     p = store.find_picks(con, [sel])[0]
     assert p["raw"] and p["odds"] == 2.4 and client.post("/weigh", data={"sel": json.dumps(sel)}).get_json()["kept"] == 1
-    assert "Anytime Goalscorer" in markets(client)                          # the ticks are remembered
+    assert "Nothing ticked" in markets(client)                              # the ticks are not remembered
     assert "Anytime Goalscorer: " not in page(client, "?sport=fb&step=3")   # and do not leak into Value Singles
 
 

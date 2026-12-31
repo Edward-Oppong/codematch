@@ -1,6 +1,7 @@
 {# every kind of market SportyBet offers on the fetched games, in SportyBet's own groups #}
-<section class="card flow{{ ' now' if not f.mids }}">
-  <h3><span class="n">1</span> Tick the markets you like <span class="muted small">{{ n_kind_games }} game{{ 's' if n_kind_games != 1 }} fetched. The system finds the best priced bet in them for each game.</span></h3>
+<nav class="switch" aria-label="Markets views"><a class="on" aria-current="true" href="{{ url_for('simple.markets_page', sport=sport) }}">By kind of bet</a><a href="{{ url_for('basketball.index' if sport == 'bb' else 'leagues.index', mode='screen') }}">One bet, find the games</a></nav>
+<details class="card flow"{{ ' open' if f.mids or not kinds }} id="kinds">
+  <summary><span class="n">1</span> <b>Choose kinds of bet</b> <span class="muted small">{% if kinds %}{{ f.mids|length ~ ' ticked' if f.mids else 'Nothing ticked: you see the best bet of every type' }}. {{ n_kind_games }} game{{ 's' if n_kind_games != 1 }} fetched.{% endif %}</span></summary>
   {% if kinds %}
   <form method="get" id="market-form">
     <input type="hidden" name="f" value="1"><input type="hidden" name="sport" value="{{ sport }}"><input type="hidden" name="days" value="{{ days if days != 'custom' else '3' }}">
@@ -34,4 +35,4 @@
   })();
   </script>
   {% else %}<p>No games fetched for these days yet. <a href="{{ url_for('simple.today_page', sport=sport, step=2) }}">Fetch your leagues</a> first, then come back here.</p>{% endif %}
-</section>
+</details>

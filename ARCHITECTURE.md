@@ -364,3 +364,19 @@ A replay of one page of 20 games against stand ins with Groq's real limit a minu
 1. There is no "Games to look at" and no page size. Every game with a good bet goes to the AI, the best priced first. A game the AI leaves out is not replaced.
 2. A good bet is inside the person's filters and costs at most 7 per 100 (`bet_types.CEILING`). A game whose every bet costs more is left out and counted on the page (`ranking.plan` with `good`). This replaces the older rule that a page is never empty. The Markets page keeps no ceiling, because there the person names the market.
 3. The AI decides about 5 games a minute and about 130 a day on Groq's free limit. What the day does not cover stays undecided, is said so, and is taken up again when the limit is over.
+
+## One bet per game (v70)
+
+Nothing is filtered unless he chooses it himself. `choice.AUTO` holds the same three rules for every game: odds of at least 1.10, wins at least 6 times in 10,
+costs at most 7 per 100 (`bet_types.CEILING`). "My own choice" (odds, wins) stands in the address only and is never saved; it beats the rules, the AI is told of it
+(`asked_for`), dear bets are then shown and marked, and `shown_picks.own` keeps those picks apart.
+
+The AI gets the best bet of every type in an order that says nothing (`llm._order`, `llm.read_answer`), so it cannot lean on the system's first pick. An answer
+that could not be used is logged with task `unused` and does not count as agreeing. `league.about` adds what SportyBet keeps in the league and how many goals or
+points are usual there; our own record in a league is only sent from 100 settled picks on.
+
+`fixtures.cut` reads SportyBet's cut on who wins from the calendar's odds. Leagues up to 6 per 100 are a good price and ticked by the page, up to 8 fair, above that
+expensive. "Next 3 hours" (`bridge._fetch_soon`, `simple.soon_window`) takes only well priced leagues.
+
+The list has pages of 50. One press makes one code of at most 50 picks; nothing is split. The Leagues and Games lists lead to Value Singles (`simple.one_list`);
+the page of one match stays. How far a fetch is stands in the Activity panel only.

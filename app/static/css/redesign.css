@@ -238,3 +238,15 @@ section.day { width: 100%; margin: 0; }
 .day-list li { display: flex; gap: 12px; align-items: center; padding: 8px 0; border-top: 1px solid var(--rule); } .day-list .res { flex: 0 0 92px; font-size: 13px; }
 .day-list .won .res { color: var(--low); } .day-list .lost .res { color: var(--high); } .day-list .what { flex: 1; min-width: 0; overflow-wrap: anywhere; } .day-list form { display: flex; gap: 6px; margin: 0; }
 @media (max-width: 640px) { table.plain { display: block; overflow-x: auto; max-width: 100%; } }
+
+/* One bet per game, own choice, pages of 50, leagues by price */
+#own { flex-basis: 100%; width: 100%; } #own summary { cursor: pointer; font-weight: 650; } .own-row { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: flex-end; margin-top: 10px; }
+.own-row label { display: grid; gap: 4px; } #own label { display: grid; gap: 4px; max-width: 320px; }
+.pages { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; } .pages button { background: transparent; color: var(--ink); border: 1px solid var(--rule-2); font-size: 13px; padding: 6px 12px; min-height: 0; } .pages button.on { background: var(--ink); color: var(--paper); }
+#pick-form [hidden], .price-group[hidden] { display: none !important; }
+.price-group { margin: 14px 0; } .price-group h4 { margin: 0 0 8px; } .price-group.good h4 { color: var(--low); } .price-group.dear h4 { color: var(--high); } .price-group h4 span { font-weight: 400; }
+.price-group .cut { opacity: .75; margin-left: 4px; }
+.picker-sum.toomany { color: var(--high); font-weight: 650; } .floating-dock.toomany { outline: 2px solid var(--high); }
+.pick header a { color: inherit; text-decoration: none; } .pick header a:hover { text-decoration: underline; }
+.swap-pick { margin: 6px 2px 0; } .ready { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 12px; } .ready .card { margin: 0; } .ready li { padding: 4px 0; } .ready .button { display: inline-block; margin-top: 10px; }
+.soon { margin-top: 12px; }

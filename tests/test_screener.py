@@ -140,7 +140,7 @@ def test_other_markets_and_tabs(client, arsenal):
     assert 'value="team_goals|Over 0.5" checked' in html            # the default bet
     html = client.get("/leagues/?mode=screen&sent=1&upcoming=1&bt=other|1X2:+Team").get_data(as_text=True)
     assert len(_rows(html)) == 4
-    assert "Choose the bet, find the teams" in client.get("/leagues/?upcoming=1").get_data(as_text=True)
+    assert "One bet, find the games" in client.get("/markets").get_data(as_text=True)
 
 
 def test_old_saved_picks_are_rebuilt(tmp_path, arsenal):

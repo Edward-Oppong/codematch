@@ -524,6 +524,11 @@ CREATE TABLE IF NOT EXISTS league_standings(
                    category TEXT, home TEXT, away TEXT, start_ms INTEGER, n_total INTEGER DEFAULT 0, simulated INTEGER DEFAULT 0,
                    seen_at INTEGER NOT NULL)""")
     con.execute("CREATE INDEX IF NOT EXISTS fixtures_when ON fixtures(sport_id, start_ms)")
+    if "cut" not in {r["name"] for r in con.execute("PRAGMA table_info(fixtures)")}:
+        con.execute("ALTER TABLE fixtures ADD COLUMN cut REAL")             # what SportyBet keeps of every 100 on who wins, from the calendar's own odds
+    cols = {r["name"] for r in con.execute("PRAGMA table_info(shown_picks)")}
+    if cols and "own" not in cols:
+        con.execute("ALTER TABLE shown_picks ADD COLUMN own INTEGER")       # 1: found with the person's own choice of odds or wins
     have_ev = {r["name"] for r in con.execute("PRAGMA table_info(events)")}
     if "full_at" not in have_ev:
         con.execute("ALTER TABLE events ADD COLUMN full_at INTEGER")        # when every market of the game was last fetched

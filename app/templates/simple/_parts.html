@@ -6,12 +6,12 @@
 {% endmacro %}
 
 {% macro pick_card(c, checked=False) %}
-{% set st = '' if not c.ai else ('unrev' if c.ai.unreviewed else ('flag' if c.ai.flag else ('agree' if c.ai.agrees else 'took'))) %}
+{% set st = '' if not c.ai else ('unrev' if c.ai.unreviewed else ('flag' if c.ai.flag else ('unrev' if c.ai.unusable else ('agree' if c.ai.agrees else 'took')))) %}
 <article class="pick{{ ' st-' ~ st if st }}">
   <label class="tick" title="Tick to add to your slip"><input type="checkbox" name="sel" value='{{ c.sel|tojson }}'{{ ' checked' if checked }}
-    data-odds="{{ c.odds }}" data-prob="{{ c.prob }}" data-game="{{ c.event_id }}" aria-label="Select {{ c.match }}: {{ c.say }}"></label>
+    data-odds="{{ c.odds }}" data-prob="{{ c.prob }}" data-back="{{ c.push or 0 }}" data-game="{{ c.event_id }}" aria-label="Select {{ c.match }}: {{ c.say }}"></label>
   <div class="body">
-  <header><b>{{ c.match }}</b><span class="muted small">{{ c.start_ms|kickoff }}</span></header>
+  <header><b><a href="{{ url_for('games.game', event_id=c.event_id) }}" title="See every bet of this game">{{ c.match }}</a></b><span class="muted small">{{ c.start_ms|kickoff }}</span></header>
   <p class="say">{{ c.say }}</p>
   <div class="pick-strip">
     <div><span>Chance</span><b>{{ c.prob|pct }}</b></div>
@@ -24,7 +24,8 @@
   {% if c.outside_says %}<p class="outside r{{ c.outside_rank }}">{{ c.outside_says }}</p>{% endif %}
   {% if c.copy_of %}<p class="why"><b>Same bet, better odds:</b> SportyBet also sells it as "{{ c.copy_of }}" at {{ '%.2f'|format(c.copy_odds) }}. This one wins on exactly the same results.</p>{% endif %}
   {% if c.means %}<p class="muted small"><b>How it wins:</b> {{ c.means }}</p>{% endif %}
-  {% if c.ai %}<p class="ai{{ ' flag' if c.ai.flag }}"><b>{{ 'Not reviewed by the AI' if c.ai.unreviewed else ('The AI would leave it out' if c.ai.flag else ('The AI agrees' if c.ai.agrees else 'Chosen by the AI')) }}</b>{% if c.ai.was %} (the system's first pick was {{ c.ai.was }}){% endif %}{% if c.ai.reason %}: {{ c.ai.reason }}{% endif %}{% if c.ai.by and c.ai.by != 'Groq' %} <span class="muted small">Decided by the stand in, {{ c.ai.by }}.</span>{% endif %}</p>{% endif %}
+  {% if c.ai %}<p class="ai{{ ' flag' if c.ai.flag }}"><b>{{ 'Not reviewed by the AI' if c.ai.unreviewed else ('The AI would leave it out' if c.ai.flag else ("The system's pick" if c.ai.unusable else ('The AI agrees' if c.ai.agrees else 'Chosen by the AI'))) }}</b>{% if c.ai.was %} (the system's first pick was {{ c.ai.was }}){% endif %}{% if c.ai.reason %}: {{ c.ai.reason }}{% endif %}{% if c.ai.by and c.ai.by != 'Groq' %} <span class="muted small">Decided by the stand in, {{ c.ai.by }}.</span>{% endif %}</p>{% endif %}
+  {% if c.expensive %}<p class="watch"><b>Expensive:</b> on average this bet loses {{ '%.0f'|format(c.cost) }} of every 100 played. It is here because it fits your own choice.</p>{% endif %}
   {% if c.why %}<p class="why">Why: {{ c.why|join('. ') }}</p>{% endif %}
   {% if c.watch %}<p class="watch">Watch out: {{ c.watch|join('. ') }}</p>{% endif %}
   <p class="muted small">SportyBet's name for it: {{ c.label }}{% if c.cost is defined and c.cost is not none %} · cost {{ '%.1f'|format([c.cost, 0]|max) }} per 100{% endif %}</p>

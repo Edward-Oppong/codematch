@@ -56,7 +56,7 @@ def test_leagues_are_listed_and_nothing_is_ticked_for_you(client, app, arsenal):
     _game(con, arsenal, 27, "sr:match:2", "Bbb")
     store.put_blob(con, "sr_none:2", "meta", {"why": "x", "ts": 1})
     store.put_blob(con, "calendar:sr:sport:1", "meta", {"total": 0, "started": 1})
-    con.execute("INSERT INTO fixtures SELECT event_id, COALESCE(sport_id, 'sr:sport:1'), tournament_id, tournament, category, home, away, start_ms, 1300, 0, ? FROM events", (int(time.time()),))
+    con.execute("INSERT INTO fixtures(event_id, sport_id, tournament_id, tournament, category, home, away, start_ms, n_total, simulated, seen_at) SELECT event_id, COALESCE(sport_id, 'sr:sport:1'), tournament_id, tournament, category, home, away, start_ms, 1300, 0, ? FROM events", (int(time.time()),))
     con.commit()
     html = client.get("/quick").get_data(as_text=True)
     ticks = re.findall(r'<input type="checkbox" name="tid" value="sr:[^>]*>', html.split("Your picks")[0])

@@ -69,6 +69,8 @@ def _one_layer_at_a_time(request, monkeypatch):
     """The strong pick rules sit on top of every layer. Tests of one layer run without them; tests marked strong run the page as the app does."""
     from app.analysis import today
     monkeypatch.setattr(today, "STRONG", "strong" in request.keywords)
+    from app.analysis import llm
+    monkeypatch.setattr(llm, "MIXED", "mixed" in request.keywords)       # stand ins answer "option 1"; tests marked mixed read the options in the order the AI gets them
 
 
 @pytest.fixture
@@ -85,4 +87,5 @@ def upload(client, text, name="data.json"):
 
 def pytest_configure(config):
     config.addinivalue_line("markers", "stats_required: run with the 'only pick games that have stats' rule on")
+    config.addinivalue_line("markers", "mixed: the options are sent to the AI in an order that says nothing, as in the app")
     config.addinivalue_line("markers", "strong: run with the strong pick rules on, as in the app")

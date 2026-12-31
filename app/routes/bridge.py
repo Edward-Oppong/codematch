@@ -408,6 +408,29 @@ def _more_note(left):
     return [f"This fetch takes the first {MAX_GAMES} games by kick-off. Press the button again after it for the other {left}."] if left else []
 
 
+SOON_GAMES = 40           # games of one "Next 3 hours" fetch: about 8 minutes for the AI
+
+
+def _fetch_soon(con, sport):
+    """The games that start in the next hours in leagues with a good price, or with a fair one when there is none."""
+    from .. import fixtures
+    sid, now = "sr:sport:2" if sport == "bb" else "sr:sport:1", int(time.time())
+    start, end = now * 1000 + fixtures.SOON_GAP, (now + fixtures.SOON_H * 3600) * 1000
+    cuts, rows = fixtures.prices(con, sid, now * 1000), []
+    for word in ("good", "fair"):
+        rows = rows or fixtures.in_leagues(con, sid, [t for t, c in cuts.items() if fixtures.price_word(c) == word], start, end)
+    if not rows:
+        return jsonify(error=f"No game in a league with a good or fair price starts in the next {fixtures.SOON_H} hours. Choose days and leagues instead."), 400
+    from ..sources.sportybet import snippets
+    left, rows = max(0, len(rows) - SOON_GAMES), rows[:SOON_GAMES]
+    n, page = len(rows), _stats_page(con, sport, rows)
+    job = _new_job(f"{n} game{'s' if n != 1 else ''} of the next {fixtures.SOON_H} hours", list(snippets.events_snippet([(r["event_id"], f"{r['home']} v {r['away']}") for r in rows]).requests))
+    job.update(n_markets=n, price_first=True, fair=0, dear=0, ticked=True, sport=sport, span=[start, end], sr_queued=[],
+               redirect_to=url_for("simple.today_page", sport=sport, step=3, soon=now))
+    _start(con, job)
+    return jsonify(id=job["id"], n=n, url=page, need_pass=not stats_pass_until(con), notes=[f"The first {SOON_GAMES} to start are fetched, {left} others are not."] if left else [])
+
+
 @bp.post("/fetch-leagues")
 def fetch_leagues():
     """Every game of the ticked leagues on the typed days, in one trip."""
@@ -415,6 +438,8 @@ def fetch_leagues():
     from .. import dates, fixtures
     con = get_db()
     sport = "bb" if request.form.get("sport") == "bb" else "fb"
+    if request.form.get("soon"):
+        return _fetch_soon(con, sport)
     first, last, wrong = _days_asked()
     if wrong:
         return jsonify(error=wrong), 400

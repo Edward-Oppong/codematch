@@ -23,11 +23,25 @@ def test_split_evenly():
     assert snippets.split_evenly([], 50) == []
 
 
-def test_many_picks_make_several_codes_in_one_trip(client):
+def _several(client, sels, per):
+    """A job for more than one code. The app no longer asks for one, but a job saved by an older version may still be waiting."""
+    from app.db import connect
+    from app.routes import bridge
+    con, parts = connect(client.application.config["DB_PATH"]), snippets.split_evenly(sels, per)
+    reqs = [q for i, p in enumerate(parts, 1) for q in snippets.make_code_requests(p, (i, len(parts)))]
+    with client.application.test_request_context():
+        job = bridge.make_job(con, f"make {len(parts)} booking codes ({len(sels)} picks)", reqs, check=[
+            {"sel": s, "match": s["eventId"], "part": i, "label": None, "odds": None, "prob": None, "family": None} for i, p in enumerate(parts, 1) for s in p])
+        job.update(n_make=len(parts))
+        bridge._save(con, job)
+    con.commit()
+    return job["id"]
+
+
+def test_an_older_job_for_several_codes_still_works(client):
     k = _key(client)
     sels = [{"eventId": f"sr:match:{i}", "marketId": "1", "specifier": "", "outcomeId": "1"} for i in range(120)]
-    r = client.post("/codes/make", data={"sel": [json.dumps(s) for s in sels], "per_code": "40"}).get_json()
-    assert r["codes"] == 3
+    _several(client, sels, 40)
     job = client.get(f"/bridge/job?v=3&k={k}", headers=SB).get_json()
     makes = [q for q in job["requests"] if q["url"].endswith("/orders/share")]
     assert [len(json.loads(q["body"])["selections"]) for q in makes] == [40, 40, 40]
@@ -44,7 +58,7 @@ def test_many_picks_make_several_codes_in_one_trip(client):
 def test_partly_made_codes_say_so(client):
     k = _key(client)
     sels = [{"eventId": f"sr:match:{i}", "marketId": "1", "specifier": "", "outcomeId": "1"} for i in range(60)]
-    jid = client.post("/codes/make", data={"sel": [json.dumps(s) for s in sels]}).get_json()["id"]
+    jid = _several(client, sels, 50)
     client.get(f"/bridge/job?v=3&k={k}", headers=SB)
     client.post(f"/bridge/import?job={jid}&k={k}", headers=SB, content_type="text/plain",
                 data=json.dumps({"bizCode": 10000, "data": {"shareCode": "AAA111"}}))
@@ -73,10 +87,10 @@ def test_league_list_refresh_marks_new_leagues(client):
     assert r["n"] == 1 and "popularAndSportList" in job["requests"][0]["url"]
 
 
-def test_pick_lists_offer_tick_all_and_split(client, arsenal):
+def test_pick_lists_offer_tick_all_and_never_split(client, arsenal):
     upload(client, json.dumps(make_league(_games(arsenal, 6))))
     html = client.get("/leagues/?zone=low&fam=goals&upcoming=1&todds=2").get_data(as_text=True)
-    assert html.count("<input type=\"checkbox\" data-tick-all") == 2 and 'name="per_code"' in html
+    assert html.count("<input type=\"checkbox\" data-tick-all") == 2 and "per_code" not in html
     best = html.split("Highest chance for odds of 2")[1].split("One pick per game")[0]
     assert re.search(r'name="sel"[^>]*checked[^>]*data-odds="[\d.]+" data-prob="[\d.]+" data-game="sr:match:', best)
     screen = client.get("/leagues/?mode=screen&sent=1&upcoming=1&bt=team_goals|Over+0.5").get_data(as_text=True)
