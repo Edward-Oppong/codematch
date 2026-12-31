@@ -14,6 +14,7 @@ from .. import store
 NAMES = {"result": "Who wins", "goals": "Goals", "team_goals": "Goals of one team", "halves": "One half", "corners": "Corners", "cards": "Cards",
          "team_stats": "Team stats", "combos": "Combo", "timing": "By the minute", "players": "Players",
          "points": "Points", "team_points": "Points of one team", "quarters": "Quarters", "specials": "Specials"}
+UNSEEN = ("players", "team_stats", "timing")       # no score says how these ended, so nothing would be learned from them: only there when he asks for them
 CEILING = 7.0           # a type whose best bet costs more than this per 100 sits the game out
 SURE = 0.60             # what remember() keeps wins at least this often, like the page at its start
 EDGES = (1.01, 1.04, 1.08, 1.15, 1.2, 1.3, 1.4, 1.5, 1.65, 1.8, 2.0, 2.5, 3.0, 4.0, 6.0, 10.0, 50.0)

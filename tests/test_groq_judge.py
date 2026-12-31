@@ -212,7 +212,7 @@ def test_calibration_table_and_data_health(client, app, loaded):
     assert h["upcoming"] >= 1 and h["with_stats"] == 0
     html = client.get("/import/").get_data(as_text=True)
     assert "Data health" in html and "Strict" in html
-    assert "match what happens" in client.get("/my-results").get_data(as_text=True)
+    assert "match what happens" in client.get("/my-results?view=picks").get_data(as_text=True)
 
 
 def test_agent_files_guard_against_injected_instructions():
@@ -257,7 +257,7 @@ def test_scorecard_empty_then_counts_a_logged_decision(client, app, loaded, monk
     client.get("/quick?days=3")
     row = con.execute("SELECT choice_label, first_label, task FROM llm_log").fetchone()
     assert row and row["first_label"] and row["task"] == "pick"
-    assert "Groq against the plain rules" in client.get("/my-results").get_data(as_text=True)
+    assert "Groq against the plain rules" in client.get("/my-results?view=picks").get_data(as_text=True)
 
 
 def test_activity_feed_reports_groq_state_and_runs(client, app, loaded, monkeypatch):
@@ -405,8 +405,8 @@ def test_merged_pages_have_sport_switch_and_tabs(client):
     g = client.get("/games/").get_data(as_text=True)
     assert "Basketball</a>" in g and "/basketball/games" in g
     assert "/games" in client.get("/basketball/games").get_data(as_text=True)
-    mine = client.get("/my-results").get_data(as_text=True)
-    assert "Bankroll &amp; sizing" in mine
+    mine = client.get("/my-results?view=picks").get_data(as_text=True)
+    assert "My codes" in mine and "The suggestions" in mine
     assert "My results" in client.get("/results/").get_data(as_text=True)
 
 

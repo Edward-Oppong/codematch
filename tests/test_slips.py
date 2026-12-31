@@ -66,20 +66,21 @@ def test_he_gets_the_number_of_codes_he_asked_for_from_small_to_big(client, con,
             o *= l["odds"]
         odds.append(o)
     assert sum(o < 10 for o in odds) == 3 and sum(o >= 10 for o in odds) == 3
-    assert "6 codes in" in end["summary"] and "fetched with every market" in end["summary"] and s["redirect_to"] == "/slips?view=games"
-    games = {l["event_id"] for c in kept for l in store.load_legs(con, c)}
+    assert "6 codes in" in end["summary"] and "fetched with every market" in end["summary"] and s["redirect_to"] == "/slips"
+    seen = [e for c in kept for e in {l["event_id"] for l in store.load_legs(con, c)}]
+    games = {e for e in seen if seen.count(e) >= 2}                                           # one code's own games come when its fix is opened
     assert {unquote(q["url"].split("eventId=")[1]) for q in add} == games                     # only the games of the codes that stay
 
 
 def test_too_few_codes_is_said_and_saved_ones_are_never_deleted(client, con, hub, arsenal):
     store.save_code(con, "MINE22", [{"sel_key": "x", "event_id": "sr:match:9", "match": "A v B", "league": "x", "market": "1X2", "pick": "Home", "odds": 2.0, "start_ms": 1}])
     _, _, end, _ = _get(client, con, hub, arsenal, n=50)
-    assert "16 codes in of the 50 asked for" in end["summary"] and store.load_legs(con, "MINE22")
+    assert "16 codes in, all SportyBet has of the 50 asked for" in end["summary"] and store.load_legs(con, "MINE22")
 
 
 def test_a_wrong_number_or_no_code_is_said(client):
     bad = lambda **d: client.post("/slips/fetch", data=d, headers=HERE)
-    assert bad(how="hub", n="0").status_code == 400 and "from 1 to 100" in bad(how="hub", n="500").get_json()["error"]
+    assert bad(how="hub", n="0").status_code == 400 and "from 1 to 500" in bad(how="hub", n="501").get_json()["error"]
     assert bad(how="paste", codes="??").status_code == 400
 
 
@@ -100,7 +101,7 @@ def test_fetching_codes_spends_nothing_of_the_ai(client, con, hub, arsenal, monk
     store.save_settings(con, groq_key="k", groq_on=True)
     _get(client, con, hub, arsenal)
     for u in ("/slips", "/slips?view=games", "/slips/fix"):
-        assert client.get(u).status_code == 200
+        assert client.get(u, follow_redirects=True).status_code == 200
     assert llm.used_today(con)["groq"]["requests"] == 0
 
 
@@ -141,7 +142,7 @@ def test_games_that_started_are_not_offered(con, client, hub, arsenal):
     con.execute("UPDATE selections SET start_ms=1")
     con.commit()
     assert shared.compare(con, store.load_all_legs(con), int(time.time() * 1000)) == []
-    assert "Nothing to fix" in client.get("/slips/fix").get_data(as_text=True)
+    assert client.get("/slips/fix").headers["Location"].endswith("/slips")
 
 
 # ---- fixing a code ----
@@ -171,7 +172,7 @@ def test_a_cheap_pick_stays_and_a_dear_one_is_swapped_never_for_the_other_team(c
     by_game, now, ev = game
     m = next(m for m in ev["markets"] if m["id"] == "1")
     home = _leg("1", "1X2", "Home", float(m["outcomes"][0]["odds"]), m["outcomes"][0]["id"], .69)
-    d = shared.repair(con, [home], by_game, now)
+    d = shared.repair(con, [home], by_game, now, "odds")
     assert d["rows"][0]["act"] == "keep" and d["changed"] == 0 and d["before"] == d["after"]
     leg = _dear(con, ev, "Away")
     for aim in ("chance", "odds"):
@@ -195,18 +196,18 @@ def test_no_swap_can_lose_to_the_pick_it_replaces_by_backing_the_other_side(con,
 def test_started_and_unknown_games_are_told_apart(con, game):
     by_game, now, _ = game
     old = _leg("1", "1X2", "Home", 1.43, "1", .69, ms=now - 1000)
-    other = {**_leg("1", "1X2", "Home", 1.43, "1", .69), "event_id": "sr:match:77"}
+    other = {**_leg("1", "1X2", "Home", 1.43, "1", .69), "event_id": "sr:match:77", "prob": .85}
     d = shared.repair(con, [old, other], by_game, now)
     assert [r["act"] for r in d["rows"]] == ["out", "unknown"] and d["started"] == 1 and d["unknown"] == 1
 
 
 def test_the_fix_page_offers_each_fixed_code_and_both_ways(client, con, hub, arsenal):
     _get(client, con, hub, arsenal)
-    html = client.get("/slips/fix").get_data(as_text=True)
-    assert html.count('class="card fixed"') == 16 and "Make the fixed code" in html and "Swap" in html and "Keep the odds close" in html
+    html = client.get("/slips").get_data(as_text=True)
+    assert html.count("Make the fixed code") >= 1 and "Swap" in html and "Suggested codes" in html
     code = store.get_blob(con, slips.SET)[0]["codes"][0]
     one = client.get(f"/slips/fix?code={code}&aim=odds").get_data(as_text=True)
-    assert one.count('class="card fixed"') == 1 and f"Fix {code}" in one
+    assert "Keep the odds close" in one and one.count('class="card fixed"') == 1 and f"Fix {code}" in one
     assert client.get(f"/check/{code}").status_code == 200
     assert "Nothing to fix" in client.get("/slips/fix?code=NOPE99").get_data(as_text=True)
 

@@ -201,7 +201,7 @@ def test_the_page_says_what_the_outside_price_says(client, con, api):
     assert outside.in_words({"gap": -4.2, "source": "Pinnacle"}) == "SportyBet pays 4% less than Pinnacle, the sharpest bookmaker, says is fair."
     assert "about what" in outside.in_words({"gap": -1.4, "source": "Pinnacle"}) and "more than" in outside.in_words({"gap": 2.0, "source": "Pinnacle"})
     assert [outside.rank(x) for x in ({"outside": {"gap": -1}}, {}, {"outside": {"gap": -5}})] == [0, 1, 2]
-    html = client.get("/my-results").get_data(as_text=True)
+    html = client.get("/my-results?view=picks").get_data(as_text=True)
     assert "Where does SportyBet pay best?" in html and "Premier League" in html and "secret-odds-key" not in html
 
 

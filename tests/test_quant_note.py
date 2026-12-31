@@ -105,9 +105,9 @@ def test_beating_the_close_by_less_than_the_margin_is_no_proof(app):
 
 def test_the_page_offers_to_record_closing_prices(client, con):
     client.get("/quick")
-    assert "Record closing prices" not in client.get("/my-results").get_data(as_text=True)      # just fetched, nothing to do
+    assert "Record closing prices" not in client.get("/my-results?view=picks").get_data(as_text=True)      # just fetched, nothing to do
     con.execute("UPDATE events SET saved_at=saved_at-3000")
     con.commit()
-    html = client.get("/my-results").get_data(as_text=True)
+    html = client.get("/my-results?view=picks").get_data(as_text=True)
     assert "Record closing prices" not in client.get("/quick").get_data(as_text=True) and "Record closing prices (2)" in html                   # the games in 2 and 3 hours; the one in 4 is too early
-    assert "No closing prices yet" in client.get("/my-results").get_data(as_text=True)
+    assert "No closing prices yet" in client.get("/my-results?view=picks").get_data(as_text=True)

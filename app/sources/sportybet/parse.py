@@ -137,6 +137,14 @@ def event_info(ev, league=None):
             "start_ms": ev.get("estimateStartTime")}
 
 
+def parts_of(ev):
+    """[(home, away)] of every period so far, or [] when it cannot be read."""
+    try:
+        return [tuple(int(x) for x in s.split(":")) for s in ev.get("gameScore") or []]
+    except (ValueError, TypeError, AttributeError):
+        return []
+
+
 def final_score(ev):
     """(h1, a1, h2, a2) for a finished game, from its per-period scores, or None.
     Football markets settle on the first 90 minutes, so only the first two periods count.
@@ -164,7 +172,7 @@ def final_score(ev):
             a2 = sum(p[1] for p in parsed[2:])
             return h1, a1, h2, a2
         if len(parsed) >= 2:
-            return parsed[0][0], parsed[0][1], parsed[1][0], parsed[1][1]
+            return parsed[0][0], parsed[0][1], sum(p[0] for p in parsed[1:]), sum(p[1] for p in parsed[1:])       # US college: two halves, then overtime
         return None
     if len(parsed) < 2:
         return None
@@ -183,6 +191,9 @@ def detailed_score(ev):
         parsed = [[int(x) for x in s.split(":")] for s in halves]
     except (ValueError, TypeError):
         return None
+    if len(parsed) in (2, 3):                                # US college plays two halves, so there are no quarters
+        reg = [parsed[0][i] + parsed[1][i] for i in (0, 1)]
+        return {"quarters": [], "ot": parsed[2:], "reg_h": reg[0], "reg_a": reg[1], "went_ot": 1 if parsed[2:] or reg[0] == reg[1] else 0}
     if len(parsed) < 4:
         return None
     quarters = parsed[:4]

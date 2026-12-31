@@ -59,7 +59,7 @@ def test_picks_are_listed_with_what_happened(client, con):
     got = {r["event_id"][-1]: r["status"] for x in d for r in x["rows"]}
     assert got == {"1": "won", "2": "lost", "3": "pending", "4": "manual", "5": "playing"}
     assert sum(x["won"] for x in d) == 1 and sum(x["n"] for x in d) == 2
-    html = client.get("/my-results").get_data(as_text=True)
+    html = client.get("/my-results?view=picks").get_data(as_text=True)
     assert "Your picks, one by one" in html and "2:1" in html and "No score yet" in html
     if len(d) == 1:
         assert "1 of 2 won" in html and "For every 100 played, 75 came back" in html
@@ -70,7 +70,7 @@ def test_he_marks_what_no_score_can_settle_and_can_undo_it(client, con):
     say = lambda s: client.post("/my-results/mark", data={"event": "sr:match:4", "label": "Player Shots: X 1+", "status": s})
     assert say("won").status_code == 302
     assert record.summary(con)[0]["all"]["won"] == 1 and sum(b["n"] for b in record.calibration(con)) == 1
-    assert "Undo" in client.get("/my-results").get_data(as_text=True)
+    assert "Undo" in client.get("/my-results?view=picks").get_data(as_text=True)
     say("")
     assert record.summary(con)[0]["all"]["won"] == 0
     say("rubbish")

@@ -1,0 +1,18 @@
+{# one fixed code: before and after, what changed, and the button that makes it #}
+{% import "_macros.html" as m with context %}
+{% macro strip(d) %}<div class="pick-strip">
+    <div><span>Total odds</span><b>{{ '%.2f'|format(d.before.odds) }}{% if d.changed %} &rarr; {{ '%.2f'|format(d.after.odds) }}{% endif %}</b></div>
+    <div><span>Picks</span><b>{{ d.before.n }}{% if d.after.n != d.before.n %} &rarr; {{ d.after.n }}{% endif %}</b></div>
+    <div><span>Wins</span><b>{{ d.before.prob|one_in if d.before.prob else 'not known' }}{% if d.changed and d.after.prob %} &rarr; {{ d.after.prob|one_in }}{% endif %}</b></div>
+  </div>{% endmacro %}
+{% macro rows(d, ai_on) %}<ul class="plain fix-list">{% for r in d.rows %}<li class="{{ 'out' if r.act == 'cut' else r.act }}">
+    <b class="act">{{ {'keep': 'Keep', 'swap': 'Swap', 'out': 'Take out', 'cut': 'Take out', 'unknown': 'Not checked'}[r.act] }}</b>
+    <span>{{ r.match }}: {% if r.act == 'keep' or r.act == 'unknown' %}{{ r.say }}{% else %}<s>{{ r.say }}</s>{% endif %} <small class="muted">{{ '%.2f'|format(r.odds) }}{% if r.prob %}, wins {{ r.prob|pct }}{% endif %}</small>
+      {% if r.new %}<br><b>{{ r.new.say }}</b> <small class="muted">{{ '%.2f'|format(r.new.odds) }}, wins {{ r.new.prob|pct }}</small>{% endif %}
+      {% if r.why %}<br><small class="muted">Because {{ r.why }}.</small>{% endif %}
+      {% if r.ai %}<br><small><b>The AI:</b> {{ r.ai }}</small>{% elif r.ask and r.act != 'cut' %}<br><small class="muted">{{ 'By the rules, not reviewed by the AI yet.' if ai_on else 'By the rules. The AI is off.' }}</small>{% elif r.act == 'keep' and r.prob and r.prob >= 0.8 %}<br><small class="muted">Strong, not sent to the AI.</small>{% endif %}</span></li>{% endfor %}</ul>{% endmacro %}
+{% macro make(d) %}{% if d.after and d.sels %}<form method="post" class="picker" onsubmit="return false">
+    {% for r in d.rows if r.act not in ('out', 'cut') %}{% set x = r.new or r %}{% if x.sel.marketId and x.sel.outcomeId %}<input type="checkbox" name="sel" value='{{ x.sel|tojson }}'{{ m.pick_data(x.odds, x.prob, r.event_id) }} checked hidden>{% endif %}{% endfor %}
+    <div class="fetch"><button type="button" class="{{ 'secondary' if not d.changed }}" data-cm-queue="{{ url_for('codes.make') }}">{{ 'Make the fixed code' if d.changed else 'Make it again' }}</button>
+      <span class="cm-status muted small" aria-live="polite">The AI checks the picks and the odds are fetched again first.</span></div>
+  </form>{% endif %}{% endmacro %}

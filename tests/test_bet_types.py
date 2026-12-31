@@ -124,7 +124,7 @@ def test_the_best_bet_of_every_type_is_kept_and_settled(client, con, arsenal):
     got = {d["name"]: d for d in record.by_type(con)}
     assert got["Goals"]["n"] == 1 and got["Goals"]["won"] == 1 and got["Goals"]["back"] == pytest.approx(100 * kept["goals"]["odds"])
     assert got["Who wins"]["won"] == 1 and got["Corners"]["n"] == 0 and got["Corners"]["waiting"] == 1
-    html = client.get("/my-results").get_data(as_text=True)
+    html = client.get("/my-results?view=picks").get_data(as_text=True)
     assert "Which types of bet pay back more?" in html and "too few to judge" in html
 
 

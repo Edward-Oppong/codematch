@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% import "_macros.html" as m with context %}
+{% import "slips/_code.html" as k with context %}
 {% block title %}Check results · CodeMatch{% endblock %}
 {% set word = {'won': 'Won', 'lost': 'Lost', 'void': 'Stake back', 'pending': 'No score yet', 'playing': 'Playing', 'coming': 'Not started', 'manual': 'You say'} %}
 {% block body %}
@@ -21,21 +22,7 @@
   <p class="small">{{ missing }} finished game{{ 's have' if missing != 1 else ' has' }} no score yet.</p>
   <button type="button" class="secondary" data-cm-queue="{{ url_for('slips.ask_results') }}" data-label="Results">Get the scores</button> <span class="cm-status muted small" aria-live="polite"></span></form>{% endif %}
 {% for c in codes %}
-<section class="card fixed" id="{{ c.code }}">
-  <header><h2>{{ c.code }}</h2><b class="{{ {'won': 'good', 'lost': 'warn'}[c.status] if c.status != 'open' }}">{{ {'won': 'Won', 'lost': 'Lost', 'open': 'Not decided yet'}[c.status] }}</b></header>
-  <div class="pick-strip">
-    <div><span>Picks right</span><b>{{ c.n.won }} of {{ c.total }}</b></div>
-    <div><span>Total odds</span><b>{{ '%.2f'|format(c.odds) }}</b></div>
-    <div><span>100 gave back</span><b>{{ '%.0f'|format(c.back) if c.back is not none else 'not known yet' }}</b></div>
-  </div>
-  {% if c.status == 'lost' %}<p class="small">{{ c.n.lost }} pick{{ 's' if c.n.lost != 1 }} lost it.</p>{% elif c.status == 'won' and c.n.void %}<p class="small">{{ c.n.void }} pick{{ 's' if c.n.void != 1 }} gave the stake back, so the total odds went down.</p>{% endif %}
-  <ul class="plain day-list">{% for r in c.rows %}<li class="{{ r.status }}">
-    <b class="res">{{ word[r.status] }}</b>
-    <span class="what">{{ r.match }}{% if r.score %} <b>{{ r.score }}</b>{% endif %}<br>{{ r.say }} <small class="muted">at {{ '%.2f'|format(r.odds) }}{% if r.prob %}, wins {{ r.prob|pct }}{% endif %}</small></span>
-    {% if r.status == 'manual' or r.marked %}<form method="post" action="{{ url_for('results.set_leg') }}"><input type="hidden" name="code" value="{{ c.code }}"><input type="hidden" name="sel_key" value="{{ r.sel_key }}"><input type="hidden" name="back" value="{{ url_for('slips.results', code=one) }}">
-      {% if r.marked %}<button class="link" name="status" value="">Undo</button>{% else %}<button class="secondary small" name="status" value="won">Won</button> <button class="secondary small" name="status" value="lost">Lost</button>{% endif %}</form>{% endif %}</li>{% endfor %}</ul>
-  {% if c.n.manual %}<p class="small muted">A score alone can't settle the picks marked You say. Look them up and press Won or Lost.</p>{% endif %}
-</section>
+{{ k.code_card(c, word, url_for('slips.results', code=one)) }}
 {% endfor %}
 {% for g in matches %}
 <section class="card">

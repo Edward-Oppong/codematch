@@ -72,9 +72,35 @@ def _resume_after_rest(con):
             request_review(current_app._get_current_object(), [job], again=True)
 
 
+def _tidy(db_path):
+    con = connect(db_path)
+    try:
+        games, codes = store.tidy(con)
+        if games or codes:
+            activity.finish(con, activity.start(con, "tidy", "Daily cleaning"), "done", f"{games} finished games and {codes} finished codes cleared. Scores and results stay.")
+    except Exception:
+        logging.getLogger("codematch").exception("The daily cleaning stopped")
+    finally:
+        con.close()
+
+
+def _tidy_daily(con):
+    """Once a day, never while something is being fetched or decided."""
+    from .bridge import _job
+    st, j = store.settings(con), _job(con) or {}
+    if current_app.config.get("TESTING") or time.time() - (st.get("tidied_at") or 0) < 86400 or _STATE["now"] or j.get("status") in ("waiting", "fetching"):
+        return
+    store.save_settings(con, tidied_at=int(time.time()))
+    threading.Thread(target=_tidy, args=(current_app.config["DB_PATH"],), daemon=True).start()
+
+
 @bp.get("/activity")
 def feed():
     con = get_db()
+    try:
+        _tidy_daily(con)
+    except Exception:
+        pass
     try:
         _resume_after_rest(con)
     except Exception:

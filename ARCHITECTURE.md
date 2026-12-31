@@ -380,3 +380,18 @@ expensive. "Next 3 hours" (`bridge._fetch_soon`, `simple.soon_window`) takes onl
 
 The list has pages of 50. One press makes one code of at most 50 picks; nothing is split. The Leagues and Games lists lead to Value Singles (`simple.one_list`);
 the page of one match stays. How far a fetch is stands in the Activity panel only.
+
+## Results, codes and Rollover (v71)
+
+`analysis/course.py` settles bets that hang on how a game went (leads, goals in a row, early goals, all quarters, overtime): first what the score proves, then quarters
+or the goal log. What it cannot prove stays with the person. Types no score can settle (`bet_types.UNSEEN`) are only offered when he asks for them.
+
+My codes (`my_codes`, `check.mine`) holds codes made here and pasted ones; Copy marks one as used. The score of a game being played is kept as `live:<match>` for a few
+hours and never counts as a result. `store.tidy` runs once a day (`activity._tidy_daily`): it takes markets, odds and finished codes away and keeps scores, the record
+of picks and how fetched codes ended.
+
+`shared.repair` (aim chance): over 5 per 100 or under 8 in 10 is weak, swapped for a strong bet of the same game or taken out, then the weakest go until the code wins 1 in
+10. `slips.suggested` puts the ten best on top, `slips.best_of_all` makes one slip from picks that stand in several codes, and `/slips/review` puts weak picks to the AI
+three at a time, each pick once, at most LOOKS in six hours. Only games that two or more codes share are fetched; `/slips/prepare` brings the rest of one code.
+
+`analysis/rollover.py`: at most 7 picks in a row, the first plan is practice, one open pick at a time, stop is the first choice after a win, a loss ends it.

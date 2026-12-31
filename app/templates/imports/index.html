@@ -162,19 +162,22 @@ several at once. Only responses are read: request headers and cookies are skippe
 </form>
 
 <section class="card" id="start-over">
-  <h2>Start over</h2>
-  <p>Empties the app so it is like new: every game, odds, code, team stat, result, AI answer, your picks track record,
-  the league list and any fetch still waiting.</p>
-  <p class="muted small">Kept: your Groq and OpenRouter keys, your settings and your CodeMatch bookmark. A backup is made first, so you can undo it.</p>
-  <form method="post" action="{{ url_for('imports.clear') }}" onsubmit="return confirm(this.bets_too.checked ? 'Start over and delete everything, including your recorded bets?' : 'Start over? All games, stats, codes and results are deleted. Your recorded bets are kept.')">
-    <p><label><input type="checkbox" name="bets_too" value="1"> Also delete the bets I recorded</label></p>
-    <button class="danger" name="what" value="everything">Start over</button>
+  <h2>Clear data</h2>
+  <p class="muted small">The app clears finished games and codes by itself once a day. These buttons do it now, or take more away.</p>
+  <form method="post" action="{{ url_for('imports.clear') }}" class="clear-list">
+    <div><button class="secondary" name="what" value="old">Clear old stuff</button> <span class="small">{{ old_n[0] }} finished games and {{ old_n[1] }} finished codes. <span class="muted">Upcoming games, live codes and results stay.</span></span></div>
+    <div><button class="secondary" name="what" value="games" onclick="return confirm('Delete all {{ counts.games }} games with their odds?')">Clear games</button> <span class="small">All {{ counts.games }} games and their odds. <span class="muted">Codes and results stay.</span></span></div>
+    <div><button class="secondary" name="what" value="codes" onclick="return confirm('Delete all codes, also the ones on My codes?')">Clear codes</button> <span class="small">All {{ counts.codes }} codes, also My codes. <span class="muted">Games and results stay.</span></span></div>
+  </form>
+  <form method="post" action="{{ url_for('imports.clear') }}" class="clear-list"><input type="hidden" name="bets_too" value="1">
+    <div><input name="sure" required pattern="DELETE" size="9" placeholder="DELETE" autocomplete="off" aria-label="Type DELETE to confirm" title="Type DELETE"> <button class="danger" name="what" value="everything">Delete everything</button>
+    <span class="small">Start over: every game, code, stat and result. <span class="muted">Only your settings, keys and bookmark stay. Type DELETE first. A backup is made, so you can undo it.</span></span></div>
   </form>
   {% if undo %}<form method="post" action="{{ url_for('imports.undo_start_over') }}" style="margin-top:12px" onsubmit="return confirm('Put back everything from before the last start over? Anything you fetched since then is replaced.')">
     <button class="secondary">Undo the last start over</button> <span class="muted small">from {{ undo|kickoff }}</span></form>{% endif %}
 </section>
 
-<h2>Backup and old games</h2>
+<h2>Backup</h2>
 <p class="muted">Saved now: {{ counts.codes }} codes, {{ counts.games }} games ({{ counts.old_games }} kicked off more than a
 day ago). Importing something again replaces the old copy. On Render free-tier (ephemeral storage), download a backup snapshot before restarts. To delete particular codes, tick them on
 <a href="{{ url_for('codes.index') }}">Codes</a>.</p>
@@ -185,8 +188,4 @@ day ago). Importing something again replaces the old copy. On Render free-tier (
     <button class="secondary" onclick="return confirm('Overwrite current app database with this snapshot?')">♻️ Restore DB Snapshot</button>
   </form>
 </div>
-<form method="post" action="{{ url_for('imports.clear') }}" class="actions">
-  <button class="secondary" name="what" value="old_games" onclick="return confirm('Delete games that kicked off more than a day ago?')">Delete old games ({{ counts.old_games }})</button>
-  <button class="secondary" name="what" value="games" onclick="return confirm('Delete all {{ counts.games }} games? Codes are kept.')">Delete all games</button>
-</form>
 {% endblock %}

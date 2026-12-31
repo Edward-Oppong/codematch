@@ -468,7 +468,7 @@ def _handle(con, obj):
                 f"; left out {skipped} that aren't accumulators (system or other bet types)" if skipped else "")))
         elif kind == "event":
             ev = obj["data"]
-            score = final_score(ev)
+            score, live = final_score(ev), None
             if score:
                 from .parse import detailed_score
                 store.save_result(con, ev["eventId"], *score, periods=detailed_score(ev))
@@ -476,7 +476,14 @@ def _handle(con, obj):
                     store.put_blob(con, f'match_name:{ev["eventId"]}', "meta", {"match": f'{ev.get("homeTeamName")} v {ev.get("awayTeamName")}', "start_ms": ev.get("estimateStartTime")})
                 msgs.append((True, f'{ev.get("homeTeamName")} v {ev.get("awayTeamName")}: final score '
                                    f'{score[0] + score[2]}:{score[1] + score[3]} saved (half time {score[0]}:{score[1]})'))
-            if ev.get("markets") or not score:
+            else:
+                from ...analysis import course
+                live = course.now(ev)
+                if live:
+                    store.put_blob(con, f'live:{ev["eventId"]}', "meta", live)
+                    con.commit()
+                    msgs.append((True, f'{ev.get("homeTeamName")} v {ev.get("awayTeamName")}: {live["score"]} now'))
+            if ev.get("markets") or not (score or live):
                 msgs.append((True, store.save_event(con, ev, full=True)))
         elif kind == "league":
             for lg in obj["data"]:                      # one response can hold several leagues
