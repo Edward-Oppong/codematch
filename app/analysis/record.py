@@ -7,13 +7,16 @@ from . import devig, settle, words
 from .. import store
 
 
-def remember(con, picks, sport, now_ms):
-    """Keep the first version of each suggestion shown before its game started."""
+COLS = "event_id, label, sport, home, away, start_ms, mid, spec, odesc, verdict, odds, prob, adjusted, shown_at, own"
+
+
+def remember(con, picks, sport, now_ms, own=False):
+    """Keep the first version of each suggestion shown before its game started. own: found with the person's own choice of odds or wins, not the fixed rules."""
     rows = [(c["event_id"], c["label"], sport, c["home"], c["away"], c["start_ms"], c["mid"], c["spec"],
-             c["odesc"], c["verdict"], c["odds"], c["prob"], c["adjusted"], int(time.time()))
+             c["odesc"], c["verdict"], c["odds"], c["prob"], c["adjusted"], int(time.time()), int(own))
             for c in picks if (c["start_ms"] or 0) > now_ms]
     try:
-        con.executemany(f"INSERT OR IGNORE INTO shown_picks VALUES({','.join('?' * 14)})", rows)
+        con.executemany(f"INSERT OR IGNORE INTO shown_picks({COLS}) VALUES({','.join('?' * 15)})", rows)
         con.commit()
     except sqlite3.OperationalError:            # busy: the page still opens, and its next view writes them down
         con.rollback()
@@ -247,7 +250,7 @@ def groq_scorecard(con):
     try:
         have = {r["name"] for r in con.execute("PRAGMA table_info(llm_log)")}
         odds = "MAX(first_odds) fo, MAX(choice_odds) co" if "first_odds" in have else "NULL fo, NULL co"
-        rows = con.execute(f"SELECT event_id, choice_label, first_label, {odds} FROM llm_log WHERE first_label IS NOT NULL "
+        rows = con.execute(f"SELECT event_id, choice_label, first_label, {odds} FROM llm_log WHERE first_label IS NOT NULL AND COALESCE(task, '')<>'unused' "
                            "GROUP BY event_id, choice_label, first_label").fetchall()
     except Exception:
         return {**card, "n": 0, "back": None}

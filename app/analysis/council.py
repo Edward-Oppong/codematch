@@ -210,7 +210,7 @@ def _ask(con, cfg, model, games, mode, task, why=None):
         by_id = {str(x.get("id")): x for x in (listed if isinstance(listed, list) else []) if isinstance(x, dict)}
         n = 0
         for g in chunk:
-            raw = llm._clean(by_id.get(str(g["id"])), len(g["options"]))
+            raw = llm.read_answer(by_id.get(str(g["id"])), g, task)
             if raw is None:
                 continue
             v = llm.settle(raw, g, mode, task)

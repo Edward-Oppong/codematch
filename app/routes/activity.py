@@ -100,22 +100,29 @@ def warm(db_path, sport, mode, start_ms, end_ms, f=None, wait=False, progress=No
     if llm.paused_until(con) and not wait and not council.active(con):
         con.close()
         return "Groq's free limit is used up for now."
-    aid = activity.start(con, "groq", "Reviewing every game", f"{'Basketball' if sport == 'bb' else 'Football'}")
+    aid = None
+
+    def ask(sheets):
+        nonlocal aid                             # a list with nothing to decide leaves no line in the panel
+        aid = activity.start(con, "groq", "Reviewing every game", f"{'Basketball' if sport == 'bb' else 'Football'}")
+        return review.complete(con, sheets, mode, wait=wait, progress=progress, sleep=sleep)
     try:
         f = f or simple.filters_for(con, sport)
         games = simple.find(con, sport, start_ms, end_ms, f)
-        plan, _, facts, verdicts, note = simple.decide(con, sport, mode, games, f, lambda sheets: review.complete(con, sheets, mode, wait=wait, progress=progress, sleep=sleep))
+        plan, _, facts, verdicts, note = simple.decide(con, sport, mode, games, f, ask)
         left = sum(1 for v in verdicts.values() if v["choice"] is None)
         undecided = len(facts) - len(verdicts)
         store.save_settings(con, review_left={"sport": sport, "mode": mode, "start": start_ms, "end": end_ms, "f": f} if undecided and llm.paused_until(con) else None)
-        activity.finish(con, aid, "error" if undecided else "done",
-                        f"{len(verdicts)} of {len(facts)} games decided, {left} left out" + (f". {note}" if note else ""))
+        if aid:
+            activity.finish(con, aid, "error" if undecided else "done",
+                            f"{len(verdicts)} of {len(facts)} games decided, {left} left out" + (f". {note}" if note else ""))
         return note if undecided else None
     except Exception as e:                       # the panel shows the failure; undecided games stay undecided
         if isinstance(e, Superseded):
             activity.finish(con, aid, "done", "Stopped here: another list was asked for. What was decided is kept.")
             return None
         logging.getLogger("codematch").exception("Review failed")
+        aid = aid or activity.start(con, "groq", "Reviewing every game", f"{'Basketball' if sport == 'bb' else 'Football'}")
         activity.finish(con, aid, "error", f"Stopped: {type(e).__name__}")
         return "The review stopped because of a fault in the app."
     finally:
@@ -221,6 +228,11 @@ def review_start():
     """Try again, pressed by the person."""
     from . import now_ms, simple
     con = get_db()
+    back = request.args.get("back") or ""
+    if request.args.get("job"):                          # the page asks for its own list again, with whatever was chosen on it
+        for name in [n for n in _STATE["last"] if hashlib.md5(n.encode()).hexdigest()[:12] == request.args["job"]]:
+            _STATE["last"].pop(name, None)
+        return redirect(back if back.startswith("/") and not back.startswith("//") else url_for("simple.today_page"))
     sport, mode, _, date_val = simple._choices(con)
     date_val = date_val or simple.usual_days(con, sport)
     f = simple.filters_for(con, sport)

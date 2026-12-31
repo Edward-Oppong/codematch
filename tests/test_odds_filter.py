@@ -35,10 +35,10 @@ def test_nine_and_ten_times_in_ten_bring_picks(client, con):
     assert "9 times in 10" in html and "10 times in 10 (95% or more)" in html
 
 
-def test_the_choice_is_kept_and_eight_still_starts_where_he_said(client, con):
+def test_the_choice_is_not_kept_and_eight_still_starts_where_he_said(client, con):
     _page(client, lo=1.2, hi=10, minp=90)
     f = choice.parse(MultiDict(), choice.saved(store.settings(con), "fb"), "fb")
-    assert (f["minp"], f["lo"]) == (90.0, 1.05)
+    assert (f["minp"], f["lo"], f["own"]) == (60.0, 1.10, False)
     assert min(_page(client, lo=1.01, hi=10, minp=90)[1]) < 1.05                               # typed by hand: his number counts
     html, odds, _ = _page(client, lo=1.2, hi=10, minp=80)
     assert all(o >= 1.2 for o in odds) and "odds-note" not in html
@@ -47,8 +47,9 @@ def test_the_choice_is_kept_and_eight_still_starts_where_he_said(client, con):
 def test_one_number(client, con):
     html, odds, _ = _page(client, how="one", at="1.5", lo=1.2, hi=10, minp=50)
     assert len(odds) == 3 and all(1.47 <= o <= 1.53 for o in odds) and 'name="at" value="1.5"' in html and "count as 1.5" in html
-    again = client.get("/quick").get_data(as_text=True)                                         # remembered
-    assert 'name="at" value="1.5"' in again
+    assert "Using your choice: odds of about 1.5" in html
+    again = client.get("/quick").get_data(as_text=True)                                         # not remembered: an old choice must not narrow the next list
+    assert 'name="at" value=""' in again and "Using your choice" not in again
     html, odds, _ = _page(client, how="range", at="1.5", lo=1.2, hi=10, minp=50)
     assert 'name="at" value=""' in html and "count as" not in html
     assert _page(client, how="one", at="", lo=1.3, hi=2, minp=50)[1]                            # left empty: the range counts

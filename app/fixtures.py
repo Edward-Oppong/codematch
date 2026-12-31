@@ -1,4 +1,5 @@
-"""The calendar: every upcoming game SportyBet lists, by day and league, with no odds kept.
+"""The calendar: every upcoming game SportyBet lists, by day and league. Of its odds only one number is kept: what SportyBet keeps of 100 on who wins,
+which says how dear a league is before any game is fetched.
 
 One press asks for all of them, 100 to a page. The page then shows the leagues playing on the days the person types. The
 games of the leagues they tick are fetched in full. Kept in a table of its own, so a game that was only listed can never
@@ -36,6 +37,34 @@ def _simulated(category, league):
     return "Simulated" in text or text.split()[-1:] == ["SRL"]
 
 
+GOOD, FAIR = 6.0, 8.0               # a league where SportyBet keeps at most this much of 100 on who wins has a good price, or a fair one
+SOON_H, SOON_GAP = 3, 15 * 60 * 1000 # "Next 3 hours", without the games that start before the AI and the code are done
+
+
+def cut(event):
+    """What SportyBet keeps of every 100 on who wins this game, from the odds of every outcome, or None."""
+    for m in event.get("markets") or []:
+        if str(m.get("id")) not in ("1", "219"):
+            continue
+        try:
+            odds = [float(o.get("odds") or 0) for o in m.get("outcomes") or [] if str(o.get("isActive", 1)) != "0"]
+        except (TypeError, ValueError):
+            continue
+        if len(odds) == (2 if str(m["id"]) == "219" else 3) and min(odds) > 1:
+            return round(100 * (1 - 1 / sum(1 / o for o in odds)), 2)
+    return None
+
+
+def price_word(value):
+    return None if value is None else "good" if value <= GOOD else "fair" if value <= FAIR else "dear"
+
+
+def prices(con, sport_id, now_ms):
+    """{league: what SportyBet keeps of 100 there, over its listed games}."""
+    return {r["tournament_id"]: r["cut"] for r in con.execute(
+        "SELECT tournament_id, AVG(cut) AS cut FROM fixtures WHERE sport_id=? AND simulated=0 AND start_ms>? AND cut IS NOT NULL GROUP BY tournament_id", (sport_id, now_ms))}
+
+
 def save_page(con, obj):
     """Save one page. Returns (sport id, games on it, SportyBet's own total)."""
     now, rows, sport = int(time.time()), [], None
@@ -48,11 +77,11 @@ def save_page(con, obj):
                 continue
             category = t.get("categoryName") or cat.get("name")
             rows.append((e["eventId"], sport, t.get("id"), t.get("name"), category, e.get("homeTeamName") or "?", e.get("awayTeamName") or "?",
-                         int(e["estimateStartTime"]), int(e.get("totalMarketSize") or 0), int(_simulated(category, t.get("name"))), now))
+                         int(e["estimateStartTime"]), int(e.get("totalMarketSize") or 0), int(_simulated(category, t.get("name"))), now, cut(e)))
     if not rows:
         return sport, 0, int(obj["data"].get("totalNum") or 0)
     con.executemany("INSERT OR REPLACE INTO fixtures(event_id, sport_id, tournament_id, tournament, category, home, away, start_ms, "
-                    "n_total, simulated, seen_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)", rows)
+                    "n_total, simulated, seen_at, cut) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", rows)
     total = int(obj["data"].get("totalNum") or 0)
     meta = _meta(con, sport)
     store.put_blob(con, f"calendar:{sport}", "meta", {"total": total, "started": meta.get("started") or now})
@@ -146,20 +175,25 @@ def _day_name(day, today):
 
 
 def _chips(days):
-    """One row per league over all days, for the ticks: {tid, name, category, days: {2026-12-27: [games, ready]}, top}, biggest first."""
+    """One row per league over all days, for the ticks: {tid, name, category, days: {2026-12-27: [games, ready]}, top}, the best priced first."""
     from datetime import timezone
     out = {}
     for d in days:
         for lg in d["leagues"]:
             if not lg["tid"]:
                 continue
-            c = out.setdefault(lg["tid"], {"tid": lg["tid"], "name": lg["name"], "category": lg["category"], "days": {}, "top": 0})
+            c = out.setdefault(lg["tid"], {"tid": lg["tid"], "name": lg["name"], "category": lg["category"], "days": {}, "top": 0, "cuts": []})
             for g in lg["games"]:
                 n = c["days"].setdefault(datetime.datetime.fromtimestamp(g["start_ms"] / 1000, timezone.utc).date().isoformat(), [0, 0])
                 n[0] += 1
                 n[1] += g["state"] == "in"
                 c["top"] = max(c["top"], g["n_total"])
-    return sorted(out.values(), key=lambda c: (-c["top"], c["category"], c["name"]))
+                c["cuts"] += [g["cut"]] if g.get("cut") is not None else []
+    for c in out.values():
+        cuts = c.pop("cuts")
+        c["cut"] = sum(cuts) / len(cuts) if cuts else None
+        c["price"] = price_word(c["cut"]) or "unknown"
+    return sorted(out.values(), key=lambda c: (c["cut"] is None, round(c["cut"] or 0, 1), -c["top"], c["category"], c["name"]))
 
 
 def board(con, sport_id, now_ms, stats_of=None):
@@ -202,7 +236,7 @@ def board(con, sport_id, now_ms, stats_of=None):
         d["n"] += 1
         lg = d["by"].setdefault(r["tournament_id"] or r["tournament"], {"tid": r["tournament_id"], "name": r["tournament"] or "Other", "category": r["category"] or "", "games": []})
         lg["games"].append({"eid": r["event_id"], "name": f'{r["home"]} v {r["away"]}', "start_ms": r["start_ms"], "n_total": r["n_total"],
-                            "state": state, "words": words})
+                            "state": state, "words": words, "cut": r.get("cut")})
     out, leagues = [], set()
     for key in sorted(days):                              # dates sort before "later"
         d = days[key]

@@ -72,7 +72,7 @@ def test_unchanged_odds_fetched_near_kick_off_count_as_checked(con):
     row = con.execute("SELECT label, odds, prob FROM history WHERE event_id=? LIMIT 1", (eid,)).fetchone()
     con.execute("UPDATE events SET saved_at=? WHERE event_id=?", (now, eid))
     con.execute("UPDATE history SET ts=? WHERE event_id=?", (now - 90000, eid))
-    con.execute("INSERT OR REPLACE INTO shown_picks VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    con.execute("INSERT OR REPLACE INTO shown_picks(event_id, label, sport, home, away, start_ms, mid, spec, odesc, verdict, odds, prob, adjusted, shown_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (eid, row["label"], "fb", "A", "B", (now + 3600) * 1000, "1", "", "x", "GOOD", row["odds"], row["prob"], row["prob"], now - 80000))
     con.commit()
     s = record.clv_summary(con)
@@ -105,9 +105,9 @@ def test_beating_the_close_by_less_than_the_margin_is_no_proof(app):
 
 def test_the_page_offers_to_record_closing_prices(client, con):
     client.get("/quick")
-    assert "Record closing prices" not in client.get("/quick").get_data(as_text=True)      # just fetched, nothing to do
+    assert "Record closing prices" not in client.get("/my-results").get_data(as_text=True)      # just fetched, nothing to do
     con.execute("UPDATE events SET saved_at=saved_at-3000")
     con.commit()
-    html = client.get("/quick").get_data(as_text=True)
-    assert "Record closing prices (2)" in html                   # the games in 2 and 3 hours; the one in 4 is too early
+    html = client.get("/my-results").get_data(as_text=True)
+    assert "Record closing prices" not in client.get("/quick").get_data(as_text=True) and "Record closing prices (2)" in html                   # the games in 2 and 3 hours; the one in 4 is too early
     assert "No closing prices yet" in client.get("/my-results").get_data(as_text=True)

@@ -19,7 +19,7 @@ def con(app):
 
 def _shown(con, i, label, mid, spec, odesc, odds=1.4, prob=.7, hours=5, score=None):
     at = int(time.time() * 1000) - hours * 3600000
-    con.execute("INSERT OR REPLACE INTO shown_picks VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (f"sr:match:{i}", label, "fb", f"Alpha{i}", f"Beta{i}", at, mid, spec, odesc, "GOOD", odds, prob, prob, 1))
+    con.execute("INSERT OR REPLACE INTO shown_picks(event_id, label, sport, home, away, start_ms, mid, spec, odesc, verdict, odds, prob, adjusted, shown_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (f"sr:match:{i}", label, "fb", f"Alpha{i}", f"Beta{i}", at, mid, spec, odesc, "GOOD", odds, prob, prob, 1))
     if score:
         con.execute("INSERT OR REPLACE INTO results VALUES(?,?,?,?,?,?)", (f"sr:match:{i}", *score, 1))
     con.commit()

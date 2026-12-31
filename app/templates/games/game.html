@@ -3,7 +3,7 @@
 {% block title %}{{ info.home }} v {{ info.away }} · CodeMatch{% endblock %}
 {% block body %}
 {{ m.quant_pipeline(2) }}
-<a class="back" href="{{ url_for('basketball.games') if is_bb else url_for('games.index') }}">&larr; {{ 'Basketball Games' if is_bb else 'Games' }}</a>
+<a class="back" href="{{ url_for('simple.today_page', sport='bb' if is_bb else 'fb') }}">&larr; Value Singles</a>
 <h1>{{ info.home }} v {{ info.away }}</h1>
 <p class="lede">{% if info.tournament_id %}<a href="{{ url_for('basketball.league' if is_bb else 'leagues.league', tid=info.tournament_id) }}">{{ info.category or '' }} {{ info.tournament }}</a> · {% endif %}{{ info.start_ms|kickoff }} · <a href="{{ sb_url }}" target="_blank" rel="noopener">Open on SportyBet</a></p>
 

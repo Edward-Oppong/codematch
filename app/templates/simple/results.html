@@ -31,7 +31,15 @@
     {{ m.figure("Worth per 100 at the final chance", '%+.1f'|format(shown_clv.avg_value_pct), cls='good' if shown_clv.avg_value_pct > 0 else 'bad') }}
   </div>
   <p class="muted small">The last figure is the one that counts: above zero means the picks were good bets at the best information there was. {% if shown_clv.n_tracked < 50 %}Fewer than 50 checks says little yet.{% endif %}</p>
-  {% else %}<p class="muted small">No closing prices yet. In the 3 hours before a game, press "Record closing prices" on <a href="{{ url_for('simple.today_page') }}">Value Singles</a>. Prices tell good picks from lucky ones long before wins do.</p>{% endif %}
+  {% else %}<p class="muted small">No closing prices yet. In the 3 hours before a game, a button for them appears on this page. Prices tell good picks from lucky ones long before wins do.</p>{% endif %}
+</div>
+{% endif %}
+
+{% if closing %}
+<div class="card fetch closing">
+  <p>{{ n_closing }} game{{ 's' if n_closing != 1 }} you were shown kick{{ 's' if n_closing == 1 }} off within 3 hours. Saving their last odds shows later whether our picks had a good price.</p>
+  <button type="button" class="secondary" data-cm-job='{{ closing.requests|tojson }}' data-label="Closing prices">Record closing prices ({{ n_closing }})</button>
+  <span class="cm-status muted small" aria-live="polite"></span>
 </div>
 {% endif %}
 

@@ -34,21 +34,13 @@
 
       {% set main = [
         ('Value Singles', '🎯', url_for('simple.today_page'), ep == 'simple.today_page'),
-        ('Markets', '🧩', url_for('simple.markets_page'), ep == 'simple.markets_page'),
+        ('Markets', '🧩', url_for('simple.markets_page'), ep == 'simple.markets_page' or ep in ('leagues.index', 'basketball.index')),
         ('Parlay Builder', '🧾', url_for('simple.build'), ep == 'simple.build'),
         ('Codes', '📋', url_for('slips.index'), ep.startswith('slips.') or ep in ('simple.check', 'simple.check_code') or ep.startswith('codes.') and ep != 'codes.guide'),
-        ('My results', '📈', url_for('simple.my_results'), ep == 'simple.my_results' or ep.startswith('results.'))] %}
-      {% set tools = [
-        ('Games', '⚽', url_for('games.index'), ep in ('games.index', 'games.steam', 'games.game', 'basketball.games', 'basketball.steam')),
-        ('Leagues', '📊', url_for('leagues.index'), ep in ('leagues.index', 'leagues.league', 'leagues.screen', 'basketball.index', 'basketball.league')),
+        ('My results', '📈', url_for('simple.my_results'), ep == 'simple.my_results' or ep.startswith('results.')),
         ('Settings', '⚙️', url_for('imports.index'), ep.startswith('imports.'))] %}
       <div class="nav-group">
         {% for name, icon, href, on in main %}<a href="{{ href }}" class="nav-item{{ ' active' if on }}"><span class="nav-icon">{{ icon }}</span> {{ name }}</a>
-        {% endfor %}
-      </div>
-      <div class="nav-group">
-        <div class="nav-heading">Tools</div>
-        {% for name, icon, href, on in tools %}<a href="{{ href }}" class="nav-item{{ ' active' if on }}"><span class="nav-icon">{{ icon }}</span> {{ name }}</a>
         {% endfor %}
       </div>
     </div>
@@ -177,29 +169,29 @@
   }
   function sum(form) {
     const on = picks(form).filter(i => i.checked);
-    const per = Math.min(MAX, Math.max(1, parseInt((form.querySelector("[name=per_code]") || {}).value) || MAX));
-    const k = Math.ceil(on.length / per);
     const games = new Set(on.map(i => i.dataset.game));
-    let odds = 1, prob = 1, known = true;
-    on.forEach(i => { odds *= parseFloat(i.dataset.odds) || 1; if (i.dataset.prob) prob *= parseFloat(i.dataset.prob); else known = false; });
+    let odds = 1, prob = 1, back = 1, known = true;
+    on.forEach(i => { odds *= parseFloat(i.dataset.odds) || 1; if (i.dataset.prob) { prob *= parseFloat(i.dataset.prob); back *= parseFloat(i.dataset.odds) * parseFloat(i.dataset.prob) + parseFloat(i.dataset.back || 0); } else known = false; });
     let t = !on.length ? "Nothing ticked." :
       on.length + " pick" + (on.length > 1 ? "s" : "") + " ticked";
-    if (on.length && k <= 1) t += ": total odds " + odds.toFixed(2) + (known ? ", chance " + fmtP(prob) + " on SportyBet's numbers" : "") + ".";
-    else if (k > 1) t += ": made as " + k + " codes of up to " + Math.ceil(on.length / k) + " picks each.";
-    if (k > 10) t += " That's more than the 10 codes made in one go: untick some, or raise the picks per code.";
+    const many = on.length > 10, over = on.length > MAX, wins = prob >= 0.5 ? fmtP(prob) + " of the time" : fmtP(prob).replace("1 in", "1 time in");
+    if (on.length) t += ": total odds " + odds.toFixed(2) + (known ? ", all win " + wins + ". For every 100 played about " + Math.round(100 * Math.min(back, 1)) + " come back" : "") + ".";
+    if (over) t += " SportyBet takes at most " + MAX + " picks in one code, so untick " + (on.length - MAX) + ".";
+    else if (many) t += " With this many picks one wrong game is almost certain. 3 to 5 picks lose far less.";
     else if (games.size > 40) t += " Each game is fetched again first, so the trip takes about " + Math.ceil(games.size * 1.5 / 60) + " minutes.";
     if (games.size < on.length) t += " " + (on.length - games.size) + " extra pick(s) share a game with another ticked pick; SportyBet may refuse them.";
-    form.querySelectorAll(".picker-sum").forEach(el => { el.textContent = t; el.dataset.base = t; });
+    form.querySelectorAll(".picker-sum").forEach(el => { el.textContent = t; el.dataset.base = t; el.classList.toggle("toomany", many); });
+    const dockGo = document.getElementById("cm-dock-submit"); if (dockGo) dockGo.disabled = over;
     weighTicked(form, on);
 
     // Floating action dock
     const dock = document.getElementById("cm-floating-dock");
     if (dock) {
       if (on.length > 0) {
-        dock.classList.add("show");
+        dock.classList.add("show"); dock.classList.toggle("toomany", many);
         const stats = dock.querySelector(".dock-stats");
         if (stats) {
-          stats.innerHTML = `<span><b>${on.length}</b> pick${on.length > 1 ? 's' : ''}</span> · <span>Odds: <b>${odds.toFixed(2)}</b></span>${known ? ` · <span>Chance: <b>${fmtP(prob)}</b></span>` : ''}`;
+          stats.innerHTML = `<span><b>${on.length}</b> pick${on.length > 1 ? 's' : ''}</span> · <span>Odds: <b>${odds.toFixed(2)}</b></span>${known ? ` · <span>All win: <b>${fmtP(prob)}</b></span> · <span>Back per 100: <b>${Math.round(100 * Math.min(back, 1))}</b></span>` : ''}${over ? ` · <b>Untick ${on.length - MAX}</b>` : ''}`;
         }
       } else {
         dock.classList.remove("show");
@@ -237,9 +229,8 @@
       const seen = new Set();             // the first (best-ranked) pick of each game
       picks(form).forEach(i => { const first = !seen.has(i.dataset.game); seen.add(i.dataset.game); i.checked = ev.target.checked && first; });
     } else if (ev.target.name === "sel" && form.querySelector("[data-tick]")) onePerGame(form, ev.target);
-    if (ev.target.name === "sel" || ev.target.name === "per_code" || ev.target.matches("[data-tick-all]")) sum(form);
+    if (ev.target.name === "sel" || ev.target.matches("[data-tick-all]")) sum(form);
   });
-  document.addEventListener("input", ev => { const form = ev.target.closest("form.picker"); if (form && ev.target.name === "per_code") sum(form); });
   document.addEventListener("click", ev => {
     const b = ev.target.closest("[data-tick], [data-tick-group]");
     if (!b) return;
@@ -336,6 +327,7 @@
     };
     renderWaiting(0);
     const started = Date.now();
+    let shown = false;                        // how far the fetch is stands in the Activity panel only
     const tick = async () => {
       let s;
       try { s = await (await fetch("{{ url_for('bridge.status') }}?job=" + job.id)).json(); } catch (e) { s = {}; }
@@ -348,10 +340,7 @@
       if (s.status === "waiting") {
         renderWaiting(elapsed);
       } else if (s.status === "fetching") {
-        const srTxt = s.sr_total ? ` (+ ${s.sr_received || 0}/${s.sr_total} stats)` : "";
-        out.innerHTML = `<div style="margin-top:8px; padding:10px 14px; background:var(--surface); border:1px solid var(--accent); border-radius:var(--r-md); font-weight:600; color:var(--accent);">
-          <span class="cm-busy">Fetching: ${s.received} of ${s.total} in${srTxt}</span>
-        </div>`;
+        if (!shown) { shown = true; out.innerHTML = "<span class='cm-busy'>Fetching.</span> <button type='button' class='link' data-activity>Follow it in Activity</button>"; document.dispatchEvent(new Event("cm-fetching")); }
       }
       if (s.status === "done" && s.skipped && !s.check_html) {        // no stats pass: the next click on a Statistics tab gets them
         btn.disabled = false;

@@ -416,7 +416,7 @@ def test_menu_marks_the_right_item_on_merged_pages(client):
         html = client.get(path).get_data(as_text=True)
         return re.findall(r'nav-item active"><span class="nav-icon">[^<]*</span> ([^<\n]+)', html)
     assert active("/quick?sport=bb") == ["Value Singles"]
-    assert active("/basketball/games") == ["Games"]
+    assert active("/leagues/?mode=screen") == ["Markets"] and active("/import/") == ["Settings"]
     assert active("/results/") == ["My results"]
     assert active("/codes/combo") == ["Codes"]
     assert active("/codes/batch-surgeon") == ["Codes"] or active("/codes/surgeon") == ["Codes"]
@@ -715,18 +715,21 @@ def test_review_waits_for_stats(client, app, loaded, monkeypatch):
     _save(app, groq_key="test-key", groq_on=True, groq_research=False)
     store.save_settings(connect(app.config["DB_PATH"]), stats_first=True)
     monkeypatch.setattr(llm, "_call", _verdict_all(1, "ok"))
+    from app.routes import activity as reviews
+    ran, warm = [], reviews.warm
+    monkeypatch.setattr(reviews, "warm", lambda *a, **k: ran.append(a[1]) or warm(*a, **k))
     con = connect(app.config["DB_PATH"])
     j = bridge.make_job(con, "Fetch leagues", [{"url": "https://www.sportybet.com/x"}])
     j["received"] = 3
     bridge._save(con, j)
     client.post(f"/bridge/done?job={j['id']}&k={key(con)}", headers={"Origin": "https://www.sportybet.com"})
-    assert client.get("/activity").get_json()["items"] == []          # games came without stats: no review yet
+    assert not ran and client.get("/activity").get_json()["items"] == []          # games came without stats: no review yet
     j = bridge.make_job(con, "Fetch leagues", [{"url": "https://www.sportybet.com/x"}])
     j["received"] = 3
     j["sr_received"] = 5
     bridge._save(con, j)
     client.post(f"/bridge/done?job={j['id']}&k={key(con)}", headers={"Origin": "https://www.sportybet.com"})
-    assert any(i["title"] == "Reviewing every game" for i in client.get("/activity").get_json()["items"])
+    assert ran and not any(i["title"] == "Reviewing every game" for i in client.get("/activity").get_json()["items"])      # nothing to decide: no line saying 0 of 0
 
 
 # ---- no second odds offered; unreviewed games are retried ----

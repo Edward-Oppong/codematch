@@ -14,8 +14,9 @@ MARKETS = {"fb": [("", "All markets"), ("winner", "Winner and double chance"), (
                   ("team_totals", "Team points"), ("halves", "Halves"), ("quarters", "Quarters")]}
 ZONES = {"low": (1.10, 1.50), "medium": (1.50, 2.00), "high": (2.00, 10.0)}
 DIRS = [("all", "Overs and unders"), ("no_unders", "No unders"), ("over", "Overs only"), ("under", "Unders only")]
-DEFAULTS = {"fam": "", "zone": "", "lo": 1.20, "hi": 10.0, "minp": 30.0, "dir": "all", "tid": [], "goal": None, "days": "3", "mids": [], "show": 0, "at": None}
-MARKET_DEFAULTS = {"lo": 1.20, "hi": 50.0, "minp": 10.0}     # the Markets page: a player to score is a fair wish at 30%, so the net is wider
+DEFAULTS = {"fam": "", "zone": "", "lo": 1.20, "hi": 10.0, "minp": 30.0, "dir": "all", "tid": [], "goal": None, "days": "3", "mids": [], "show": 0, "at": None, "own": False}
+AUTO = {"lo": 1.10, "hi": 1000.0, "minp": 60.0}              # nothing chosen: the same rules for every game (Eddie, 31 Dec 2026)
+MARKET_DEFAULTS = {"lo": 1.10, "hi": 50.0, "minp": 10.0}     # kinds of market he ticked himself: a player to score is a fair wish at 30%, so the net is wider
 MAX_GAMES = 80              # games given to the supervisors, all of them reviewed
 WINS = (10.0, 30.0, 50.0, 60.0, 70.0, 80.0, 90.0, 95.0)   # "wins at least so many times in 10" on the page, in percent
 CLOSE = 0.03                # options this near the best price are worth the supervisors' look
@@ -49,6 +50,20 @@ def note(args, f):
     return None
 
 
+def said(args, f):
+    """His own choice in words: 'odds 3 to 5, wins at least 8 times in 10'. None when he chose nothing."""
+    if not f.get("own"):
+        return None
+    out, lo, hi = [], _number(args.get("lo"), 1.01, 1000, None), _number(args.get("hi"), 1.01, 1000, None)
+    if f["at"]:
+        out.append(f"odds of about {f['at']:g}")
+    elif lo or hi:
+        out.append(f"odds {f['lo']:g} to {f['hi']:g}" if hi else f"odds of {f['lo']:g} or more")
+    if _number(args.get("minp"), 1, 99, None):
+        out.append(f"wins at least {win_words(f['minp'])}")
+    return ", ".join(out) or None
+
+
 def _number(v, lo, hi, default):
     try:
         return min(max(float(str(v).replace(",", ".")), lo), hi)
@@ -57,8 +72,10 @@ def _number(v, lo, hi, default):
 
 
 def parse(args, saved=None, sport="fb", base=None):
-    """The filters from the address, or the ones used last time when the address names none."""
-    base = {**DEFAULTS, **({"minp": 60.0} if today.STRONG else {}), **(base or {})}      # the page starts at bets that win 6 times in 10
+    """The filters from the address. When it names none: the fixed rules (AUTO). A choice of his own ("own") lives in the address only and is never
+    remembered, so an old one cannot quietly narrow the next list. (Older tests, without STRONG, still use the ones of last time.)"""
+    base = {**DEFAULTS, **(AUTO if today.STRONG else {}), **(base or {})}
+    saved = None if today.STRONG else saved
     if not any(k in args for k in (*DEFAULTS, "f") if k not in ("days", "show")):
         got = {**base, **{k: v for k, v in (saved or {}).items() if k in DEFAULTS}}
     else:
@@ -68,7 +85,8 @@ def parse(args, saved=None, sport="fb", base=None):
             lo, hi = around(at)
         got = {**base, "mids": [m for m in args.getlist("mids") if re.fullmatch(r"\w{1,20}", m)][:400], "fam": args.get("fam") or "", "zone": args.get("zone") or "", "lo": min(lo, hi), "hi": max(lo, hi), "at": at,
                "minp": _number(args.get("minp"), 1, 99, base["minp"]), "dir": args.get("dir") or "all",
-               "tid": [t for t in args.getlist("tid") if t][:200], "goal": _number(args.get("goal"), 1.01, 1000, None)}
+               "tid": [t for t in args.getlist("tid") if t][:200], "goal": _number(args.get("goal"), 1.01, 1000, None),
+               "own": today.STRONG and any(_number(args.get(k), 1, 1000, None) for k in ("lo", "hi", "minp") + (("at",) if at else ()))}
         got["days"] = (saved or {}).get("days") or DEFAULTS["days"]
     if args.get("days"):
         got["days"] = args["days"]
@@ -87,11 +105,11 @@ def simple(f, base):
     hide games unseen."""
     minp = f["minp"] if f["minp"] in WINS else base["minp"]
     lo, at = f["lo"], f.get("at")
-    if 100 / lo <= minp and minp >= 90 and not at and lo <= 1.5:      # he asks for bets that nearly always win: the lowest odds give way, not the wins
+    if (100 / lo <= minp or lo == base["lo"]) and minp >= 90 and not at and lo <= 1.5:      # he asks for bets that nearly always win: the lowest odds give way, not the wins
         lo = 1.02 if minp >= 95 else 1.05           # 1.01 pays next to nothing; he can still type it
     elif 100 / lo <= minp:                          # no bet at these odds wins that often, so the odds asked for lead
         minp = max([w for w in WINS if w < 80 / lo], default=1.0)
-    return {**base, "lo": lo, "at": at, "hi": f["hi"], "mids": f["mids"], "days": f["days"], "show": f["show"], "goal": f["goal"], "minp": minp}
+    return {**base, "lo": lo, "at": at, "hi": f["hi"], "mids": f["mids"], "days": f["days"], "show": f["show"], "goal": f["goal"], "minp": minp, "own": f.get("own", False)}
 
 
 def _odds(f):

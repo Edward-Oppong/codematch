@@ -153,7 +153,7 @@ A higher target means fewer picks and lower odds: you can raise the chance only 
 <td class="acc num">{{ '%.2f'|format(r.acc_odds) }}<td class="acc num">{{ r.acc_prob|one_in if r.acc_prob < 0.5 else r.acc_prob|pct(1) }}<td class="acc num">{{ m.ret(r.acc_ret) }}
 </tr>{% endfor %}
 </table></div>
-{{ m.make_bar(split=True, note=("The " ~ code.n ~ " picks inside your target are ticked. " if code and code.n else "Tick the picks you want, or tick the box at the top for every game. ") ~ "It fetches each game again to check the odds, then makes the codes; you check them and decide on SportyBet.") }}
+{{ m.make_bar(note=("The " ~ code.n ~ " picks inside your target are ticked. " if code and code.n else "Tick the picks you want, or tick the box at the top for every game. ") ~ "It fetches each game again to check the odds, then makes the codes; you check them and decide on SportyBet.") }}
 </form>
 <p class="muted">The right-hand columns show what happens if you put every pick down to that row into one code: the chance
 falls and the bookmaker's margin compounds with each leg, even when every pick is in the lower-risk zone.</p>

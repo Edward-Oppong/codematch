@@ -6,6 +6,8 @@
   body.classList.toggle("act-open", wide() && pref === "open");
   document.getElementById("act-toggle").addEventListener("click", () => setOpen(true));
   document.getElementById("act-close").addEventListener("click", () => setOpen(false));
+  document.addEventListener("click", e => { if (e.target.closest("[data-activity]")) setOpen(true); });
+  document.addEventListener("cm-fetching", () => { if (wide()) setOpen(true); else poll(); });      // a small screen has no room beside the page
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   const ago = ts => { const s = Math.max(0, Math.round(Date.now() / 1000 - ts)); return s < 60 ? "just now" : s < 3600 ? Math.round(s / 60) + " min ago" : Math.round(s / 3600) + " h ago"; };
   let timer = null;
@@ -28,7 +30,7 @@
       const pct = base ? Math.min(100, Math.round(100 * d.job.received / base)) : 0;
       const live = d.job.stats_job
         ? d.job.received + " of " + base + " stats answers in so far. Each game's first answer asks for more about its teams, so the total grows for a while and then stops."
-        : d.job.received + " items received, " + d.job.total + " league requests";
+        : d.job.received + " of " + d.job.total + " in";
       jb.append(el("div", null, run ? (d.job.status === "waiting" ? "Waiting for the CodeMatch button" : live) : (d.job.summary || "Finished")));
       if (run) { const bar = el("div", "act-bar"); const i = el("i"); i.style.width = pct + "%"; bar.append(i); jb.append(bar); }
       if (d.job.stats_total && !d.job.stats_job) jb.append(el("small", "muted", "Stats: " + d.job.stats_received + " of " + d.job.stats_total));

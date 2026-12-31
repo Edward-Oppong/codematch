@@ -1,22 +1,20 @@
 {% extends "base.html" %}
 {% import "_macros.html" as m with context %}
-{% block title %}Choose the bet · Leagues · CodeMatch{% endblock %}
+{% block title %}One bet, find the games · CodeMatch{% endblock %}
 {% block body %}
-{{ m.flow_tracker(2) }}
 
-<h1>Market Screener</h1>
-<p class="lede">Choose the bet, find the teams: every team or game in your leagues and dates that offers the bets you pick, ranked, and the code with the highest chance for the total odds you want.</p>
+<h1>Markets</h1>
 {% set qs = {'start': start.isoformat(), 'end': end.isoformat(), 'tid': (chosen|list if not all_chosen else [])} %}
 {{ m.hunt_tabs('screen', start, end) }}
+<p class="muted">Choose one bet, like 2 or more goals, and see the games where it is likeliest. <b>This list comes from the odds alone.</b> The AI checks your ticks when you make the code.</p>
 
 {% if not imported %}
-<p class="msg">No leagues imported yet. Fetch some from <a href="{{ url_for('leagues.index') }}">Leagues</a> first.</p>
+<p class="msg">No games fetched yet. <a href="{{ url_for('simple.today_page', sport='fb', step=2) }}">Fetch your leagues</a> first.</p>
 {% else %}
 <form method="get" class="card filters" id="screen">
   <input type="hidden" name="mode" value="screen"><input type="hidden" name="sent" value="1">
   <div class="row" style="align-items:center; justify-content:space-between;">
     <span><b>Filter by League:</b> <small class="muted">({{ imported|length }} imported)</small></span>
-    <span class="small"><a href="{{ url_for('leagues.index') }}#get-leagues" style="color:var(--accent); font-weight:600;">+ Get More Leagues</a></span>
   </div>
   <div class="league-filter-box" role="group" aria-label="Leagues">
     {% for l in imported %}<label class="chip"><input type="checkbox" name="tid" value="{{ l.tournament_id }}"
@@ -62,11 +60,6 @@
     <label><input type="checkbox" name="noconf" value="1" {{ 'checked' if noconf }}> Leave out selections that contradict another from the same match</label>
     <label>List by <select name="rank">{% for k, v in ranks.items() %}<option value="{{ k }}" {{ 'selected' if rank == k }}>{{ v }}</option>{% endfor %}</select></label>
   </div>
-  <div class="row goal">
-    <b>Find the highest-chance selections for total odds of at least</b>
-    <input name="todds" value="{{ '%g'|format(goal) if goal else '' }}" size="5" placeholder="e.g. 3" inputmode="decimal" aria-label="Target total odds">
-    <label>with at most <input name="maxlegs" value="{{ max_legs }}" size="3" inputmode="numeric"> selections</label>
-  </div>
   <button>Show</button>
 </form>
 <script>
@@ -78,13 +71,7 @@ document.querySelectorAll(".bet-find").forEach(box => box.addEventListener("inpu
 }));
 </script>
 
-<p class="muted"><b>What the numbers are.</b> <i>Odds</i> are SportyBet's displayed odds. <i>Chance</i> is the probability
-SportyBet sends with each of its odds: its own estimate, with its margin taken out. It's shown only where that market's
-probabilities add up as they should; elsewhere it says "not given" rather than guess. <i>Market margin</i> is what
-SportyBet keeps across the whole market, worked out from the odds of every outcome alone, so it's shown only when the
-whole market is on offer. It's an average: SportyBet charges unlikely outcomes more than likely ones, so one pick can
-cost more than its market. <i>Back per 1</i> is that pick's own average return, odds times SportyBet's chance, so it is
-only as good as SportyBet's chance. CodeMatch has no prediction of its own.</p>
+<p class="muted small">Chance is SportyBet's own number. Back per 1 is what 1 played gives back on average. Market margin is what SportyBet keeps on that kind of bet.</p>
 
 {% if goal %}
 <h2>Highest chance for total odds of {{ '%g'|format(goal) }}</h2>
@@ -160,7 +147,7 @@ widen the odds range or the minimum chance, or choose more bets.</p>
 </tr>{% endfor %}
 </table></div>
 {% if rows|length > 400 %}<p class="muted">Showing the first 400; narrow the filters to see the rest.</p>{% endif %}
-{{ m.make_bar("Make SportyBet booking codes from the ticked selections", split=True,
+{{ m.make_bar("Make SportyBet booking codes from the ticked selections",
               note="Tick selections one by one, or the box at the top for the whole list. It fetches each game again to check the odds, then makes the codes; you check them and decide on SportyBet.") }}
 </form>
 <p class="muted">For a refund bet the chance is of winning outright; the stake comes back in the refund case. Several

@@ -4,30 +4,45 @@
 {% block title %}Parlay Builder · CodeMatch{% endblock %}
 {% block body %}
 <h1>Parlay Builder</h1>
-<p class="muted">Write the total odds you want. The system finds the games and the bets that reach them with the best chance of winning.</p>
+<p class="muted">{% if goal %}Write the total odds you want. The system finds the games and the bets that reach them with the best chance of winning.{% else %}Open one of the ready slips, or write the total odds you want.{% endif %}</p>
 <form method="get" class="card goal parlay">
   <label>Total odds I want <input name="odds" type="number" min="1.01" max="10000" step="0.01" value="{{ '%g'|format(goal) if goal else '' }}" placeholder="5.00" required></label>
   <label>Sport <select name="sport">{% for v, t in [('both', 'Both'), ('fb', 'Football'), ('bb', 'Basketball')] %}<option value="{{ v }}"{{ ' selected' if v == sport }}>{{ t }}</option>{% endfor %}</select></label>
-  <label>Each pick wins at least <select name="minp">{% for w in wins %}<option value="{{ '%g'|format(w) }}"{{ ' selected' if w == minp }}>{{ w|wins }}</option>{% endfor %}</select></label>
   <label>From <input name="from" value="{{ from_day }}" size="11" inputmode="numeric"></label>
   <label>To <input name="to" value="{{ to_day }}" size="11" inputmode="numeric"></label>
   <button>Build it</button>
+  <details id="own"{{ ' open' if f.own }}><summary class="small">My own choice <span class="muted">{{ 'in use' if f.own else 'off. The system decides how sure each pick must be' }}</span></summary>
+    <label>Each pick wins at least <select name="minp"><option value="">The system decides</option>{% for w in wins %}<option value="{{ '%g'|format(w) }}"{{ ' selected' if f.own and w == f.minp }}>{{ w|wins }}</option>{% endfor %}</select></label>
+    <p class="small muted">Picks that win more often pay less, so you need more of them, and SportyBet takes its cut on each one. A very high number usually makes the whole slip worse.</p></details>
 </form>
 {% if wrong %}<p class="msg err" role="alert">{{ wrong }}</p>
 {% elif legs %}
 <section class="card">
   <p class="big">Total odds <b>{{ '%.2f'|format(total.odds) }}</b> from {{ total.n }} pick{{ 's' if total.n != 1 }}. Wins <b>{{ total.prob|one_in }}</b>.</p>
   <p class="muted small">Chosen from {{ n_games }} fetched game{{ 's' if n_games != 1 }}. One wrong pick loses the whole slip. For every 100 played, slips like this give back about {{ '%.0f'|format(total.ret * 100) }} on average.</p>
+  {% if five %}<p class="msg small" id="long-shot"><b>This slip loses far more often than it wins.</b> With the same games, total odds of 5 win {{ five.prob|one_in }}. <a href="{{ url_for('simple.build', **dict(keep, odds='5')) }}">Build that one</a></p>{% endif %}
+  {% if left %}<p class="small muted">{{ left }} game{{ 's are' if left != 1 else ' is' }} not used, because the AI left {{ 'them' if left != 1 else 'it' }} out on Value Singles.</p>{% endif %}
   {% if dropped %}<p class="small">The AI left out {{ dropped|join(', ') }}, so other games took their place.</p>{% endif %}
+  {% if skip %}<p class="small">You swapped out {{ skip|length }} game{{ 's' if skip|length != 1 }}. <a href="{{ url_for('simple.build', **keep) }}">Use every game again</a></p>{% endif %}
   {% if ways|length > 1 %}<div class="ways"><span class="small muted">Other ways to the same odds:</span>
-    {% for w in ways %}<a href="{{ url_for('simple.build', odds='%g'|format(goal), sport=sport, minp='%g'|format(minp), picks=w.n, **{'from': from_day, 'to': to_day}) }}" class="way{{ ' on' if w.n == total.n }}"><b>{{ w.n }} pick{{ 's' if w.n != 1 }}</b><small>wins {{ w.prob|one_in }}</small></a>{% endfor %}</div>{% endif %}
+    {% for w in ways %}<a href="{{ url_for('simple.build', picks=w.n, skip=skip, **keep) }}" class="way{{ ' on' if w.n == total.n }}"><b>{{ w.n }} pick{{ 's' if w.n != 1 }}</b><small>wins {{ w.prob|one_in }}</small></a>{% endfor %}</div>{% endif %}
 </section>
 <form class="picker" method="post" onsubmit="return false">
-  <div class="picks">{% for c in legs %}<div>{{ s.pick_card(c, checked=not (c.ai and c.ai.flag)) }}</div>{% endfor %}</div>
+  <div class="picks">{% for c in legs %}<div>{{ s.pick_card(c, checked=not (c.ai and c.ai.flag)) }}
+    <p class="swap-pick"><a class="small" href="{{ url_for('simple.build', skip=skip + [c.event_id], **keep) }}">Swap this pick</a></p></div>{% endfor %}</div>
   {% if ai_note %}<p class="muted small">{{ ai_note }}</p>{% endif %}
   {{ m.make_bar("Make booking code", note="The odds are checked again before the code is made.") }}
 </form>
-{% elif asked and not n_games %}<p><b>No fetched games on these days.</b> Get your leagues first on <a href="{{ url_for('simple.today_page', step=1) }}">Value Singles</a>, then come back.</p>
-{% elif asked %}<p><b>These {{ n_games }} games can't reach total odds of {{ '%g'|format(goal) }}.</b> Ask for lower odds, let each pick win fewer times in 10, or fetch more leagues.</p>
-{% elif not n_saved %}<p>It works with the games you fetched. You have none coming up yet, so get your leagues first on <a href="{{ url_for('simple.today_page', step=1) }}">Value Singles</a>.</p>{% endif %}
+{% elif ready %}
+<div class="ready">{% for r in ready %}<article class="card">
+  <header><b>{{ r.name }}</b> <span class="muted small">total odds of about {{ '%g'|format(r.goal) }}</span></header>
+  <p class="big">{{ '%.2f'|format(r.odds) }} from {{ r.n }} pick{{ 's' if r.n != 1 }}. Wins <b>{{ r.prob|one_in }}</b>.</p>
+  <p class="small muted">For every 100 played, about {{ '%.0f'|format(r.ret * 100) }} come back on average.</p>
+  <ul class="plain small">{% for p in r.picks[:6] %}<li>{{ p.match }}: {{ p.say }} <b>{{ '%.2f'|format(p.odds) }}</b></li>{% endfor %}{% if r.picks|length > 6 %}<li class="muted">and {{ r.picks|length - 6 }} more</li>{% endif %}</ul>
+  <a class="button" href="{{ url_for('simple.build', **dict(keep, odds='%g'|format(r.goal))) }}">Open it</a></article>{% endfor %}</div>
+<p class="small muted">From {{ n_games }} fetched game{{ 's' if n_games != 1 }}. These are the system's slips. The AI checks the picks when you open one.</p>
+{% elif (asked or n_saved) and not n_games %}<p><b>No fetched games on these days.</b> Get your leagues first on <a href="{{ url_for('simple.today_page', step=1) }}">Value Singles</a>, then come back.</p>
+{% elif asked %}<p><b>These {{ n_games }} games can't reach total odds of {{ '%g'|format(goal) }}.</b> Ask for lower odds{{ ', let each pick win fewer times in 10,' if f.own else '' }} or fetch more leagues.{% if skip %} <a href="{{ url_for('simple.build', **keep) }}">Use the games you swapped out again</a>{% endif %}</p>
+{% elif not n_saved %}<p>It works with the games you fetched. You have none coming up yet, so get your leagues first on <a href="{{ url_for('simple.today_page', step=1) }}">Value Singles</a>.</p>
+{% else %}<p>No good bet in these {{ n_games }} games to build a slip from. Fetch more leagues.</p>{% endif %}
 {% endblock %}

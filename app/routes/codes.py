@@ -697,9 +697,8 @@ def _quick_days():
 
 @bp.post("/codes/make")
 def make():
-    """Queue 'make a booking code' requests for the CodeMatch button, from ticked picks. More picks than one code
-    takes (or than the 'picks per code' asked for) are split, in order, into several codes of near-equal size, all
-    made in the same trip. Only makes the codes on SportyBet; staking stays with the user, on SportyBet."""
+    """Queue 'make a booking code' for the CodeMatch button, from the ticked picks: one code. Only makes the code on SportyBet; staking stays with
+    the user, on SportyBet."""
     import json as json_
     from flask import jsonify
     from .bridge import _save, make_job
@@ -729,11 +728,9 @@ def make():
     notes = notes + vetted
     if not sels:
         return jsonify(error=supervisor.why_empty(vetted, state)), 400
-    per = int(min(max(num(request.form, "per_code", MAX_LEGS), 1), MAX_LEGS))
-    parts = snippets.split_evenly(sels, per)
-    if len(parts) > MAX_CODES:
-        return jsonify(error=f"That would be {len(parts)} codes; at most {MAX_CODES} are made in one go "
-                             f"({MAX_CODES * per} picks at {per} a code)."), 400
+    if len(sels) > MAX_LEGS:                          # never split into several codes: he chooses what goes in one (Eddie, 31 Dec 2026)
+        return jsonify(error=f"SportyBet takes at most {MAX_LEGS} picks in one code, and {len(sels)} are ticked. Untick {len(sels) - MAX_LEGS}."), 400
+    parts = [sels]
     # Fetch every game in the codes again first, so the odds are checked against SportyBet's current prices; the
     # app then shows what moved next to the new codes. The bookmark runs the requests in order, in one trip.
     con = get_db()

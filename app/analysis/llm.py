@@ -223,6 +223,31 @@ def used_today(con):
     return {w: got.get(w) or {"requests": 0, "tokens": 0, "decided": 0} for w in ("groq", "standin")}
 
 
+MIXED = True                   # the options are sent in an order that says nothing, so the AI cannot lean on the system's own first pick
+
+
+def _order(game):
+    """The order in which the options of a game are sent: [index in the sheet]. It hangs on the game and the bets alone, so the same question reads the same."""
+    n = len(game.get("options") or [])
+    if not MIXED or n < 2:
+        return list(range(n))
+    name = lambda i: f"{game.get('id')}|{game['options'][i].get('label') or game['options'][i].get('bet') or i}"
+    return sorted(range(n), key=lambda i: hashlib.md5(name(i).encode()).hexdigest())
+
+
+def read_answer(item, game, task="pick"):
+    """_clean() for an answer to messages(): its option numbers put back in the order of the sheet."""
+    v = _clean(item, len(game["options"]))
+    if v and task == "pick":
+        at = _order(game)
+        v.update({k: at[v[k]] for k in ("choice", "second") if v.get(k) is not None})
+    return v
+
+
+def _renumber(text, new):
+    return re.sub(r"(ptions? )(\d+)( and )?(\d+)?", lambda m: m[1] + str(new[int(m[2])]) + (m[3] or "") + (str(new[int(m[4])]) if m[4] else ""), text)
+
+
 def _clean(item, n_options):
     """A validated verdict, or None if the reply does not fit the options we sent."""
     if not isinstance(item, dict) or "choice" not in item:
@@ -350,7 +375,7 @@ def settle(v, game, mode, task="pick"):
         kept = _trust_rules({**v, "reason": ""}, game, mode)
         if kept is not None:
             return {**kept, "confidence": "low", "reason": "The AI chose this bet. Its reason quoted a number that is not in the facts, so it is not shown."}
-    return {"choice": 0, "confidence": "low", "reason": "The AI gave no reason that stands on the facts, so the system's own pick stays."}
+    return {"choice": 0, "confidence": "low", "stood_in": True, "reason": "The AI gave no answer that stands on the facts, so the system's own pick stays."}
 
 
 LOG_COLS = {"ts": "INTEGER", "event_id": "TEXT", "mode": "TEXT", "model": "TEXT", "choice": "TEXT", "engine_first": "TEXT", "confidence": "TEXT", "reason": "TEXT",
@@ -370,15 +395,22 @@ def _log(con, game, mode, model, v, first=None, task="pick"):
     say = lambda o: o.get("bet") or o.get("say") or ""
     row = {"ts": int(time.time()), "event_id": str(game["id"]).split("#")[0], "mode": mode, "model": model, "choice": say(got) if got else "PASS", "engine_first": say(top),
            "confidence": v["confidence"], "reason": v["reason"], "basis": game.get("basis"), "had_stats": int(bool((game.get("stats") or {}).get("found"))), "had_web": 0,
-           "choice_label": got.get("label"), "first_label": top.get("label"), "task": task, "choice_odds": got.get("odds"), "first_odds": top.get("odds"),
+           "choice_label": got.get("label"), "first_label": top.get("label"), "task": "unused" if v.get("stood_in") else task, "choice_odds": got.get("odds"), "first_odds": top.get("odds"),
            "choice_prob": _chance(got) if got else None, "first_prob": _chance(top) if top else None}
     con.execute(f"INSERT INTO llm_log({', '.join(row)}) VALUES({','.join('?' * len(row))})", list(row.values()))
 
 
 def messages(games, mode, task):
     """What is sent: the instructions, then the sheets. The bet's internal name stays here."""
-    numbered = [{**{k: v for k, v in g.items() if k not in ("kickoff", "slot")},
-                 "options": [{"option": n + 1, **{k: v for k, v in o.items() if k != "label"}} for n, o in enumerate(g["options"])]} for g in games]
+    numbered = []
+    for g in games:
+        order = _order(g) if task == "pick" else list(range(len(g["options"])))
+        new = {i + 1: n + 1 for n, i in enumerate(order)}
+        sheet = {**{k: v for k, v in g.items() if k not in ("kickoff", "slot")},
+                 "options": [{"option": n + 1, **{k: v for k, v in g["options"][i].items() if k != "label"}} for n, i in enumerate(order)]}
+        if sheet.get("together"):
+            sheet["together"] = [_renumber(t, new) for t in sheet["together"]]
+        numbered.append(sheet)
     return [{"role": "system", "content": system_prompt(task)},
             {"role": "user", "content": json.dumps({"mode": mode, "games": numbered}, ensure_ascii=False, separators=(",", ":"))}]
 
@@ -452,7 +484,7 @@ def judge(con, games, mode, task="pick"):
             break
         chunk_verdicts, refused = {}, []
         for g in chunk:
-            raw = _clean(by_id.get(str(g["id"])), len(g["options"]))
+            raw = read_answer(by_id.get(str(g["id"])), g, task)
             v = settle(raw, g, mode, task) if raw else None
             if v is not None:
                 chunk_verdicts[g["id"]] = (g, v)

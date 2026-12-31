@@ -61,8 +61,9 @@ def test_make_code_checks_its_input(client):
     assert _make(client, [{"eventId": "https://evil", "marketId": "1", "outcomeId": "1"}]).status_code == 400
     many = lambda n: [{"eventId": f"sr:match:{i}", "marketId": "1", "outcomeId": "1"} for i in range(n)]
     assert _make(client, many(1) * 3).get_json()["codes"] == 1             # repeats count once
-    assert _make(client, many(51)).get_json()["codes"] == 2                 # more than SportyBet takes: two codes
-    assert _make(client, many(501)).status_code == 400                      # more than ten codes in one go
+    assert _make(client, many(50)).get_json()["codes"] == 1
+    r = _make(client, many(53))                                             # more than SportyBet takes: never split, he unticks some
+    assert r.status_code == 400 and "Untick 3." in r.get_json()["error"]
 
 
 def test_old_bookmark_is_flagged(client):

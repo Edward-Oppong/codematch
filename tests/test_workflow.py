@@ -328,7 +328,7 @@ def test_a_bet_can_be_asked_to_win_often(client, con, arsenal):
     for w in ("50", "70"):
         html = client.get(f"/quick?f=1&minp={w}").get_data(as_text=True)
         assert float(re.search(r'data-prob="([\d.]+)"', html).group(1)) * 100 >= float(w) and f'<option value="{w}" selected>' in html
-    assert '<option value="70" selected>' in client.get("/quick").get_data(as_text=True)          # remembered
+    assert '<option value="70" selected>' not in client.get("/quick").get_data(as_text=True)      # not remembered
 
 
 def test_the_days_of_the_last_fetch_are_shown_until_they_are_over(client, con):
@@ -363,7 +363,7 @@ def test_there_is_no_number_of_games_to_choose_or_reach(client, con, arsenal):
     for i in range(1, 32):
         ev = future(dear(arsenal) if i > 28 else arsenal, 30)
         importer.import_text(con, json.dumps({"bizCode": 10000, "data": {**game(ev, i), "homeTeamName": f"Alpha{i}", "awayTeamName": f"Beta{i}"}}))
-    html = client.get("/quick?f=1&show=10&minp=30").get_data(as_text=True)
+    html = client.get("/quick?f=1&show=10").get_data(as_text=True)
     assert html.count('<article class="pick') == 28 and "Games to look at" not in html and "31 games checked, 28 with a good bet." in html
     assert "3 games left out: every bet there costs more than 7 per 100." in html
 
@@ -372,5 +372,5 @@ def test_when_no_game_is_good_nothing_is_shown_and_it_says_why(client, con, arse
     from app.sources.sportybet import importer
     from test_calendar import dear
     importer.import_text(con, json.dumps({"bizCode": 10000, "data": game(future(dear(arsenal), 30), 1)}))
-    html = client.get("/quick?f=1&minp=30").get_data(as_text=True)
+    html = client.get("/quick?f=1").get_data(as_text=True)
     assert html.count('<article class="pick') == 0 and "No good bet in these games." in html

@@ -66,7 +66,7 @@ def test_a_bet_of_any_type_can_go_into_a_code(client, con, arsenal):
 def test_the_page_starts_at_six_in_ten_and_leads_with_the_chance(client, con, arsenal):
     _put(con, future(arsenal, 30), 1)
     html = client.get("/quick").get_data(as_text=True)
-    assert '<option value="60" selected>' in html and html.index("<span>Chance</span>") < html.index("<span>Odds</span>")
+    assert "odds of at least 1.10, wins at least 6 times in 10, costs at most 7 per 100" in html and html.index("<span>Chance</span>") < html.index("<span>Odds</span>")
     assert float(re.search(r'data-prob="([\d.]+)"', html).group(1)) >= 0.6
 
 
