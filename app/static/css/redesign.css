@@ -250,3 +250,9 @@ section.day { width: 100%; margin: 0; }
 .pick header a { color: inherit; text-decoration: none; } .pick header a:hover { text-decoration: underline; }
 .swap-pick { margin: 6px 2px 0; } .ready { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 12px; } .ready .card { margin: 0; } .ready li { padding: 4px 0; } .ready .button { display: inline-block; margin-top: 10px; }
 .soon { margin-top: 12px; }
+
+/* My codes, fixed codes, Clear data */
+.clear-list { display: grid; gap: 12px; margin: 12px 0; } .clear-list > div { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; } .clear-list button { min-width: 150px; }
+.mine-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0; } .fixed header { flex-wrap: wrap; } .fixed { margin: 0 0 12px; } .fixed h3 { margin: 0; }
+.other-codes li { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 8px 0; border-top: 1px solid var(--rule); } .other-codes li > span { flex: 1; min-width: 200px; } .other-codes form { margin: 0; }
+.day-list .live { color: var(--accent); }

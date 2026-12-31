@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% import "_macros.html" as m with context %}
+{% import "slips/_fixed.html" as x with context %}
 {% block title %}Codes · CodeMatch{% endblock %}
 {% block body %}
 <h1>Codes</h1>
@@ -14,7 +15,7 @@
       <label>Picks in a code <span class="pair"><input name="lmin" type="number" min="1" max="50" value="2" aria-label="Picks from"> to <input name="lmax" type="number" min="1" max="50" value="50" aria-label="Picks to"></span></label>
     </div>
     <button type="button" data-cm-queue="{{ url_for('slips.fetch') }}" data-label="Booking codes">Get the codes</button>
-    <span class="cm-status muted small" aria-live="polite">Brings that many codes from SportyBet's Code Hub, with every game in them. Without total odds you get an even share of small, middle and big codes.</span>
+    <span class="cm-status muted small" aria-live="polite">Brings that many codes from SportyBet's Code Hub, with every game in them. Without total odds you get an even share of small, middle and big codes. Every code is fixed for you.</span>
   </form>
   <form class="fetch slips-get" onsubmit="return false">
     <input type="hidden" name="how" value="paste">
@@ -24,24 +25,51 @@
   </form>
 </details>
 <nav class="tabs" aria-label="Views">{% if rows %}
-  <a href="{{ url_for('slips.index', which=which) }}" class="{{ 'on' if view == 'codes' }}">The codes ({{ rows|length }})</a>
+  <a href="{{ url_for('slips.index', which=which) }}" class="{{ 'on' if view == 'codes' }}">Suggested and fixed ({{ rows|length }})</a>
   <a href="{{ url_for('slips.index', which=which, view='games') }}" class="{{ 'on' if view == 'games' }}">Games they share</a>
-  <a href="{{ url_for('slips.fix', which=which) }}">Fix them all</a>{% endif %}
+  {% endif %}
   <a href="{{ url_for('slips.results') }}">Check results</a>
 </nav>
 {% if rows %}
 <p class="small muted">{% if which == 'last' %}These are the codes of your last fetch.{% if n_all > rows|length %} <a href="{{ url_for('slips.index', which='all', view=view) }}">Use all {{ n_all }} saved codes</a>{% endif %}{% else %}These are all your saved codes.{% if at %} <a href="{{ url_for('slips.index', view=view) }}">Only the last fetch</a>{% endif %}{% endif %}</p>
 {% endif %}
 {% if view == 'codes' %}
-{% if rows %}<div class="slip-codes">{% for r in rows %}
-<article class="card slip-code">
-  <header><b>{{ r.code }}</b><span class="muted small">{{ r.first|kickoff }}</span></header>
-  <div class="pick-strip"><div><span>Total odds</span><b>{{ '%.2f'|format(r.total_odds) }}</b></div><div><span>Picks</span><b>{{ r.n_legs }}</b></div><div><span>Wins</span><b>{{ r.joint_prob|one_in if r.joint_prob is not none else 'not known' }}</b></div></div>
-  {% if r.over %}<p class="small muted">All its games have started.</p><p class="slip-go"><a class="button secondary small" href="{{ url_for('slips.results', code=r.code) }}">Result</a></p>{% else %}
-  {% if r.started %}<p class="small muted">{{ r.started }} of its games started already.</p>{% endif %}
-  {% if r.weakest %}<p class="small">Weakest pick: {{ r.weakest[0].match }}, {{ r.weakest[0].market }}: {{ r.weakest[0].pick }}{% if r.weakest[0].prob %} ({{ r.weakest[0].prob|pct }}){% endif %}</p>{% endif %}
-  <p class="slip-go"><a class="button secondary small" href="{{ url_for('simple.check_code', code=r.code) }}">Audit</a> <a class="button secondary small" href="{{ url_for('slips.fix', code=r.code) }}">Fix</a></p>{% endif %}
-</article>{% endfor %}</div>
+{% if coming %}<p class="msg" id="coming" data-job="{{ coming }}"><b>The games of these codes are still coming in.</b> This page renews itself when they are here.</p>{% endif %}
+{% if rows %}
+<h2>Suggested codes</h2>
+{% if best %}<article class="card fixed" id="best-of-all"><header><h3>Best slip from all these codes</h3></header>
+  <p class="big">Total odds <b>{{ '%.2f'|format(best.odds) }}</b> from {{ best.n }} picks. Wins <b>{{ best.prob|one_in }}</b>.</p>
+  <p class="small muted">Made from strong picks that stand in two or more codes. For every 100 played, about {{ '%.0f'|format(best.ret * 100) }} come back on average.</p>
+  <ul class="plain small">{% for p in best.picks %}<li>{{ p.match }}: {{ p.say }} <b>{{ '%.2f'|format(p.odds) }}</b> <span class="muted">wins {{ p.prob|pct }}, in {{ p.in }} codes</span></li>{% endfor %}</ul>
+  <form method="post" class="picker" onsubmit="return false">{% for p in best.picks %}<input type="checkbox" name="sel" value='{{ p.sel|tojson }}'{{ m.pick_data(p.odds, p.prob, p.event_id) }} checked hidden>{% endfor %}
+    <div class="fetch"><button type="button" data-cm-queue="{{ url_for('codes.make') }}">Make this code</button> <span class="cm-status muted small" aria-live="polite">The AI checks the picks and the odds are fetched again first.</span></div></form></article>{% endif %}
+{% if weak and ai_on %}<p class="msg small" id="weak-review" data-which="{{ which }}"><b>The AI is looking at {{ weak }} weak pick{{ 's' if weak != 1 }} in these codes.</b> <span aria-live="polite"></span></p>{% endif %}
+{% for d in top %}<article class="card fixed" id="{{ d.code }}"><header><h3>{{ d.code }}</h3><span class="small muted">about {{ '%.0f'|format(100 * d.after.prob * d.after.odds) }} of every 100 come back</span></header>
+  {{ x.strip(d) }}
+  <details><summary class="small">{{ d.changed }} pick{{ 's' if d.changed != 1 }} changed. See them all</summary>{{ x.rows(d, ai_on) }}</details>{{ x.make(d) }}</article>
+{% else %}{% if n_live %}<p>No code is good enough to suggest, also after fixing. A suggested code has two or more picks, total odds of 1.40 or more, and wins at least 1 time in 10.</p>{% endif %}{% endfor %}
+{% if rest %}<h2>All the other codes</h2>
+<p class="small muted">Fixed too, the likeliest first.</p>
+<ul class="plain other-codes">{% for d in rest %}<li><b>{{ d.code }}</b> <span class="small">{% if d.before %}{{ '%.2f'|format(d.before.odds) }} from {{ d.before.n }}{% if d.before.prob %}, wins {{ d.before.prob|one_in }}{% endif %}{% endif %} &rarr; {% if d.after %}<b>{{ '%.2f'|format(d.after.odds) }}</b> from {{ d.after.n }}{% if d.after.prob %}, wins <b>{{ d.after.prob|one_in }}</b>{% endif %}{% else %}no pick worth keeping{% endif %}</span>
+  <form class="fetch" onsubmit="return false"><input type="hidden" name="code" value="{{ d.code }}"><button type="button" class="secondary small" data-cm-queue="{{ url_for('slips.prepare') }}" data-label="Missing games">Fix</button> <span class="cm-status small" aria-live="polite"></span></form></li>{% endfor %}</ul>{% endif %}
+{% if n_over %}<p class="small muted">{{ n_over }} more {{ 'have' if n_over != 1 else 'has' }} started already. <a href="{{ url_for('slips.results') }}">Check results</a></p>{% endif %}
+<style>.floating-dock { display: none !important; }</style>
+<script>
+(function () {
+  const w = document.getElementById("weak-review"), c = document.getElementById("coming");
+  if (c) { const look = async () => { try { const s = await (await fetch("{{ url_for('bridge.status') }}?job=" + c.dataset.job)).json(); if (s.status !== "fetching" && s.status !== "waiting") { location.reload(); return; } } catch (e) {} setTimeout(look, 3000); }; look(); }
+  if (w && !c) (async () => {
+    const out = w.querySelector("span"), f = new FormData(); f.append("which", w.dataset.which); let any = 0;
+    for (;;) {
+      let s; try { s = await (await fetch("{{ url_for('slips.review_weak') }}", { method: "POST", body: f })).json(); } catch (e) { return; }
+      any += s.done || 0;
+      if (s.note) { out.textContent = s.note + " The other weak picks follow the rules and say Not reviewed."; return; }
+      if (!s.left) { if (any) location.reload(); else w.remove(); return; }
+      out.textContent = s.left + " left.";
+    }
+  })();
+})();
+</script>
 {% elif at %}<p class="muted">The codes of your last fetch are gone. Get new ones above.</p>{% endif %}
 {% elif rows %}
 <section class="card flow now">

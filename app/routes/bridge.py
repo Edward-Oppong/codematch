@@ -519,7 +519,7 @@ def _next_best(con, r, taken):
     if not ev or not ev["start_ms"]:
         return None, "the game is not saved here", True
     sport = "bb" if ev["sport_id"] == "sr:sport:2" else "fb"
-    f = {**choice.DEFAULTS, **choice.MARKET_DEFAULTS}
+    f = {**choice.DEFAULTS, **choice.MARKET_DEFAULTS, "own": True}
     mine = bet_types.of_market(con, eid, r["sel"]["marketId"])
     rows = ranking.games(con, sport, ev["start_ms"], ev["start_ms"] + 1, types=True)
     floor = (r["prob"] or 0) - SWAP_CHANCE                       # never a clearly riskier bet than the one that was ticked
@@ -1312,6 +1312,7 @@ def done():
     for i, code in enumerate(made_codes(j), 1):         # what each code holds, for the results later
         picks = [{k: r.get(k) for k in ("sel", "match", "label", "odds", "prob")} for r in j.get("check") or [] if (r.get("part") or 1) == i]
         store.put_blob(con, f"made_code:{code}", "meta", {"picks": picks, "ts": int(time.time())})
+        store.add_my_code(con, code)
     con.commit()
     if j.get("calendar"):
         from .. import fixtures
@@ -1442,6 +1443,8 @@ def status():
         empty=bool(j.get("stats_job") and j.get("sr_empty") and not j.get("sr_received")),
         skipped=bool(j.get("stats_job")) and stats_skipped(j),        # the page keeps watching: the next click on a Statistics tab gets them
     )
+    if j["status"] == "fetching" and j.get("slips") and "next" not in j and j.get("said") and not j["slips"].get("codes"):
+        out["early"] = j["redirect_to"]                              # the codes are in: they can be read while their games still come
     if j["status"] == "done" and j.get("check") is not None:
         from flask import render_template
         out["check_html"] = render_template("_odds_check.html", c=odds_check(get_db(), j))

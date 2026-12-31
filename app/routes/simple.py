@@ -13,6 +13,7 @@ from flask import Blueprint, current_app, jsonify, redirect, render_template, re
 from .. import dates, fixtures, store
 from ..analysis import codes as review
 from ..analysis import review as supervise
+from ..analysis import check as code_results
 from ..analysis import bet_types, choice, disguise, dossier, features, gate, goal_log, guide, league, llm, outside, overlap, ranking, reasoning, supervisor, record, settle, target, today, words
 from ..db import get_db
 from ..sources.sportybet import snippets
@@ -844,11 +845,27 @@ def my_results():
                 waiting[leg["event_id"]] = leg["match"]
     shown_clv = record.clv_summary(con)
     soon = record.closing_soon(con, now)
+    view = "picks" if request.args.get("view") == "picks" else "codes"
     return render_template(
-        "simple/results.html", closing=snippets.events_snippet(soon) if soon else None, n_closing=len(soon), days=record.picks(con, now), groups=groups, money=money["total"], month=money["this_month"], bets=money["rows"],
+        "simple/results.html", view=view, mine=code_results.mine(con, now) if view == "codes" else [], hub=record.fetched_codes(con), closing=snippets.events_snippet(soon) if soon else None, n_closing=len(soon), days=record.picks(con, now), groups=groups, money=money["total"], month=money["this_month"], bets=money["rows"],
         shown_clv=shown_clv, bands=record.calibration(con), scorecard=record.groq_scorecard(con), by_type=record.by_type(con), gaps=outside.summary(con), outside_on=outside.active(con),
         codes=[c["code"] for c in store.codes(con)], limit=store.settings(con).get("monthly_limit"), msgs=msgs,
         scores=snippets.events_snippet(sorted(waiting.items())[:40]) if waiting else None, n_waiting=len(waiting))
+
+
+@bp.post("/my-codes")
+def my_code():
+    """Copy marks a code as used. He can take that back, or take the code off the list."""
+    con, code, do = get_db(), (request.form.get("code") or "").upper(), request.form.get("do")
+    if CODE_RE.match(code):
+        if do == "used":
+            store.add_my_code(con, code, used=True)
+        elif do == "unused":
+            con.execute("UPDATE my_codes SET used=0 WHERE code=?", (code,))
+        elif do == "remove":
+            con.execute("DELETE FROM my_codes WHERE code=?", (code,))
+        con.commit()
+    return ("", 204) if request.form.get("quiet") else redirect(url_for("simple.my_results"))
 
 
 @bp.post("/my-results/bet")
@@ -886,7 +903,7 @@ def mark_pick():
     """Won or lost, from the person, for a pick no score can settle."""
     f = request.form
     record.mark(get_db(), f.get("event") or "", f.get("label") or "", f.get("status"))
-    return redirect(url_for("simple.my_results") + "#picks")
+    return redirect(url_for("simple.my_results", view="picks") + "#picks")
 
 
 @bp.post("/my-results/bet/<int:bet_id>")

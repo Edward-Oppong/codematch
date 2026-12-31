@@ -26,6 +26,14 @@ def _is_basketball_leg(leg: dict) -> bool:
 
 def leg_status(leg, result, manual=None, periods=None):
     """'won', 'lost', 'void', or 'pending' (no score yet) or 'manual' (needs a manual result)."""
+    st = _from_score(leg, result, manual, periods)
+    if st == "manual" and result is not None:
+        from . import course
+        return course.status(leg, result, periods) or st           # what the course of the game says: leads, goals in a row, quarters
+    return st
+
+
+def _from_score(leg, result, manual=None, periods=None):
     if manual:
         return manual
     names = tuple((leg.get("match") or " v ").split(" v ", 1))
@@ -46,6 +54,11 @@ def leg_status(leg, result, manual=None, periods=None):
         h, a = result[0] + result[2], result[1] + result[3]
         if markets.RES[early["side"]](h, a):
             return "won"
+        goals = (periods or {}).get("goals")
+        if goals is not None and early["side"] in ("Home", "Away"):
+            from . import course
+            if (sum(s == "h" for s, _ in goals), sum(s == "a" for s, _ in goals)) == (h, a):
+                return "won" if course._led(result, goals, "h" if early["side"] == "Home" else "a", early["early"]) else "lost"
         if early["side"] == "Draw" or (h if early["side"] == "Home" else a) < early["early"]:
             return "lost"
         return "manual"

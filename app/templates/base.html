@@ -37,6 +37,7 @@
         ('Markets', '🧩', url_for('simple.markets_page'), ep == 'simple.markets_page' or ep in ('leagues.index', 'basketball.index')),
         ('Parlay Builder', '🧾', url_for('simple.build'), ep == 'simple.build'),
         ('Codes', '📋', url_for('slips.index'), ep.startswith('slips.') or ep in ('simple.check', 'simple.check_code') or ep.startswith('codes.') and ep != 'codes.guide'),
+        ('Rollover', '🔁', url_for('rollover.index'), ep.startswith('rollover.')),
         ('My results', '📈', url_for('simple.my_results'), ep == 'simple.my_results' or ep.startswith('results.')),
         ('Settings', '⚙️', url_for('imports.index'), ep.startswith('imports.'))] %}
       <div class="nav-group">
@@ -266,6 +267,7 @@
     const b = ev.target.closest("[data-copy]"); if (!b) return;
     try { await navigator.clipboard.writeText(b.dataset.copy); }
     catch (e) { const i = document.body.appendChild(document.createElement("input")); i.value = b.dataset.copy; i.select(); document.execCommand("copy"); i.remove(); }
+    if (/^[A-Z0-9]{4,12}$/.test(b.dataset.copy)) { const f = new FormData(); f.append("code", b.dataset.copy); f.append("do", "used"); f.append("quiet", "1"); fetch("{{ url_for('simple.my_code') }}", { method: "POST", body: f }).catch(() => {}); }
     b.textContent = "Copied"; setTimeout(() => { b.textContent = "Copy"; }, 1600);
   });
 
@@ -337,6 +339,7 @@
         btn.disabled = false;
         return;
       }
+      if (s.early && location.pathname !== s.early) { location.href = s.early; return; }
       if (s.status === "waiting") {
         renderWaiting(elapsed);
       } else if (s.status === "fetching") {

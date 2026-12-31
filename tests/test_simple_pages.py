@@ -82,7 +82,7 @@ def test_track_record_settles(client, app, loaded):
     con = connect(app.config["DB_PATH"])
     con.execute("INSERT INTO results VALUES(?,2,0,1,0,0)", (loaded["eventId"],))
     con.commit()
-    assert "of 1</b>" in client.get("/my-results").get_data(as_text=True)
+    assert "of 1</b>" in client.get("/my-results?view=picks").get_data(as_text=True)
 
 
 def test_old_menu_and_quick_view_both_show(client):
@@ -94,7 +94,7 @@ def test_old_menu_and_quick_view_both_show(client):
     for gone in ("FB Parlay Builder", "BB Parlay Builder", "Live Telemetry", "Models &amp; Backtest"):
         assert gone not in page
     assert "Model check" in client.get("/import/").get_data(as_text=True)
-    assert client.get("/rollover/").status_code == 404
+    assert client.get("/rollover/").status_code == 200
 
 
 def test_win_chance_first_builds_the_most_likely_slip(client, loaded):

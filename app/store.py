@@ -504,6 +504,76 @@ def delete_bet_record(con):
     return n
 
 
+DAY_MS = 86400000
+
+
+def add_my_code(con, code, used=False):
+    con.execute("INSERT OR IGNORE INTO my_codes VALUES(?,?,0)", (code, int(time.time())))
+    if used:
+        con.execute("UPDATE my_codes SET used=1 WHERE code=?", (code,))
+    con.commit()
+
+
+def _old(con, now_ms):
+    """(games that are over with their score saved, or a week old, and still take room; codes whose games are all over and that are not his)."""
+    games = [r["event_id"] for r in con.execute(
+        "SELECT event_id FROM events WHERE start_ms<? AND n_markets>0 AND (start_ms<? OR event_id IN (SELECT event_id FROM results))", (now_ms - DAY_MS, now_ms - 7 * DAY_MS))]
+    codes_ = [r["code"] for r in con.execute(
+        "SELECT code FROM selections WHERE code NOT IN (SELECT code FROM my_codes) AND code NOT IN (SELECT code FROM bets) GROUP BY code HAVING MAX(start_ms)<? "
+        "AND (MAX(start_ms)<? OR SUM(event_id NOT IN (SELECT event_id FROM results))=0)", (now_ms - DAY_MS, now_ms - 7 * DAY_MS))]
+    return games, codes_
+
+
+def old_counts(con):
+    g, c = _old(con, int(time.time() * 1000))
+    return len(g), len(c)
+
+
+def tidy(con, vacuum=False):
+    """Take away what is over: the markets, odds and price history of finished games, and finished codes he did not make or keep. Scores, the record of every pick
+    shown, and how the fetched codes ended all stay. Returns (games, codes)."""
+    from .analysis import codes as review, settle
+    now = int(time.time() * 1000)
+    games, old = _old(con, now)
+    res, manual, per = results(con), manual_results(con), result_periods(con)
+    pop = {c["code"]: c.get("popularity") for c in codes(con)}
+    legs = load_all_legs(con) if old else {}
+    for c in old:
+        got = settle.settle_code(legs.get(c) or [], res, manual, c, per)
+        if legs.get(c) and got["status"] in ("won", "lost"):
+            s = review.summarise(legs[c])
+            save_hub_outcome(con, c, pop.get(c), s["joint_prob"], s["exp_return"], got["status"], got["multiplier"], len(legs[c]))
+        con.execute("DELETE FROM selections WHERE code=?", (c,))
+        con.execute("DELETE FROM codes WHERE code=?", (c,))
+    for i in games:
+        r = con.execute("SELECT home, away, start_ms, sport_id FROM events WHERE event_id=?", (i,)).fetchone()
+        small = {"eventId": i, "homeTeamName": r["home"], "awayTeamName": r["away"], "estimateStartTime": r["start_ms"], "sport": {"id": r["sport_id"] or "sr:sport:1"}, "markets": []}
+        con.execute("UPDATE events SET body=?, n_markets=0 WHERE event_id=?", (pack(json.dumps(small)), i))
+    for t in ("picks", "priced_at", "market_kinds", "type_bets", "outside_odds", "history"):
+        con.executemany(f"DELETE FROM {t} WHERE event_id=?", [(i,) for i in games])
+    old_s = int(time.time()) - 2 * 86400
+    con.execute("DELETE FROM blobs WHERE key LIKE 'live:%' AND saved_at<?", (old_s,))
+    for t, col in (("activity", "ts"), ("llm_cache", "saved_at")):
+        if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (t,)).fetchone():
+            con.execute(f"DELETE FROM {t} WHERE {col}<?", (old_s,))
+    con.commit()
+    if vacuum:
+        try:
+            con.execute("VACUUM")
+        except Exception:
+            pass
+    return len(games), len(old)
+
+
+def delete_all_codes(con):
+    n = con.execute("SELECT COUNT(*) FROM codes").fetchone()[0]
+    for q in ("selections", "codes", "my_codes", "made_codes"):
+        con.execute(f"DELETE FROM {q}")
+    con.execute("DELETE FROM blobs WHERE key LIKE 'made_code:%' OR key LIKE 'slips_%'")
+    con.commit()
+    return n
+
+
 # settings that only describe the moment, not a choice the person made
 _PASSING = ("groq_pause_until", "groq_pause_research", "groq_retry_pending", "review_left", "or_pause_until", "last_cover")
 
@@ -572,6 +642,14 @@ def result_periods(con):
             data["reg"] = (r["reg_h"], r["reg_a"]) if (r["reg_h"] is not None and r["reg_a"] is not None) else None
             data["went_ot"] = bool(r["went_ot"])
             out[r["event_id"]] = data
+        order = {}                                            # who scored when, from the goal log of the season files (goal_log.py)
+        for r in con.execute("""SELECT g.match_id, g.team_id, g.player, g.minute, g.rowid AS n FROM season_goals g
+                                WHERE 'sr:match:' || g.match_id IN (SELECT event_id FROM results) ORDER BY g.rowid"""):
+            order.setdefault(r["match_id"], []).append(r)
+        for mid, rows in order.items():
+            teams = [r["team_id"] for r in rows if not r["player"]]           # the home team was written down first
+            if len(teams) == 2 and teams[0] != teams[1]:
+                out.setdefault(f"sr:match:{mid}", {})["goals"] = [("h" if r["team_id"] == teams[0] else "a", r["minute"]) for r in rows if r["player"]]
     except Exception:
         pass
     return out

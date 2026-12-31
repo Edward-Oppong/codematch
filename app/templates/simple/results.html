@@ -1,24 +1,37 @@
 {% extends "base.html" %}
 {% import "_macros.html" as m with context %}
+{% import "slips/_code.html" as k with context %}
+{% set word = {'won': 'Won', 'lost': 'Lost', 'void': 'Stake back', 'pending': 'No score yet', 'playing': 'Playing', 'coming': 'Not started', 'manual': 'You say'} %}
 {% block title %}My results · CodeMatch{% endblock %}
 {% block body %}
-{{ m.quant_pipeline(7) }}
 <h1>My results</h1>
-{{ m.bankroll_tabs('mine') }}
+<nav class="switch" aria-label="Views"><a href="{{ url_for('simple.my_results') }}" class="{{ 'on' if view == 'codes' }}">My codes</a><a href="{{ url_for('simple.my_results', view='picks') }}" class="{{ 'on' if view == 'picks' }}">The suggestions</a></nav>
 {{ m.messages(msgs) }}
+{% if view == 'codes' %}
+<section class="card"><form class="fetch slips-get" onsubmit="return false"><input type="hidden" name="mine" value="1">
+    <label>Add a code you used somewhere else <textarea name="what" rows="1" placeholder="40JGEB, 7KQ2MX"></textarea></label>
+    <button type="button" data-cm-queue="{{ url_for('slips.ask_results') }}" data-label="My codes">{{ 'Add, or update all' if mine else 'Add it' }}</button> <span class="cm-status muted small" aria-live="polite">{% if mine %}Leave the box empty to bring the scores of now.{% endif %}</span></form>
+  <p class="small muted">Codes you make here are added by themselves, and Copy marks them as used. The app can't see whether you really played one.</p></section>
+{% if hub %}<p class="small muted">Codes you fetched from SportyBet: {{ hub.won }} of {{ hub.n }} won. Their odds promised about {{ '%.1f'|format(hub.promised) }}, and 100 on each gave back {{ '%.0f'|format(hub.back) }}.</p>{% endif %}
+{% for x in mine %}{% if x.r %}{% call k.code_card(x.r, word, url_for('simple.my_results'), open=False) %} <form method="post" action="{{ url_for('simple.my_code') }}" class="mine-tools"><input type="hidden" name="code" value="{{ x.code }}">{% if x.used %}<span class="tag">Used</span> <button class="link small" name="do" value="unused">I did not use it</button>{% else %}<button class="secondary small" name="do" value="used">I used it</button>{% endif %} <button type="button" class="secondary small" data-copy="{{ x.code }}">Copy</button> <button class="link small" name="do" value="remove">Remove</button></form> {% endcall %}
+{% else %}<section class="card fixed"><header><h2>{{ x.code }}</h2></header><p class="small">Its picks are not known yet. Press the button above to get them. SportyBet may close a code once its games start.</p><form method="post" action="{{ url_for('simple.my_code') }}"><input type="hidden" name="code" value="{{ x.code }}"><button class="link small" name="do" value="remove">Remove</button></form></section>{% endif %}
+{% else %}<p>No codes yet. Make one on <a href="{{ url_for('simple.today_page') }}">Value Singles</a>, or paste one above.</p>{% endfor %}
+{% else %}
 
 <div class="q-grid">
-{% for key, name in [('strong', 'Strong picks'), ('all', 'All suggestions')] %}{% set g = groups[key] %}
+{% for key, name in [('normal', 'The system and the AI'), ('own', 'Your own choices')] %}{% set g = groups[key] %}
 <div class="q-box verdict">
   <div class="q-box-head"><h3>{{ name }}</h3><span class="q-box-tag">Track record</span></div>
   {% set n = g.won + g.lost %}
   {% if n %}<p class="big">{{ name }}: won <b>{{ g.won }} of {{ n }}</b></p>
   <p class="muted">SportyBet's chances said about {{ g.expected|round|int }} would win.
+  For every 100 played, about {{ '%.0f'|format(g.back / n) }} came back.
   {% if n < 100 %}Too few results to say whether we do better than that.{% endif %}</p>
   {% else %}<p class="big">{{ name }}: no results yet</p>{% endif %}
 </div>
 {% endfor %}
 </div>
+<p class="small muted">Left out here: old picks that paid less than 1.10. With them, {{ groups.all.won }} of {{ groups.all.won + groups.all.lost }} won.</p>
 
 {% if shown_clv and shown_clv.n_shown > 0 %}
 <div class="q-box" style="margin:12px 0;">
@@ -89,34 +102,5 @@ It swapped {{ scorecard.swap_right + scorecard.swap_wrong + scorecard.swap_same 
 {% if scorecard.back %}<p>For every 100 staked, the system's first picks gave back <b>{{ scorecard.back.system }}</b> on {{ scorecard.back.games }} games{% if scorecard.back.ai is not none %} and the AI's choices <b>{{ scorecard.back.ai }}</b> on {{ scorecard.back.ai_games }}{% endif %}.</p>{% endif %}
 {% if scorecard.n < 30 %}<p class="muted small">Under 30 settled decisions says little. Keep going before trusting either side.</p>{% endif %}
 {% else %}<p class="muted">Nothing to score yet. Once games Groq reviewed have final scores, this shows whether Groq beats the plain rules.</p>{% endif %}
-<h2>Your money</h2>
-{% if bets %}
-<div class="card verdict">
-  <p class="big">Staked <b>{{ '%.2f'|format(money.staked) }}</b>, returned <b>{{ '%.2f'|format(money.returned) }}</b></p>
-  <p>{{ money.won }} won, {{ money.lost }} lost{% if money.pending %}, {{ '%.2f'|format(money.pending) }} still running{% endif %}.
-  Staked this month: {{ '%.2f'|format(month.staked) }}{% if limit %} of your {{ '%g'|format(limit) }} limit{% endif %}.</p>
-</div>
-{% else %}<p class="muted">No bets recorded yet.</p>{% endif %}
-
-<div class="q-grid">
-{% if codes %}
-<form method="post" action="{{ url_for('simple.add_bet') }}" class="q-box goal">
-  <label>Code <select name="code">{% for c in codes %}<option>{{ c }}</option>{% endfor %}</select></label>
-  <label>Stake <input name="stake" inputmode="decimal" required></label><button>Record bet</button>
-</form>
 {% endif %}
-<form method="post" action="{{ url_for('simple.set_limit') }}" class="q-box goal">
-  <label>My monthly staking limit <input name="limit" inputmode="decimal" placeholder="none" value="{{ '%g'|format(limit) if limit else '' }}"></label>
-  <button class="secondary">Save limit</button>
-</form>
-</div>
-
-{% if bets %}<ul class="rows bets">{% for b in bets %}
-  <li><div><b>{{ b.code }}</b> <span>{{ '%.2f'|format(b.stake) }} · {{ b.status }}{% if b.payout_calc is not none %} · paid {{ '%.2f'|format(b.payout_calc) }}{% endif %}</span></div>
-    <form method="post" action="{{ url_for('simple.edit_bet', bet_id=b.id) }}">
-      <input name="payout" inputmode="decimal" placeholder="paid" aria-label="What SportyBet paid" size="6">
-      <button class="secondary" name="action" value="paid">Save</button>
-      <button class="link" name="action" value="delete" formnovalidate onclick="return confirm('Delete this bet?')">Delete</button>
-    </form></li>
-{% endfor %}</ul>{% endif %}
 {% endblock %}

@@ -6,12 +6,16 @@ repair():  one code, pick by pick: kept, swapped inside the same game, or taken 
            gives way to a bet of its game that is likelier and cheaper, or goes.
 """
 import math
+import time
 
 from .. import store
 from . import bet_types, consensus, markets, outside, ranking, target, words
 
 KEEP = 5.0                 # a pick that costs at most this much per 100 stays (Eddie's rule for repairing codes, 27 Dec 2026)
 MIN_ODDS = 1.10
+STRONG_PICK = 0.80         # a pick that wins less often than this is weak: one loss ends the whole code (Eddie, 31 Dec 2026)
+WORTH = 0.10               # a code is cut down until it wins at least 1 time in 10
+VERDICTS = "slips_verdicts"
 SURE = bet_types.SURE
 
 
@@ -129,47 +133,83 @@ def _fits(c, info, label, match):
     return 0 if how == "a_covers_b" else 1
 
 
-def repair(con, legs, by_game, now_ms, aim="chance"):
-    """{rows: [{match, start_ms, say, odds, prob, cost, act: keep | swap | out | unknown, why, new}], before, after, sels}. before and after: total odds and
-    chance of the picks still to be played. aim: chance swaps for the best paid bet that wins at least 6 times in 10; odds for the one that pays most and still
-    wins as often as the pick did, so the total odds stay close."""
+def verdicts(con):
+    """{id of a weak pick: what the AI said about it} of the last hours."""
+    got = store.get_blob(con, VERDICTS)
+    now = time.time()
+    return {k: v for k, v in (got[0] if got else {}).items() if now - v.get("at", 0) < 6 * 3600}
+
+
+def keep_verdicts(con, new):
+    store.put_blob(con, VERDICTS, "meta", {**verdicts(con), **{k: {**v, "at": int(time.time())} for k, v in new.items()}})
+    con.commit()
+
+
+def repair(con, legs, by_game, now_ms, aim="chance", said=None, memo=None):
+    """{rows: [{match, start_ms, say, odds, prob, cost, act: keep | swap | out | cut | unknown, why, new, ask, ai}], before, after, sels}. before and after: total
+    odds and chance of the picks still to be played. aim: chance looks at every pick that costs too much or wins less than 8 times in 10, swaps it for a strong bet
+    of the same game or takes it out, then takes the weakest picks out until the code wins 1 time in 10; odds only swaps dear picks for the bet that pays most
+    and still wins as often. said: what the AI decided about weak picks (verdicts), which goes before the rule. ask: what to put to the AI about this pick."""
     from .codes import leg_info
-    rows, games = [], [l["event_id"] for l in legs]
-    for l, now in zip(legs, store.find_picks(con, [_sel(l) for l in legs])):
+    rows, games, said, memo = [], [l["event_id"] for l in legs], said or {}, memo if memo is not None else {}
+    for l in legs:
         sel, bb, label = _sel(l), l.get("sport_id") == "sr:sport:2", f'{l["market"]}: {l["pick"]}'
+        k = _key(sel)
+        if k not in memo:
+            memo[k] = store.find_picks(con, [sel])[0]
+        now = memo[k]
         odds, prob, cost = _priced(now) if now else (l["odds"], l.get("prob"), None)
         cands = by_game.get(l["event_id"])
-        same = next((c for c in cands or [] if _key(c["sel"]) == _key(sel)), None)
+        same = next((c for c in cands or [] if _key(c["sel"]) == k), None)
         if same:
             odds, prob, cost = same["odds"], same["prob"], same["cost"]
         r = {"match": l["match"], "start_ms": l.get("start_ms"), "say": _say((now or {}).get("label") or label, l["match"], sel, now, bb), "odds": odds, "prob": prob, "cost": cost,
-             "sel": sel, "event_id": l["event_id"], "new": None, "act": "keep", "why": None}
+             "sel": sel, "event_id": l["event_id"], "new": None, "act": "keep", "why": None, "ask": None, "ai": None}
         rows.append(r)
         if (l.get("start_ms") or 0) <= now_ms:
             r.update(act="out", why="the game has started")
             continue
+        weak = aim == "chance" and prob is not None and prob < STRONG_PICK
         if cands is None:
-            r.update(act="unknown", why="this game is not fetched, so the pick could not be checked")
+            r.update(act="out", why=f"it wins only {prob:.0%} of the time, and its game is not fetched, so nothing better is known") if weak else \
+                r.update(act="unknown", why="this game is not fetched, so the price could not be checked")
             continue
-        if now and cost is not None and cost <= KEEP:
+        dear = not now or cost is None or cost > KEEP
+        if not dear and not weak:
             continue
         info = leg_info(l)
         type_ = same["type"] if same else bet_types.of_market(con, l["event_id"], sel["marketId"])
-        floor = max(prob or 0, SURE if aim == "chance" else 0)
-        better = [c for c in cands if c["cost"] <= KEEP and c["odds"] >= MIN_ODDS and c["prob"] >= floor and _key(c["sel"]) != _key(sel)]
+        floor = max(prob or 0, STRONG_PICK if aim == "chance" else 0)
+        better = [c for c in cands if c["cost"] <= KEEP and c["odds"] >= MIN_ODDS and c["prob"] >= floor and c["type"] not in bet_types.UNSEEN and _key(c["sel"]) != k]
         better = [(c, fit) for c, fit in ((c, _fits(c, info, label, l["match"])) for c in better) if fit is not None]
-        why = "it is no longer on offer" if not now else f"it costs {cost:.0f} per 100"
-        if not better or games.count(l["event_id"]) > 1:
-            r.update(act="out", why=why + ("" if better else ", and its game has nothing better"))
-            continue
-        if aim == "odds":
-            alike = [x for x in better if (x[1] == 0 or x[0]["type"] == type_) and x[0]["odds"] >= 0.6 * odds]      # the same idea first, when it pays near enough
-            c = max(alike or better, key=lambda x: (round(x[0]["odds"], 1), -x[0]["cost"]))[0]
+        why = "it is no longer on offer" if not now else f"it costs {cost:.0f} per 100" if dear and cost is not None else f"it wins only {prob:.0%} of the time" if weak else "its price is not known"
+        c = None
+        if better and games.count(l["event_id"]) == 1:
+            if aim == "odds":
+                alike = [x for x in better if (x[1] == 0 or x[0]["type"] == type_) and x[0]["odds"] >= 0.6 * odds]      # the same idea first, when it pays near enough
+                c = max(alike or better, key=lambda x: (round(x[0]["odds"], 1), -x[0]["cost"]))[0]
+            else:
+                c = min(better, key=lambda x: (x[1], outside.rank(x[0]), x[0]["type"] != type_, x[0]["cost"], -x[0]["prob"]))[0]
+        new = c and {"say": words.say(c["label"], c["home"], c["away"], c, bb), "odds": c["odds"], "prob": c["prob"], "cost": c["cost"], "sel": c["sel"]}
+        if new:
+            r.update(act="swap", why=why, new=new)
         else:
-            c = min(better, key=lambda x: (x[1], outside.rank(x[0]), x[0]["type"] != type_, x[0]["cost"], -x[0]["prob"]))[0]
-        r.update(act="swap", why=why, new={"say": words.say(c["label"], c["home"], c["away"], c, bb), "odds": c["odds"], "prob": c["prob"], "cost": c["cost"], "sel": c["sel"]})
-    use = [r["new"] or r for r in rows if r["act"] != "out"]
+            r.update(act="out", why=why + ("" if better else ", and its game has nothing better"))
+        if aim == "chance" and now and same and (new or not dear):            # a dear pick with nothing better is out by the price rule: nothing to ask
+            r["ask"] = {"id": f'{l["event_id"]}#{sel["marketId"]}|{sel["specifier"]}|{sel["outcomeId"]}|{c["label"] if c else ""}', "options": [same] + ([c] if c else [])}
+            v = said.get(r["ask"]["id"])
+            if v:
+                act = "out" if v["choice"] is None else "swap" if v["choice"] == 1 and new else "keep"
+                r.update(act=act, new=new if act == "swap" else None, ai=v["reason"] or "No reason given.", why=None)
     live = [r for r in rows if r["why"] != "the game has started"]
+    use = [r for r in rows if r["act"] not in ("out", "cut")]
+    if aim == "chance":
+        chance = lambda xs: math.prod((r["new"] or r)["prob"] for r in xs) if all((r["new"] or r).get("prob") for r in xs) else None
+        while len(use) > 1 and (chance(use) or 1) < WORTH:
+            last = min(use, key=lambda r: (r["new"] or r)["prob"])
+            last.update(act="cut", why="the code is too long to win, and this is one of its weakest picks")
+            use.remove(last)
+    kept = [r["new"] or r for r in use]
     total = lambda xs: {"n": len(xs), "odds": math.prod(x["odds"] for x in xs), "prob": math.prod(x["prob"] for x in xs) if all(x.get("prob") for x in xs) else None} if xs else None
-    return {"rows": rows, "before": total(live), "after": total(use), "sels": [x["sel"] for x in use if x["sel"]["marketId"] and x["sel"]["outcomeId"]], "started": len(rows) - len(live),
-            "changed": sum(r["act"] in ("swap", "out") for r in rows), "unknown": sum(r["act"] == "unknown" for r in rows)}
+    return {"rows": rows, "before": total(live), "after": total(kept), "sels": [x["sel"] for x in kept if x["sel"]["marketId"] and x["sel"]["outcomeId"]], "started": len(rows) - len(live),
+            "changed": sum(r["act"] in ("swap", "out", "cut") for r in rows), "unknown": sum(r["act"] == "unknown" for r in rows)}

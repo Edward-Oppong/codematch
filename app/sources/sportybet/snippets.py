@@ -122,7 +122,7 @@ def hub_snippet(days=3, pages=3, odds=(1, None), legs=(1, 50), today=None):
                                  "oddsFilter": [max(1, int(lo or 1)), -int(-(hi or 2147483647) // 1)],
                                  "sortBy": {"index": 0, "field": "popularity", "order": "desc"},
                                  "timeFilter": days_})
-    reqs = [{"label": f"Code Hub page {i + 1}", "url": HUB_API, "body": body(i)} for i in range(max(1, min(pages, 10)))]
+    reqs = [{"label": f"Code Hub page {i + 1}", "url": HUB_API, "body": body(i)} for i in range(max(1, min(pages, 25)))]
     return fetch_snippet(reqs, f"codehub_{today.isoformat()}.json")
 
 

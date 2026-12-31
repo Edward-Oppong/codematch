@@ -14,7 +14,12 @@ from ..sources.sportybet import snippets
 from . import now_ms, num
 
 bp = Blueprint("slips", __name__)
-MOST = 100                                        # codes in one fetch
+MOST = 500                                        # codes in one fetch, as far as the Code Hub has them
+PAGES = 25                                        # Code Hub pages of one band of odds
+LEGS = 50                                         # picks SportyBet takes in one code
+FRESH = 1800                                      # a game fetched this many seconds ago is not fetched again
+SHOWN = 10                                        # suggested codes
+LOOKS = 40                                        # weak picks put to the AI in six hours: a taken out pick can bring another code up, and that must end
 BANDS = ((1, 10), (10, 100), (100, None))         # small, middle and big total odds: an even share of each, so one kind of code does not fill the list
 PER_PAGE = 14                                     # a Code Hub page holds about 20, of which some cannot be used
 MAX_GAMES = 100                                   # games fetched in full after the codes, the most shared first
@@ -38,41 +43,46 @@ def current(con, which="last"):
 
 @bp.get("/slips")
 def index():
+    from ..analysis import llm
+    from .bridge import _job
     con, now = get_db(), now_ms()
     which = "all" if request.args.get("which") == "all" or not _set(con).get("codes") else "last"
-    legs_by_code, rows = store.load_all_legs(con), []
-    for c in current(con, which):
-        legs = legs_by_code.get(c["code"]) or []
-        if legs:
-            s = review.summarise(legs)
-            rows.append({**c, **s, "started": sum((l["start_ms"] or 0) <= now for l in legs), "over": all((l["start_ms"] or 0) <= now for l in legs)})
-    view = request.args.get("view") if request.args.get("view") in ("codes", "games") else "codes"
-    live = {r["code"]: legs_by_code[r["code"]] for r in rows if not r["over"]}
+    legs_by_code, rows = store.load_all_legs(con), [r for r in current(con, which)]
+    rows = [r for r in rows if legs_by_code.get(r["code"])]
+    live = {r["code"]: legs_by_code[r["code"]] for r in rows if any((l["start_ms"] or 0) > now for l in legs_by_code[r["code"]])}
+    view = "games" if request.args.get("view") == "games" else "codes"
     games, ticked, total, goal = [], None, None, num(request.args, "odds", None)
     least = int(min(max(num(request.args, "min", 2) or 2, 2), 50))
+    top, rest, best, weak = [], [], None, 0
     if view == "games":
         games = shared.compare(con, live, now, least)
         if goal:
             goal = min(max(goal, 1.01), 10000)
             ticked, total = shared.for_odds(games, goal)
+    elif live:
+        done = fixed_all(con, list(live), legs_by_code, now)
+        top, best = suggested(done), best_of_all(done)
+        names = {d["code"] for d in top}
+        rest = sorted((d for d in done if d["code"] not in names), key=lambda d: -((d["after"] or {}).get("prob") or 0))
+        weak = len({r["ask"]["id"] for d in top for r in d["rows"] if r.get("ask") and not r.get("ai")}) if len(shared.verdicts(con)) < LOOKS else 0
+    j = _job(con) or {}
     return render_template("slips/index.html", rows=rows, view=view, which=which, n_live=len(live), n_all=len(store.pulled_codes(con)), games=games, least=least, goal=goal,
-                           ticked=ticked or set(), total=total, key=lambda s: shared._key(s), missing=sum(not g["imported"] for g in games), most=MOST, at=_set(con).get("at"),
-                           asked=_set(con).get("asked"), want=_set(con).get("want") or 20)
+                           ticked=ticked or set(), total=total, key=lambda s: shared._key(s), missing=sum(not g["imported"] for g in games), most=MOST, at=_set(con).get("at"), legs_most=LEGS,
+                           asked=_set(con).get("asked"), want=_set(con).get("want") or 20, top=top, rest=rest, best=best, weak=weak, ai_on=llm.active(con), n_over=len(rows) - len(live),
+                           coming=j["id"] if j.get("slips") and j.get("status") in ("waiting", "fetching") else None)
 
 
 @bp.get("/slips/fix")
 def fix():
-    """Every code of the list, or one, with what should change in it."""
+    """One code: what should change in it. Without a code, the page with all of them."""
     con, now = get_db(), now_ms()
     one = (request.args.get("code") or "").upper()
+    if not one:
+        return redirect(url_for("slips.index", which=request.args.get("which")))
     legs_by_code = store.load_all_legs(con)
-    codes = [one] if one in legs_by_code else [r["code"] for r in current(con, request.args.get("which") or "last")] if not one else []
-    codes = [c for c in codes if any((l["start_ms"] or 0) > now for l in legs_by_code.get(c) or [])][:MOST]
-    by_game = shared.options_of(con, {l["event_id"] for c in codes for l in legs_by_code[c]}, now)
     aim = "odds" if request.args.get("aim") == "odds" else "chance"
-    done = [{"code": c, **shared.repair(con, legs_by_code[c], by_game, now, aim)} for c in codes]
-    done.sort(key=lambda d: (not d["changed"], -((d["after"] or {}).get("prob") or 0)))
-    return render_template("slips/fix.html", done=done, one=one, aim=aim, which=request.args.get("which"), keep=shared.KEEP)
+    done = fixed_all(con, [one] if one in legs_by_code else [], legs_by_code, now, aim)
+    return render_template("slips/fix.html", done=done, one=one, aim=aim, keep=shared.KEEP)
 
 
 @bp.post("/slips/fetch")
@@ -92,18 +102,20 @@ def fetch():
             return jsonify(error=f"Write how many codes you want, from 1 to {MOST}."), 400
         want = int(want)
         days, lo, hi = int(min(max(num(f, "days", 3) or 3, 1), 7)), num(f, "omin", None), num(f, "omax", None)
+        if (num(f, "lmax", 0) or 0) > LEGS:
+            return jsonify(error=f"SportyBet takes at most {LEGS} picks in one code, so write {LEGS} or less."), 400
         picks = (int(min(max(num(f, "lmin", 1) or 1, 1), 50)), int(min(max(num(f, "lmax", 50) or 50, 1), 50)))
         if lo and hi and lo > hi:
             lo, hi = hi, lo
         bands = [(lo, hi)] if lo or hi else BANDS
-        pages, reqs = min(10, math.ceil(want / len(bands) / PER_PAGE) + 1), []
+        pages, reqs = min(PAGES, math.ceil(want / len(bands) / PER_PAGE) + 1), []
         for b in bands:
             for r in snippets.hub_snippet(days=days, pages=pages, odds=b, legs=(min(picks), max(picks))).requests:
                 name = f"odds {b[0] or 1:g} to {b[1]:g}" if b[1] else f"odds from {b[0] or 1:g}"
                 reqs.append({**r, "label": f"{r['label']}, {name}"})
     job = make_job(con, f"{want} booking code{'s' if want != 1 else ''}", reqs)
     job.update(next="slips", slips={"want": want, "codes": good, "had": [c["code"] for c in store.codes(con)], "since": int(time.time())}, ticked=True,
-               redirect_to=url_for("slips.index", view="games"))
+               redirect_to=url_for("slips.index"))
     _save(con, job)
     return jsonify(id=job["id"], n=len(reqs), notes=[])
 
@@ -130,8 +142,15 @@ def ask_results():
     """Keep what the person wants checked, and queue only what is not known yet: codes never fetched, and games that are over without a score."""
     from .bridge import _save, make_job
     con, f = get_db(), request.form
-    how = f.get("how")
-    if how == "made":
+    how, own = f.get("how"), bool(f.get("mine"))
+    if own:                                                  # My codes on the results page: add the ones he pasted, or look at all of them again
+        codes, matches, bad = check.read(f.get("what", ""))
+        for c in codes[:check.MOST]:
+            store.add_my_code(con, c, used=True)
+        codes, matches = codes or [m["code"] for m in check.mine(con, now_ms()) if not m["r"] or m["r"]["status"] == "open"], []
+        if not codes and not bad:
+            return jsonify(error="Every code here is decided already." if check.mine(con, now_ms()) else "Paste a booking code first."), 400
+    elif how == "made":
         codes, matches, bad = check.made(con), [], []
     elif how == "again":
         got = store.get_blob(con, CHECKED)
@@ -142,14 +161,14 @@ def ask_results():
     if not codes and not matches:
         return jsonify(error=f"\"{bad[0]}\" is not a booking code or a match number." if bad else "Paste a booking code, a match number or the link of a match page."), 400
     store.put_blob(con, CHECKED, "meta", {"codes": codes, "matches": matches, "at": int(time.time())})
-    page = url_for("slips.results")
+    page = url_for("simple.my_results") if own else url_for("slips.results")
     unknown = [c for c in codes if not check.legs_of(con, c)]
-    games = check.need(con, codes, matches, now_ms())
+    games = check.need(con, codes, matches, now_ms(), live=own)
     if not unknown and not games:
         return jsonify(go=page)
     reqs = (list(snippets.codes_snippet(unknown).requests) if unknown else []) + (list(snippets.events_snippet(games).requests) if games else [])
     job = make_job(con, "results", reqs)
-    job.update(results={"codes": codes, "matches": matches, "asked": [g[0] for g in games]}, redirect_to=page)
+    job.update(results={"codes": codes, "matches": matches, "live": own, "asked": [g[0] for g in games]}, redirect_to=page)
     if unknown:
         job["next"] = "results"
     _save(con, job)
@@ -159,7 +178,7 @@ def ask_results():
 def scores_left(con, job):
     """The codes are in: the requests for the games in them that are over and have no score yet."""
     r = job["results"]
-    games = [g for g in check.need(con, r["codes"], r["matches"], now_ms()) if g[0] not in r["asked"]]
+    games = [g for g in check.need(con, r["codes"], r["matches"], now_ms(), live=r.get("live", False)) if g[0] not in r["asked"]]
     return list(snippets.events_snippet(games).requests) if games else []
 
 
@@ -196,14 +215,110 @@ def chosen(con, job):
         for e in {l["event_id"] for l in legs[c] if (l["start_ms"] or 0) > now_ms()}:
             count[e] = count.get(e, 0) + 1
         names.update({l["event_id"]: l["match"] for l in legs[c]})
-    todo = sorted(count, key=lambda e: -count[e])
-    more = max(0, len(todo) - MAX_GAMES)
-    both = sum(n >= 2 for n in count.values())
-    said = f"{len(keep)} code{'s' if len(keep) != 1 else ''} in" + (f" of the {s['want']} asked for" if len(keep) < s["want"] else "") + f", {both} game{'s' if both != 1 else ''} in two or more of them"
+    fresh = _fresh(con)
+    least = 1 if len(keep) <= 3 else 2                                     # with many codes only the games they share; a code's own games come when he opens its fix
+    wanted = sorted((e for e in count if count[e] >= least), key=lambda e: -count[e])
+    todo = [e for e in wanted if e not in fresh]
+    more, both = max(0, len(todo) - MAX_GAMES), sum(n >= 2 for n in count.values())
+    said = f"{len(keep)} code{'s' if len(keep) != 1 else ''} in" + (f", all SportyBet has of the {s['want']} asked for" if len(keep) < s["want"] and not s["codes"] else f" of the {s['want']} asked for" if len(keep) < s["want"] else "") + f", {both} game{'s' if both != 1 else ''} in two or more of them"
     if more:
         said += f". The {MAX_GAMES} most shared games are fetched in full, {more} others are not"
     con.commit()
     return list(snippets.events_snippet([(e, names[e]) for e in todo[:MAX_GAMES]]).requests), said
+
+
+def _fresh(con):
+    return {r[0] for r in con.execute("SELECT event_id FROM events WHERE full_at>?", (int(time.time()) - FRESH,))}
+
+
+@bp.post("/slips/prepare")
+def prepare():
+    """Before one code is fixed: fetch the games in it that are not here yet, so every pick can be checked. Answers {go} when nothing is missing."""
+    from .bridge import _save, make_job
+    con, c = get_db(), (request.form.get("code") or "").upper()
+    page, legs = url_for("slips.fix", code=c), store.load_legs(con, c)
+    have = {r[0] for r in con.execute("SELECT event_id FROM events WHERE full_at>?", (int(time.time()) - 12 * 3600,))}
+    todo = {l["event_id"]: l["match"] for l in legs if (l["start_ms"] or 0) > now_ms() and l["event_id"] not in have}
+    if not todo:
+        return jsonify(go=page)
+    job = make_job(con, f"the {len(todo)} missing game{'s' if len(todo) != 1 else ''} of {c}", list(snippets.events_snippet(list(todo.items())).requests))
+    job.update(ticked=True, slips={"want": 1, "codes": [c], "had": [], "since": 0}, redirect_to=page)
+    _save(con, job)
+    return jsonify(id=job["id"], n=len(todo), notes=[])
+
+
+# ---------- every code fixed, the best ones on top ----------
+def fixed_all(con, codes, legs_by_code, now, aim="chance"):
+    """[{code, rows, before, after, ...}] of every code with a game to come, fixed by the rules and by what the AI said before about their weak picks."""
+    codes = [c for c in codes if any((l["start_ms"] or 0) > now for l in legs_by_code.get(c) or [])]
+    by_game = shared.options_of(con, {l["event_id"] for c in codes for l in legs_by_code[c]}, now)
+    memo, said = {}, shared.verdicts(con) if aim == "chance" else {}
+    return [{"code": c, **shared.repair(con, legs_by_code[c], by_game, now, aim, said=said, memo=memo)} for c in codes]
+
+
+def suggested(done):
+    """The best fixed codes: likeliest first, total odds of 1.40 or more, wins at least 1 in 10. Of two that are nearly the same only the better one."""
+    good = [d for d in done if d["after"] and d["after"]["prob"] and d["after"]["n"] >= 2 and d["after"]["odds"] >= 1.4 and d["after"]["prob"] >= shared.WORTH]
+    good.sort(key=lambda d: -d["after"]["prob"] * d["after"]["odds"] ** 0.5)          # a likely code first, but not only the shortest ones
+    out, seen = [], []
+    for d in good:
+        mine = {shared._key(s) for s in d["sels"]}
+        if any(len(mine & o) >= 0.6 * min(len(mine), len(o)) for o in seen):
+            continue
+        seen.append(mine)
+        out.append(d)
+        if len(out) == SHOWN:
+            break
+    return out
+
+
+def best_of_all(done, goal=5.0):
+    """One slip from the picks that stand in two or more fixed codes: the likeliest way to total odds of about 5."""
+    n, picks = {}, {}
+    for d in done:
+        for r in d["rows"]:
+            if r["act"] in ("keep", "swap") and (r["new"] or r).get("prob"):
+                x = r["new"] or r
+                k = shared._key(x["sel"])
+                n[k] = n.get(k, 0) + 1
+                picks[k] = {"event_id": r["event_id"], "match": r["match"], **{q: x[q] for q in ("say", "odds", "prob", "sel")}}
+    from ..analysis import target
+    games = {}
+    for k, p in picks.items():
+        if n[k] >= 2 and p["odds"] >= shared.MIN_ODDS:
+            games.setdefault(p["event_id"], []).append({**p, "in": n[k]})
+    got = target.best_for_odds(list(games.values()), goal)
+    return {"picks": got, **target.totals(got)} if got else None
+
+
+def _sheets(con, top, now):
+    from . import simple
+    out = []
+    for d in top:
+        for r in d["rows"]:
+            if r.get("ask") and r["ask"]["id"] not in {x["id"] for x in out}:
+                a = r["ask"]
+                ev = con.execute("SELECT home, away, sport_id, tournament, start_ms FROM events WHERE event_id=?", (r["event_id"],)).fetchone()
+                if ev:
+                    g = {"event_id": r["event_id"], "home": ev["home"], "away": ev["away"], "tournament": ev["tournament"], "start_ms": ev["start_ms"]}
+                    out.append({**simple._facts(con, g, a["options"], ev["sport_id"] == "sr:sport:2"), "id": a["id"], "slot": "fix"})
+    return out
+
+
+@bp.post("/slips/review")
+def review_weak():
+    """The AI looks at a few weak picks of the suggested codes. The page asks again until none is left. A pick in many codes is decided once."""
+    from ..analysis import llm
+    con, now = get_db(), now_ms()
+    if not llm.active(con):
+        return jsonify(left=0, note=None)
+    done = fixed_all(con, [r["code"] for r in current(con, request.form.get("which") or "last")], store.load_all_legs(con), now)
+    todo = [s for s in _sheets(con, suggested(done), now) if s["id"] not in shared.verdicts(con)]
+    if not todo or len(shared.verdicts(con)) >= LOOKS:
+        return jsonify(left=0, note=None)
+    got, note = llm.judge(con, todo[:llm.BATCH], "cost", task="audit")
+    shared.keep_verdicts(con, got)
+    return jsonify(left=len(todo) - len(got) if got else 0, done=len(got), note=note if not got else None)
 
 
 @bp.before_app_request

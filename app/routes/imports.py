@@ -28,7 +28,7 @@ def _page(msgs=(), models=None, or_list=None):
             "left": council.left_today(con), "cap": council.DAILY_CAP}
     return render_template("imports/index.html", msgs=msgs, groq=groq, council=cncl, odds=_odds_state(con), ai_use=llm.used_today(con), or_list=or_list, health=health, directory_snippet=snippets.directory_snippet(),
                            bb_directory_snippet=snippets.basketball_directory_snippet(),
-                           counts=store.counts(con), undo=_undo_time(), models=models, bookmarklet=snippets.bookmarklet(request.host_url, key(con)),
+                           counts=store.counts(con), old_n=store.old_counts(con), undo=_undo_time(), models=models, bookmarklet=snippets.bookmarklet(request.host_url, key(con)),
                            bridge_pinned=is_key_pinned(), samples=store.unread_samples(con), need_stats=bool(store.settings(con).get("stats_first")),
                            stats_days=features.stats_max_age_h(con) / 24.0)
 
@@ -218,6 +218,11 @@ def clear():
     elif what == "games":
         n = store.delete_events(con)
         msgs = [(True, f"Deleted all {n} games and imported leagues. Codes are kept.")]
+    elif what == "old":
+        g, c = store.tidy(con, vacuum=True)
+        msgs = [(True, f"Cleared {g} finished games and {c} finished codes. Your upcoming games, live codes and results stay.")]
+    elif what == "codes":
+        msgs = [(True, f"Deleted all {store.delete_all_codes(con)} codes. Your games and results stay.")]
     elif what == "everything":
         bets_too = bool(request.form.get("bets_too"))
         try:

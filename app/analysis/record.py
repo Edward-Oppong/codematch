@@ -67,19 +67,30 @@ def picks(con, now_ms, days=14):
     return out
 
 
+def fetched_codes(con):
+    """How the codes he fetched from SportyBet ended: {n, won, promised, back per 100}, or None."""
+    rows = con.execute("SELECT * FROM hub_outcomes WHERE status IN ('won', 'lost')").fetchall()
+    if not rows:
+        return None
+    return {"n": len(rows), "won": sum(r["status"] == "won" for r in rows), "promised": sum(r["prob"] or 0 for r in rows), "back": sum(100 * (r["multiplier"] or 0) for r in rows if r["status"] == "won") / len(rows)}
+
+
 def summary(con):
     """{'strong' / 'all': {won, lost, expected}} over settled suggestions, and the games still awaiting a score.
     'expected' is how many SportyBet's own chances said would win, so the two can be compared."""
-    groups = {k: {"won": 0, "lost": 0, "expected": 0.0} for k in ("strong", "all")}
-    waiting = {}
+    groups = {k: {"won": 0, "lost": 0, "expected": 0.0, "back": 0.0} for k in ("strong", "all", "normal", "own")}
+    waiting, periods = {}, store.result_periods(con)
     started = int(time.time() * 1000) - settle.AFTER_KICKOFF_MS
     for r, status in outcomes(con):
         if status == "pending" and (r["start_ms"] or 0) < started:
             waiting[r["event_id"]] = f'{r["home"]} v {r["away"]}'
+        if status == "manual" and r["sport"] == "bb" and r["event_id"] not in periods:          # the score came without its quarters: asked for once more
+            waiting[r["event_id"]] = f'{r["home"]} v {r["away"]}'
         if status not in ("won", "lost"):
             continue
-        for key in ("all", "strong") if r["verdict"] == "STRONG" else ("all",):
+        for key in ("all", *(("strong",) if r["verdict"] == "STRONG" else ()), *(("own",) if r["own"] else ("normal",) if r["odds"] and r["odds"] >= 1.10 else ())):
             groups[key][status] += 1
+            groups[key]["back"] += 100 * (r["odds"] or 0) if status == "won" else 0
             groups[key]["expected"] += r["prob"]
     return groups, waiting
 

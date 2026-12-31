@@ -64,11 +64,11 @@ def _start(con, event_id):
     return (kept[0]["match"], kept[0].get("start_ms")) if kept else (None, None)
 
 
-def need(con, codes, matches, now_ms):
+def need(con, codes, matches, now_ms, live=False):
     """[(match id, name)] of the games to ask SportyBet about: over by the clock, and no score saved. A match given by its number is asked for even when its
-    kick-off is not known."""
+    kick-off is not known. live: games that are being played too, for the score of now."""
     have, out = {r[0] for r in con.execute("SELECT event_id FROM results")}, {}
-    over = lambda start: (start or 0) + settle.AFTER_KICKOFF_MS < now_ms
+    over = lambda start: (start or 0) + (0 if live else settle.AFTER_KICKOFF_MS) < now_ms
     for c in codes:
         for l in legs_of(con, c):
             if l["event_id"] not in have and over(l["start_ms"]):
@@ -99,8 +99,13 @@ def code(con, name, now_ms, saved=None):
         start = l.get("start_ms") or 0
         if status in ("pending", "manual") and s is None:
             status = "coming" if start > now_ms else "playing" if start and start + settle.AFTER_KICKOFF_MS >= now_ms else "pending"
+        live = store.get_blob(con, f'live:{l["event_id"]}') if status == "playing" else None
+        live = live[0] if live and time.time() - live[1] < 3 * 3600 else None
+        if live:                                                 # as if the game ended now: a picture, not a result
+            as_now = settle.leg_status(l, tuple(live["res"]))
+            live = {**live, "word": {"won": "winning now", "lost": "losing now"}.get(as_now)}
         home, _, away = (l["match"] or "").partition(" v ")
-        rows.append({**l, "status": status, "score": _score(s), "marked": bool(mark),
+        rows.append({**l, "status": status, "score": _score(s), "marked": bool(mark), "live": live,
                      "say": words.say(f'{l["market"]}: {l["pick"]}', home, away, {"mid": l["market_id"], "spec": l["specifier"], "odesc": l["pick"]}, l.get("sport_id") == "sr:sport:2")})
     n = {k: sum(r["status"] == k for r in rows) for k in ("won", "lost", "void", "manual", "pending", "playing", "coming")}
     status = "lost" if n["lost"] else "won" if n["won"] + n["void"] == len(rows) else "open"
@@ -109,6 +114,13 @@ def code(con, name, now_ms, saved=None):
     rows.sort(key=lambda r: (order[r["status"]], r.get("start_ms") or 0))
     return {"code": name, "rows": rows, "n": n, "total": len(rows), "status": status, "back": 100 * pays if pays is not None else 0 if status == "lost" else None,
             "odds": math.prod(r["odds"] or 1 for r in rows)}
+
+
+def mine(con, now_ms):
+    """His codes, the newest first: [{code, used, result or None when its picks are not known}]."""
+    saved = load(con)
+    return [{"code": r["code"], "used": bool(r["used"]), "at": r["added_at"], "r": code(con, r["code"], now_ms, saved)}
+            for r in con.execute("SELECT * FROM my_codes ORDER BY added_at DESC, rowid DESC LIMIT ?", (MOST,))]
 
 
 def match(con, event_id, saved=None):
