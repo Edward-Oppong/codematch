@@ -7,6 +7,13 @@
 <h1>Codes</h1>
 <details class="card" id="get-codes"{{ ' open' if not rows }}>
   <summary><b>Get booking codes</b> <span class="muted small">{% if at %}Last fetch {{ at|ago }}{% else %}Fetch some, then compare them{% endif %}</span></summary>
+  <form class="fetch slips-get paste" onsubmit="return false">
+    <input type="hidden" name="how" value="paste">
+    <label>Paste booking codes <textarea name="codes" rows="2" placeholder="40JGEB, 7KQ2MX"></textarea></label>
+    <button type="button" data-cm-queue="{{ url_for('slips.fetch') }}" data-label="Your booking codes">Get these codes</button>
+    <span class="cm-status muted small" aria-live="polite">Yours or someone else's. You see every game in them, the odds and the chances, and then you can fix them.</span>
+  </form>
+  <h3>Or get codes from SportyBet's Code Hub</h3>
   <form class="fetch slips-get" onsubmit="return false">
     <input type="hidden" name="how" value="hub">
     <div class="field-grid">
@@ -15,18 +22,13 @@
       <label>Total odds of a code <span class="pair"><input name="omin" type="number" min="1" placeholder="any" aria-label="Total odds from"> to <input name="omax" type="number" min="1" placeholder="any" aria-label="Total odds to"></span></label>
       <label>Picks in a code <span class="pair"><input name="lmin" type="number" min="1" max="50" value="2" aria-label="Picks from"> to <input name="lmax" type="number" min="1" max="50" value="50" aria-label="Picks to"></span></label>
     </div>
-    <button type="button" data-cm-queue="{{ url_for('slips.fetch') }}" data-label="Booking codes">Get the codes</button>
+    <button type="button" class="secondary" data-cm-queue="{{ url_for('slips.fetch') }}" data-label="Booking codes">Get the codes</button>
     <span class="cm-status muted small" aria-live="polite">Brings that many codes from SportyBet's Code Hub, with every game in them. Without total odds you get an even share of small, middle and big codes. Every code is fixed for you.</span>
-  </form>
-  <form class="fetch slips-get" onsubmit="return false">
-    <input type="hidden" name="how" value="paste">
-    <label>Or paste your own <textarea name="codes" rows="2" placeholder="40JGEB, 7KQ2MX"></textarea></label>
-    <button type="button" class="secondary" data-cm-queue="{{ url_for('slips.fetch') }}" data-label="Your booking codes">Get these codes</button>
-    <span class="cm-status muted small" aria-live="polite"></span>
   </form>
 </details>
 <nav class="tabs" aria-label="Views">{% if rows %}
-  <a href="{{ url_for('slips.index', which=which) }}" class="{{ 'on' if view == 'codes' }}">Suggested and fixed ({{ rows|length }})</a>
+  <a href="{{ url_for('slips.index', which=which, view='each') }}" class="{{ 'on' if view == 'each' }}">Every code ({{ rows|length }})</a>
+  <a href="{{ url_for('slips.index', which=which) }}" class="{{ 'on' if view == 'codes' }}">Suggested and fixed</a>
   <a href="{{ url_for('slips.index', which=which, view='games') }}" class="{{ 'on' if view == 'games' }}">Games they share</a>
   {% endif %}
   <a href="{{ url_for('slips.results') }}">Check results</a>
@@ -34,8 +36,13 @@
 {% if rows %}
 <p class="small muted">{% if which == 'last' %}These are the codes of your last fetch.{% if n_all > rows|length %} <a href="{{ url_for('slips.index', which='all', view=view) }}">Use all {{ n_all }} saved codes</a>{% endif %}{% else %}These are all your saved codes.{% if at %} <a href="{{ url_for('slips.index', view=view) }}">Only the last fetch</a>{% endif %}{% endif %}</p>
 {% endif %}
-{% if view == 'codes' %}
 {% if coming %}<p class="msg" id="coming" data-job="{{ coming }}"><b>The games of these codes are still coming in.</b> This page renews itself when they are here.</p>{% endif %}
+{% if view == 'each' %}
+{% if lost %}<p class="msg err" role="alert"><b>SportyBet did not give {{ lost|join(', ') }}.</b> {{ 'They are' if lost|length != 1 else 'It is' }} mistyped or too old.</p>{% endif %}
+{% for d in each %}{{ x.report(d, url_for('slips.prepare'), url_for('slips.results', code=d.code)) }}{% else %}<p class="muted">No codes yet. Paste some above.</p>{% endfor %}
+{% if pages > 1 %}<nav class="pages" aria-label="Pages of codes">{% for p in range(1, pages + 1) %}<a href="{{ url_for('slips.index', which=which, view='each', page=p) }}" class="{{ 'on' if p == page }}">{{ p }}</a>{% endfor %}</nav>{% endif %}
+<style>.floating-dock { display: none !important; }</style>
+{% elif view == 'codes' %}
 {% if rows %}
 <h2>Suggested codes</h2>
 {% if best %}<article class="card fixed" id="best-of-all"><header><h3>Best slip from all these codes</h3></header>
@@ -55,12 +62,6 @@
   <form class="fetch" onsubmit="return false"><input type="hidden" name="code" value="{{ d.code }}"><button type="button" class="secondary small" data-cm-queue="{{ url_for('slips.prepare') }}" data-label="Missing games">Fix</button> <span class="cm-status small" aria-live="polite"></span></form></li>{% endfor %}</ul>{% endif %}
 {% if n_over %}<p class="small muted">{{ n_over }} more {{ 'have' if n_over != 1 else 'has' }} started already. <a href="{{ url_for('slips.results') }}">Check results</a></p>{% endif %}
 <style>.floating-dock { display: none !important; }</style>
-<script>
-(function () {
-  const c = document.getElementById("coming");
-  if (c) { const look = async () => { try { const s = await (await fetch("{{ url_for('bridge.status') }}?job=" + c.dataset.job)).json(); if (s.status !== "fetching" && s.status !== "waiting") { location.reload(); return; } } catch (e) {} setTimeout(look, 3000); }; look(); }
-})();
-</script>
 {% elif at %}<p class="muted">The codes of your last fetch are gone. Get new ones above.</p>{% endif %}
 {% elif rows %}
 <section class="card flow now">
@@ -98,4 +99,10 @@
   {% endif %}
 </section>
 {% endif %}
+<script>
+(function () {
+  const c = document.getElementById("coming");
+  if (c) { const look = async () => { try { const s = await (await fetch("{{ url_for('bridge.status') }}?job=" + c.dataset.job)).json(); if (s.status !== "fetching" && s.status !== "waiting") { location.reload(); return; } } catch (e) {} setTimeout(look, 3000); }; look(); }
+})();
+</script>
 {% endblock %}

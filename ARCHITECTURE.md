@@ -399,6 +399,11 @@ works out the odds of the next day again after every win, and `routes/rollover.s
 (`build`: two or more games, every pick wins 9 times in 10, football and basketball mixed, never looked for before its day; up to three plans run beside each other on different games; one press takes it and makes its code, `code_made` keeps the code with the picks really in it; total odds a little under or over what the day needs) and has the AI check it. One slip a day, the first plan is
 practice, stop is the first choice after a win, a loss ends it.
 
+## One code: the report and the two fixes (v78)
+
+`/slips?view=each` shows every code as it was given (`shared.report`): games, bets, odds, chances, cost. Pasted codes land there. Two fixes: `repair` (the AI decides on each pick) and `to_odds` (`/slips/fix?goal=`), the
+likeliest way to the wanted total odds from the code's own games, every pick approved by the AI. `_text` is the review in plain text, to send to someone.
+
 ## The AI is the last layer (v77)
 
 The AI works by itself for the page that is opened and goes on to its end whatever page is open then; a page that is not opened asks it nothing. Big lists: `activity.request_review`.

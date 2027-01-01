@@ -5,17 +5,21 @@
 {% block body %}
 <a class="back" href="{{ url_for('slips.index') }}">&larr; Codes</a>
 <h1>Fix {{ one }}</h1>
-<nav class="switch" aria-label="How to fix">{% for v, t in [('chance', 'Raise the chance'), ('odds', 'Keep the odds close')] %}<a href="{{ url_for('slips.fix', code=one, aim=v) }}" class="{{ 'on' if v == aim }}">{{ t }}</a>{% endfor %}</nav>
-<p class="small muted">{{ 'A pick that costs over %g per 100 or wins less than 8 times in 10 is swapped for a strong bet of the same game, or taken out. Then the weakest picks go until the code wins at least 1 time in 10.'|format(keep) if aim == 'chance' else 'A pick that costs over %g per 100 is swapped for a bet that wins at least as often and pays as much as possible.'|format(keep) }} A swap never goes to the other team.</p>
-{% if not done %}<p><b>Nothing to fix.</b> This code is not saved, or all its games have started.</p>{% endif %}
+<nav class="switch" aria-label="How to fix"><a href="{{ url_for('slips.fix', code=one) }}" class="{{ 'on' if aim == 'chance' }}">Let the AI fix it</a><a href="{{ url_for('slips.fix', code=one, goal='%.2f'|format(goal or was or 5)) }}" class="{{ 'on' if aim == 'goal' }}">Fix to total odds</a></nav>
+{% if aim == 'goal' %}<form method="get" class="card goal"><input type="hidden" name="code" value="{{ one }}"><label>Total odds I want <input name="goal" type="number" min="1.01" max="10000" step="0.01" value="{{ '%g'|format(goal) }}" required></label> <button>Fix it</button>{% if was %} <span class="small muted">The code had {{ '%.2f'|format(was) }}.</span>{% endif %}</form>
+<p class="small muted">The safest way to these odds from the games in this code. Your own bet stays when it is part of it, and a swap never goes to the other team.</p>
+{% elif aim == 'chance' %}<p class="small muted">A pick that costs over {{ '%g'|format(keep) }} per 100 or wins less than 8 times in 10 is swapped for a strong bet of the same game, or taken out. Then the weakest picks go until the code wins at least 1 time in 10. The AI decides on each pick.</p>
+{% else %}<p class="small muted">A pick that costs over {{ '%g'|format(keep) }} per 100 is swapped for a bet that wins at least as often and pays as much as possible.</p>{% endif %}
+{% if not done and aim == 'goal' %}<p class="msg err" role="alert"><b>The games in this code can't reach total odds of {{ '%g'|format(goal) }} with picks the system and the AI can stand behind.</b>{% if most %} The most they reach is about {{ '%.2f'|format(most) }}.{% endif %} Ask for less.</p>
+{% elif not done %}<p><b>Nothing to fix.</b> This code is not saved, or all its games have started.</p>{% endif %}
 {% for d in done %}
 <section class="card fixed" id="{{ d.code }}">
   <header><h2>{{ d.code }}</h2><a class="small" href="{{ url_for('simple.check_code', code=d.code) }}">Audit</a></header>
-  {% if d.after %}{{ x.strip(d) }}{% endif %}
+  {% if d.after and not (ai and aim == 'goal') %}{{ x.strip(d) }}{% endif %}
   {% if not d.changed %}<p class="good">{% if d.unknown == d.rows|length %}None of its games are fetched, so nothing could be checked. Go back and press Fix.{% else %}Nothing needs to change.{% endif %}</p>{% elif not d.after %}<p class="warn">No pick of this code is worth keeping.</p>{% endif %}
-  {{ x.rows(d, ai_on) }}
-  {% if ai %}{{ w.box(ai, "the picks of this code", url_for("slips.review_weak", code=one, aim=aim)) }}{% else %}{{ x.make(d, ai_on) }}{% endif %}
+  {% if not (ai and aim == 'goal') %}{{ x.rows(d, ai_on) }}{% endif %}
+  {% if ai %}{{ w.box(ai, "the picks of this code", url_for("slips.review_weak", code=one, aim=aim if aim != 'goal', goal=goal)) }}{% else %}{% if text %}<details><summary class="small">The review as text, to send to someone</summary><pre class="review-text">{{ text }}</pre><button type="button" class="secondary small" data-copy="{{ text }}">Copy</button></details>{% endif %}{{ x.make(d, ai_on) }}{% endif %}
 </section>
 {% endfor %}
-<style>.floating-dock { display: none !important; }</style>
+<style>.floating-dock { display: none !important; } .review-text { white-space: pre-wrap; font: inherit; }</style>
 {% endblock %}
