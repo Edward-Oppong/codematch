@@ -43,12 +43,15 @@
   <form method="post" class="actions"><button name="do" value="stop">Stop and keep it</button> <button class="secondary" name="do" value="half">Keep half, play the rest</button> <button class="secondary" name="do" value="all">Play everything</button></form></section>
 {% elif p.state == 'playing' %}
 <section class="card"><h3>Day {{ p.steps|length }}: total odds {{ '%.2f'|format(step.odds) }}</h3>
+  {% if step.code %}<p class="made-code"><b>Code {{ step.code }}</b> <button type="button" class="small" data-copy="{{ step.code }}">Copy</button> <a class="btn small" href="{{ step.link }}" target="_blank" rel="noopener">Open it on SportyBet</a></p>
+  <p class="small muted">It wins {{ step.prob|pct }} of the time. {% if p.practice %}This is practice, so do not bet it.{% else %}Stake {{ money(step.stake) }}. Check it on SportyBet before you bet.{% endif %}</p>
+  {% for n in step.notes or [] %}<p class="small warn">{{ n }}</p>{% endfor %}{% endif %}
   <ul class="plain day-list">{% for c in picks(step) %}<li class="{{ c.status }}"><b class="res">{{ {'won': 'Won', 'lost': 'Lost', 'void': 'Stake back'}.get(c.status, 'Open') }}</b><span class="what">{{ c.match }} <small class="muted">{{ c.start_ms|kickoff }}</small><br>{{ c.say }} <small class="muted">{{ '%.2f'|format(c.odds) }}, wins {{ c.prob|pct }}</small>
     {% if c.needs_you and (c.start_ms or 0) < ended and c.status not in ('won', 'lost', 'void') %}<form method="post" class="actions"><input type="hidden" name="pick" value="{{ loop.index0 }}"><span class="small">The score alone can't settle this one. How did it end?</span> <button class="secondary small" name="do" value="won">Won</button> <button class="secondary small" name="do" value="lost">Lost</button></form>{% endif %}</span></li>{% endfor %}</ul>
   {% if score %}<div class="fetch"><button type="button" data-cm-job='{{ score.requests|tojson }}' data-label="Final scores">Get the final scores</button> <span class="cm-status muted small" aria-live="polite"></span></div>
   {% else %}<p class="small muted">Come back after the games.</p>{% endif %}
-  {% if not p.practice %}<form method="post" class="picker" onsubmit="return false">{% for c in picks(step) %}<input type="checkbox" name="sel" value='{{ c.sel|tojson }}'{{ m.pick_data(c.odds, c.prob, c.event_id) }} checked hidden>{% endfor %}
-    <div class="fetch"><button type="button" class="secondary" data-cm-queue="{{ url_for('codes.make') }}">Make booking code</button> <span class="cm-status muted small" aria-live="polite">The odds are checked again first.</span></div></form>{% endif %}</section>
+  {% if early %}{% if not step.code %}<form class="fetch" onsubmit="return false"><button type="button" data-cm-queue="{{ url_for('rollover.code') }}" data-label="Booking code">Make the booking code</button> <span class="cm-status muted small" aria-live="polite">The odds are checked again first.</span></form>{% endif %}
+  <form method="post" class="actions"><button class="link" name="do" value="back">Undo this slip</button></form>{% endif %}</section>
 {% else %}
 <section class="card" id="today"><h3>Day {{ p.steps|length + 1 }}{% if slip %}, {{ slip.when }}{% endif %}</h3>
   {% if slip %}<p class="big">Total odds <b>{{ '%.2f'|format(slip.odds) }}</b> from {{ slip.n }} pick{{ 's' if slip.n != 1 }}. Wins <b>{{ slip.prob|pct }}</b> of the time.</p>
@@ -56,7 +59,8 @@
   {% if not slip.strong %}<p class="small warn"><b>Too few picks that win 9 times in 10.</b> This is the likeliest slip there is. Fetch more leagues for a better one, or wait a day.</p>{% endif %}
   {% if slip.note %}<p class="small muted">{{ slip.note }}</p>{% endif %}
   <p class="small muted">If it wins you have {{ money(p.pot * slip.odds + p.kept) }}. If it loses, {{ money(p.pot) }} is gone.</p>
-  <form method="post" class="actions"><input type="hidden" name="slip" value="{{ slip.id }}"><button name="do" value="take">Take this slip</button> <button class="link" name="do" value="end">End the plan here</button></form>
+  <form method="post"><input type="hidden" name="slip" value="{{ slip.id }}"><div class="fetch"><button type="button" data-cm-queue="{{ url_for('rollover.code') }}" data-label="Booking code">Take this slip and make the code</button> <span class="cm-status muted small" aria-live="polite">The odds are checked again first.</span></div>
+    <div class="actions"><button class="link" name="do" value="take">Take it without a code</button> <button class="link" name="do" value="end">End the plan here</button></div></form>
   {% else %}<p>{% if wait %}The games are chosen on {{ wait }}. Open this page that day, after you got its leagues on Value Singles.{% else %}{{ why }}{% endif %}</p><form method="post" class="actions"><button class="link" name="do" value="end">End the plan here</button></form>{% endif %}</section>
 {% endif %}
 {{ follow(p) }}

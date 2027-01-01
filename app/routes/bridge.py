@@ -507,7 +507,7 @@ def make_requests(rows):
 SWAP_CHANCE = 0.10        # a bet that takes the place of a ticked one wins at most this much less often
 
 
-def _next_best(con, r, taken):
+def _next_best(con, r, taken, least=0.0):
     """The bet that takes the place of a pick whose odds moved a lot or that is gone: the AI chooses it from the game's best priced bets, as on the page.
     Returns (candidate or None, why there is none or None, reviewed)."""
     from ..analysis import bet_types, choice, llm, ranking, review
@@ -522,7 +522,9 @@ def _next_best(con, r, taken):
     f = {**choice.DEFAULTS, **choice.MARKET_DEFAULTS, "own": True}
     mine = bet_types.of_market(con, eid, r["sel"]["marketId"])
     rows = ranking.games(con, sport, ev["start_ms"], ev["start_ms"] + 1, types=True)
-    floor = (r["prob"] or 0) - SWAP_CHANCE                       # never a clearly riskier bet than the one that was ticked
+    if (r["odds"] or 9) < f["lo"]:                                # a slip of picks that win 9 times in 10 pays less for each
+        f["lo"] = 1.02
+    floor = max(least, (r["prob"] or 0) - SWAP_CHANCE)                       # never a clearly riskier bet than the one that was ticked
     rows = [(g, [c for c in cands if c["prob"] >= floor]) for g, cands in rows if g["event_id"] == eid]
     rows = [(g, [c for c in cands if c["type"] == mine] or cands) for g, cands in rows]        # the same type of bet when there is one
     plan, _ = ranking.plan(rows, "cost", {**f, "goal": None, "show": 1})
@@ -561,7 +563,7 @@ def _code_round(con, j):
             calm.append(r)
     taken = {r["sel"]["eventId"] for r in calm}
     for r, why in moved:
-        c, no, seen = _next_best(con, r, taken)
+        c, no, seen = _next_best(con, r, taken, 0.9 if j.get("rollover") and (r["prob"] or 0) >= 0.9 else 0.0)
         if not c:
             dropped.append({"match": r["match"], "label": r["label"] or "a pick", "why": f"{why}, and {no}"})
             continue
@@ -1313,6 +1315,9 @@ def done():
         picks = [{k: r.get(k) for k in ("sel", "match", "label", "odds", "prob")} for r in j.get("check") or [] if (r.get("part") or 1) == i]
         store.put_blob(con, f"made_code:{code}", "meta", {"picks": picks, "ts": int(time.time())})
         store.add_my_code(con, code)
+    if j.get("rollover") and made_codes(j):
+        from .rollover import code_made
+        code_made(con, j, made_codes(j)[-1])
     con.commit()
     if j.get("calendar"):
         from .. import fixtures
@@ -1445,7 +1450,9 @@ def status():
     )
     if j["status"] == "fetching" and j.get("slips") and "next" not in j and j.get("said") and not j["slips"].get("codes"):
         out["early"] = j["redirect_to"]                              # the codes are in: they can be read while their games still come
-    if j["status"] == "done" and j.get("check") is not None:
+    if j["status"] == "done" and j.get("rollover") and made_codes(j):    # the Rollover page shows the code itself, with the slip as it stands now
+        out["redirect_to"] = url_for("rollover.index")
+    elif j["status"] == "done" and j.get("check") is not None:
         from flask import render_template
         out["check_html"] = render_template("_odds_check.html", c=odds_check(get_db(), j))
     if j["status"] == "done" and j.get("results"):                      # also when SportyBet knew nothing: the page says so
