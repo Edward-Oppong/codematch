@@ -399,8 +399,9 @@ works out the odds of the next day again after every win, and `routes/rollover.s
 (`build`: two or more games, every pick wins 9 times in 10, football and basketball mixed, never looked for before its day; up to three plans run beside each other on different games; one press takes it and makes its code, `code_made` keeps the code with the picks really in it; total odds a little under or over what the day needs) and has the AI check it. One slip a day, the first plan is
 practice, stop is the first choice after a win, a loss ends it.
 
-## When the AI works (v76)
+## The AI is the last layer (v77)
 
-Only when the person tells it to: "Get the picks" (`ai_go`, used up by the next list), the button on a list (`activity.offer`, `/review/start`), the button on Codes
-(`/slips/review`), the button on a Rollover slip, total odds typed in the Parlay Builder, a code checked or made. Opening a page shows what was decided before and asks
-nothing. A list goes on to its end whatever page is open; a second list goes first and the first is finished after it.
+The AI works by itself for the page that is opened and goes on to its end whatever page is open then; a page that is not opened asks it nothing. Big lists: `activity.request_review`.
+One slip or a few codes: `activity.work_on` (one thread a name), and the page waits with `_ai_work.html`.
+Nothing is offered for a booking code unless the AI approved it or swapped it in: Rollover (`ready_slip`), Parlay Builder (`_checked`), Codes (`shared.unseen`, `checked_rows`), One bet, find the games (`checked_rows`).
+A refusal stands even when its reason is weak (`llm.settle`). `codes.make_code` refuses when the AI is off, and `supervisor.vet_selections` drops what it could not see.

@@ -48,7 +48,8 @@ happens in your own browser, with your own SportyBet session; the app never cont
     <label>Groq key <input type="password" name="key" autocomplete="off" placeholder="{{ 'saved, ends ' + groq.tail if groq.saved else 'paste your key' }}"></label>
     <label>Model <input name="model" value="{{ groq.model }}"></label>
     <label><input type="checkbox" name="on" value="1"{{ ' checked' if groq.on }}> Use Groq to review picks</label>
-    <label><input type="checkbox" name="strict" value="1"{{ ' checked' if groq.strict }}> Strict: make no booking code from picks Groq has not reviewed</label>
+    {% if groq.always %}<input type="hidden" name="strict" value="1"><span class="small muted">No booking code is made from a pick the AI has not checked.</span>
+    {% else %}<label><input type="checkbox" name="strict" value="1"{{ ' checked' if groq.strict }}> Strict: make no booking code from picks Groq has not reviewed</label>{% endif %}
     <p class="muted small">Groq reads no news: the odds already carry it. Groq's instructions are the files in the app/agent folder; edit them and restart.</p>
     <p><button>Save</button>
     <button formaction="{{ url_for('imports.groq_test') }}" class="secondary">Save and test</button>

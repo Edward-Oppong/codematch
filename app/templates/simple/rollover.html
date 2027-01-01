@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% import "_macros.html" as m with context %}
+{% import "_ai_work.html" as w with context %}
 {% block title %}Rollover · CodeMatch{% endblock %}
 {% macro money(v) %}{{ '{:,.2f}'.format(v) }}{% endmacro %}
 {% macro often(c) %}{{ c|pct if c >= 0.1 else c|one_in }}{% endmacro %}
@@ -10,7 +11,7 @@
 {% for r in rows %}<tr><td>{{ r.day }}<td class="num">{{ money(r.plan) if r.plan else '' }}<td class="num">{% if r.have is not none %}<b>{{ money(r.have) }}</b>{% endif %}<td class="num">{{ '%.2f'|format(r.odds) if r.odds else '' }}<td>{% if r.status %}{{ {'won': 'Won', 'lost': 'Lost', 'void': 'Stake back', 'open': 'Waiting for results'}[r.status] }}{% if r.status != 'open' %} <details><summary class="small">{{ r.picks|length }} pick{{ 's' if r.picks|length != 1 }}</summary>{% for c in r.picks %}<div class="small">{{ {'won': 'Won', 'lost': 'Lost', 'void': 'Stake back'}.get(c.status, 'Open') }}: {{ c.match }}, {{ c.say }}</div>{% endfor %}</details>{% endif %}{% endif %}</tr>{% endfor %}</table></div>{% endmacro %}
 {% block body %}
 <h1>Rollover</h1>
-<p class="muted">You set the plan. Each day the system brings the slip for it and the AI checks it when you say so, and what you win goes on the next day. One lost slip, on any day, ends it with nothing.</p>
+<p class="muted">You set the plan. Each day the system and the AI bring the slip for it, and what you win goes on the next day. One lost slip, on any day, ends it with nothing.</p>
 {% if wrong %}<p class="msg err" role="alert">{{ wrong }}</p>{% endif %}
 {% macro name(q) %}{{ 'Practice, ' if q.practice }}{{ money(q.amount) }} {% if q.target %}to {{ money(q.target) }}{% elif q.odds %}at {{ '%.2f'|format(q.odds) }} a day{% endif %}{% endmacro %}
 {% if plans %}<nav class="tabs roll-tabs" aria-label="Your rollovers">{% for q in plans %}<a href="{{ url_for('rollover.index', plan=q.id) }}"{% if p and q.id == p.id %} class="on" aria-current="page"{% endif %}>{{ name(q) }} <small>day {{ q.steps|length + (1 if q.state == 'ready' else 0) }} of {{ q.days }}{{ ', won' if q.state == 'won' }}</small></a>{% endfor %}
@@ -62,11 +63,10 @@
   <ul class="plain day-list">{% for c in slip.picks %}<li><b class="res">{{ '%.2f'|format(c.odds) }}</b><span class="what">{{ c.match }} <small class="muted">{{ c.start_ms|kickoff }}</small><br>{{ c.say }} <small class="muted">wins {{ c.prob|pct }}</small><br><small class="muted">{% if c.ok %}Approved by the AI{{ ': ' ~ c.why if c.why }}{% else %}Not reviewed by the AI{% endif %}</small></span></li>{% endfor %}</ul>
   {% if not slip.strong %}<p class="small warn"><b>Too few picks that win 9 times in 10.</b> This is the likeliest slip there is. Fetch more leagues for a better one, or wait a day.</p>{% endif %}
   {% if slip.shared %}<p class="small warn">There are too few other games, so this slip shares games with your other plan. If one of those loses, both plans end.</p>{% endif %}
-  {% set unseen = slip.picks|rejectattr('ok')|list|length %}{% if unseen and p.ai_said %}<p class="small muted">{{ p.ai_said }}</p>{% endif %}
-  {% if unseen and ai_on %}<form method="post" class="actions" onsubmit="this.querySelector('button').textContent = 'The AI is looking…'"><button name="do" value="ask" class="secondary">Let the AI check {{ 'these games' if unseen > 1 else 'the last game' }}</button> <span class="small muted">A game it does not like gives way to another one.</span></form>{% endif %}
   <p class="small muted">If it wins you have {{ money(p.pot * slip.odds + p.kept) }}. If it loses, {{ money(p.pot) }} is gone.</p>
   <form method="post"><input type="hidden" name="slip" value="{{ slip.id }}"><div class="fetch"><button type="button" data-cm-queue="{{ url_for('rollover.code', plan=p.id) }}" data-label="Booking code">Take this slip and make the code</button> <span class="cm-status muted small" aria-live="polite">The odds are checked again first.</span></div>
     <div class="actions"><button class="link" name="do" value="take">Take it without a code</button> <button class="link" name="do" value="end">End the plan here</button></div></form>
+  {% elif ai %}{{ w.box(ai, "the slip of this day", "") }}<form method="post" class="actions"><button class="link" name="do" value="end">End the plan here</button></form>
   {% else %}<p>{% if wait %}The games are chosen on {{ wait }}. Open this page that day, after you got its leagues on Value Singles.{% else %}{{ why }}{% endif %}</p><form method="post" class="actions"><button class="link" name="do" value="end">End the plan here</button></form>{% endif %}</section>
 {% endif %}
 {{ follow(p) }}

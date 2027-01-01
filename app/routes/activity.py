@@ -161,6 +161,12 @@ _STATE = {"want": [], "now": None, "done": 0, "total": 0, "last": {}, "stop": No
 AGAIN_S = 180           # after a review that could not finish, a page load does not start the same one again this soon
 
 
+def _page_of(job):
+    """Value Singles or Markets of one sport: a newer list of the same page replaces the older one."""
+    f = job["f"] or {}
+    return job["sport"], bool(f.get("each") or f.get("mids"))
+
+
 def _name(job):
     return repr((job["sport"], job["mode"], job["start"] // 86400000, job["end"], sorted((job["f"] or {}).items(), key=str)))
 
@@ -193,8 +199,8 @@ def _work(db_path):
         mine = _STATE["now"]
         note = warm(db_path, job["sport"], job["mode"], job["start"], job["end"], job["f"], wait=True, progress=progress, sleep=rest)
         _STATE["last"][_name(job)] = (time.time(), note)
-        with _LOCK:                                                # another list went first: this one was asked for too, so it is finished after it
-            if _STATE["stop"] == mine and mine not in [_name(j) for j in _STATE["want"]]:
+        with _LOCK:                                                # the list of another page went first: this one is finished after it
+            if _STATE["stop"] == mine and _page_of(job) not in [_page_of(j) for j in _STATE["want"]]:
                 _STATE["want"].append(job)
 
 
@@ -208,8 +214,8 @@ def request_review(app, jobs, again=False):
                 continue
             fresh.append(job)
         names = {_name(j) for j in fresh}
-        sports = {j["sport"] for j in fresh}                      # one list a sport: the newest is the one he is looking at
-        _STATE["want"] = (fresh + [j for j in _STATE["want"] if _name(j) not in names and j["sport"] not in sports])[:4]
+        pages = {_page_of(j) for j in fresh}                      # one list a page: the newest is the one he is looking at
+        _STATE["want"] = (fresh + [j for j in _STATE["want"] if _name(j) not in names and _page_of(j) not in pages])[:4]
         if fresh and _STATE["now"]:
             _STATE["stop"] = _STATE["now"]
         if _STATE["now"] is None and _STATE["want"]:
@@ -235,8 +241,8 @@ def review_status():
                    total=total if mine else 0, paused_until=int(llm.paused_until(con)) or None)
 
 
-# The AI works when he tells it to (Eddie, 1 Jan 2027): "Get the picks", or the button on a list. Opening a page starts nothing. Once started it goes on until
-# the list is done, whatever page or site he is on.
+# The AI works for the page he opens, by itself, and goes on until that is done, whatever page or site he is on then. A page he never opened asks it nothing
+# (Eddie, 1 Jan 2027).
 _OFFERED = {}                   # {short name: list}, the lists that pages have shown with a button
 
 
@@ -247,6 +253,42 @@ def offer(job):
         _OFFERED.pop(k, None)
     with _LOCK:
         return _STATE["now"] == _name(job) or _name(job) in [_name(j) for j in _STATE["want"]]
+
+
+_WORK = {}                      # {name: {on, left, note, ended}}: the AI checking one slip or a few codes, beside the big lists
+
+
+def work_on(name, fn, again=False):
+    """Have fn(con, tell) run in the background, once at a time for each name. tell(left) says how many picks are still to come; what fn returns is why it
+    could not finish, or None. Returns {on, left, note}. One that could not finish is not started again by a page load for a while."""
+    got, app = _WORK.get(name), current_app._get_current_object()
+    if got and (got["on"] or not again and time.time() - got["ended"] < AGAIN_S):
+        return got
+    for k in [k for k, v in _WORK.items() if not v["on"] and time.time() - v["ended"] > 3600]:
+        _WORK.pop(k)
+    got = _WORK[name] = {"on": True, "left": None, "note": None, "ended": 0}
+
+    def run():
+        con = connect(app.config["DB_PATH"])
+        try:
+            with app.app_context():
+                got["note"] = fn(con, lambda left: got.update(left=left))
+        except Exception:
+            logging.getLogger("codematch").exception("The AI check stopped")
+            got["note"] = "The check stopped because of a fault in the app."
+        finally:
+            con.close()
+            got.update(on=False, ended=time.time())
+    if app.config.get("TESTING"):
+        run()
+    else:
+        threading.Thread(target=run, daemon=True).start()
+    return got
+
+
+@bp.get("/review/work")
+def work_status():
+    return jsonify(**(_WORK.get(request.args.get("name") or "") or {"on": False, "left": None, "note": None}))
 
 
 @bp.post("/review/start")

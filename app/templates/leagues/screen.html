@@ -124,6 +124,7 @@ widen the odds range or the minimum chance, or choose more bets.</p>
 {% endif %}
 {% endif %}
 
+{% if ai %}{% import "_ai_work.html" as w with context %}{{ w.box(ai, "the first 30 of these bets", url_for("slips.again", name=ai.name, back=request.full_path)) }}{% endif %}
 <h2>The list <span class="muted">({{ rows|length }})</span></h2>
 {% if not keys %}<p class="muted">Tick at least one bet above.</p>
 {% elif not rows %}<p class="muted">No selection in these {{ n_games }} games matches your bets and filters.</p>
@@ -135,7 +136,7 @@ widen the odds range or the minimum chance, or choose more bets.</p>
 <div class="scroll"><table class="stack">
 <tr><th>{{ m.tick_all("Tick every selection in the list") }}<th>Team or game<th>Home or away<th>Kick-off<th>Bet<th class="num">Odds<th class="num">Chance<th class="num">Back per 1<th class="num">Market margin</tr>
 {% for r in rows[:400] %}<tr>
-<td><input type="checkbox" name="sel" aria-label="Use this selection" value='{{ r.sel|tojson }}'{{ m.pick_data(r.odds, r.prob if r.reliable else none, r.event_id) }}>
+<td>{% if r.ok or not ai_on %}<input type="checkbox" name="sel" aria-label="Use this selection" value='{{ r.sel|tojson }}'{{ m.pick_data(r.odds, r.prob if r.reliable else none, r.event_id) }}>{% elif r.no %}<small class="warn" title="{{ r.no }}">Left out by the AI</small>{% else %}<small class="muted">Not checked</small>{% endif %}
 <td>{% if r.team %}<b>{{ r.team }}</b> <span class="muted">v {{ r.opponent }}</span>{% else %}<b>{{ r.home }} v {{ r.away }}</b>{% endif %}<br><a class="muted" href="{{ url_for('games.game', event_id=r.event_id, fam=r.family, pick=r.label) }}">{{ r.tournament }}</a>
 <td data-label="Home or away">{{ r.side or '-' }}
 <td data-label="Kick-off">{{ r.start_ms|kickoff }}
