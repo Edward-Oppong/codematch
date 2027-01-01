@@ -5,12 +5,12 @@ import math
 import time
 
 from .. import store
-from . import settle
+from . import settle, target
 
 DAYS = 30
 KEY = "rollover"
 LEAST = 1.10                    # no slip pays less than this
-CUT, STEP = 0.96, 1.25          # what comes back of 1 on a pick of about these odds; used for the table before the real slips are known
+CUT, STEP = 0.96, 1.18          # what comes back of 1 on a pick of about these odds; used for the table before the real slips are known
 
 
 def load(con):
@@ -67,6 +67,26 @@ def need(p):
     if p.get("target") and p["pot"]:
         return max(LEAST, ((p["target"] - p["kept"]) / p["pot"]) ** (1 / left)) if p["target"] - p["kept"] > 0 else LEAST
     return p.get("odds") or 1.2
+
+
+SURE, LITTLE, OVER = 0.80, 0.97, 1.12        # every pick of a slip wins 8 times in 10; the slip may end this much under, and about this much over, the odds of the day
+
+
+def build(pool, odds, full=False):
+    """(picks, strong?): a slip of two or more games whose picks all win at least 8 times in 10, as close to the odds of the day as the likeliest way allows (Eddie,
+    1 Jan 2027: several games with a high chance, not one game). full: the last day to a target, when a little under is not enough. When there are too few strong
+    picks: two or more games with the best bets there are, and only then one game."""
+    low = max(LEAST, odds if full else odds * LITTLE)
+    near = lambda got: got and math.prod(c["odds"] for c in got) <= max(odds, LEAST) * OVER
+    strong = [g for g in ([c for c in g if c["prob"] >= SURE] for g in pool) if g]
+    got = target.best_with_min_legs(strong, low, 2)
+    if near(got):
+        return got, True
+    got = target.best_with_min_legs(pool, low, 2)
+    if near(got):
+        return got, False
+    got = target.best_for_odds(pool, low)
+    return got or [], bool(got) and all(c["prob"] >= SURE for c in got)
 
 
 def schedule(p):
