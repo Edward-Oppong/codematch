@@ -1,9 +1,11 @@
 """Codes: fetch as many as the person asks for, see which games they share, and check or fix each one. One page with three views."""
+import logging
 import math
 import re
+import threading
 import time
 
-from flask import Blueprint, jsonify, redirect, render_template, request, url_for
+from flask import Blueprint, current_app, jsonify, redirect, render_template, request, url_for
 
 from .. import store
 from ..analysis import check
@@ -68,7 +70,7 @@ def index():
     j = _job(con) or {}
     return render_template("slips/index.html", rows=rows, view=view, which=which, n_live=len(live), n_all=len(store.pulled_codes(con)), games=games, least=least, goal=goal,
                            ticked=ticked or set(), total=total, key=lambda s: shared._key(s), missing=sum(not g["imported"] for g in games), most=MOST, at=_set(con).get("at"), legs_most=LEGS,
-                           asked=_set(con).get("asked"), want=_set(con).get("want") or 20, top=top, rest=rest, best=best, weak=weak, ai_on=llm.active(con), n_over=len(rows) - len(live),
+                           asked=_set(con).get("asked"), want=_set(con).get("want") or 20, top=top, rest=rest, best=best, weak=weak, weak_on=_WEAK["on"], ai_on=llm.active(con), n_over=len(rows) - len(live),
                            coming=j["id"] if j.get("slips") and j.get("status") in ("waiting", "fetching") else None)
 
 
@@ -307,18 +309,56 @@ def _sheets(con, top, now):
 
 @bp.post("/slips/review")
 def review_weak():
-    """The AI looks at a few weak picks of the suggested codes. The page asks again until none is left. A pick in many codes is decided once."""
+    """He told the AI to look at the weak picks of the suggested codes. It goes on until none is left, whatever page he is on."""
     from ..analysis import llm
-    con, now = get_db(), now_ms()
+    which = "all" if request.form.get("which") == "all" else "last"
+    if current_app.config.get("TESTING"):
+        return jsonify(**_few_weak(get_db(), which))
+    if llm.active(get_db()) and not _WEAK["on"]:
+        _WEAK.update(on=True, left=None, note=None)
+        threading.Thread(target=_all_weak, args=(current_app._get_current_object(), which), daemon=True).start()
+    return jsonify(**_WEAK)
+
+
+@bp.get("/slips/review")
+def weak_status():
+    return jsonify(**_WEAK)
+
+
+_WEAK = {"on": False, "left": None, "note": None}
+
+
+def _all_weak(app, which):
+    from ..db import connect
+    con = connect(app.config["DB_PATH"])
+    try:
+        with app.app_context():
+            while True:
+                got = _few_weak(con, which)
+                _WEAK.update(left=got["left"], note=got.get("note"))
+                if not got["left"] or got.get("note"):
+                    return
+    except Exception:
+        logging.getLogger("codematch").exception("The check of weak picks stopped")
+        _WEAK["note"] = "The check stopped because of a fault in the app."
+    finally:
+        _WEAK["on"] = False
+        con.close()
+
+
+def _few_weak(con, which):
+    """One question to the AI about a few weak picks. A pick in many codes is decided once."""
+    from ..analysis import llm
+    now = now_ms()
     if not llm.active(con):
-        return jsonify(left=0, note=None)
-    done = fixed_all(con, [r["code"] for r in current(con, request.form.get("which") or "last")], store.load_all_legs(con), now)
+        return {"left": 0, "note": None}
+    done = fixed_all(con, [r["code"] for r in current(con, which)], store.load_all_legs(con), now)
     todo = [s for s in _sheets(con, suggested(done), now) if s["id"] not in shared.verdicts(con)]
     if not todo or len(shared.verdicts(con)) >= LOOKS:
-        return jsonify(left=0, note=None)
+        return {"left": 0, "note": None}
     got, note = llm.judge(con, todo[:llm.BATCH], "cost", task="audit")
     shared.keep_verdicts(con, got)
-    return jsonify(left=len(todo) - len(got) if got else 0, done=len(got), note=note if not got else None)
+    return {"left": len(todo) - len(got) if got else 0, "done": len(got), "note": note if not got else None}
 
 
 @bp.before_app_request

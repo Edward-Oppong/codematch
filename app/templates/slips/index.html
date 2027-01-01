@@ -43,7 +43,7 @@
   <ul class="plain small">{% for p in best.picks %}<li>{{ p.match }}: {{ p.say }} <b>{{ '%.2f'|format(p.odds) }}</b> <span class="muted">wins {{ p.prob|pct }}, in {{ p.in }} codes</span></li>{% endfor %}</ul>
   <form method="post" class="picker" onsubmit="return false">{% for p in best.picks %}<input type="checkbox" name="sel" value='{{ p.sel|tojson }}'{{ m.pick_data(p.odds, p.prob, p.event_id) }} checked hidden>{% endfor %}
     <div class="fetch"><button type="button" data-cm-queue="{{ url_for('codes.make') }}">Make this code</button> <span class="cm-status muted small" aria-live="polite">The AI checks the picks and the odds are fetched again first.</span></div></form></article>{% endif %}
-{% if weak and ai_on %}<p class="msg small" id="weak-review" data-which="{{ which }}"><b>The AI is looking at {{ weak }} weak pick{{ 's' if weak != 1 }} in these codes.</b> <span aria-live="polite"></span></p>{% endif %}
+{% if weak and ai_on %}<p class="msg small" id="weak-review" data-which="{{ which }}"{% if weak_on %} data-on="1"{% endif %}><b>{{ weak }} weak pick{{ 's' if weak != 1 }} in these codes.</b> <button type="button" class="secondary small">Let the AI check {{ 'them' if weak != 1 else 'it' }}</button> <span aria-live="polite"></span></p>{% endif %}
 {% for d in top %}<article class="card fixed" id="{{ d.code }}"><header><h3>{{ d.code }}</h3><span class="small muted">about {{ '%.0f'|format(100 * d.after.prob * d.after.odds) }} of every 100 come back</span></header>
   {{ x.strip(d) }}
   <details><summary class="small">{{ d.changed }} pick{{ 's' if d.changed != 1 }} changed. See them all</summary>{{ x.rows(d, ai_on) }}</details>{{ x.make(d) }}</article>
@@ -58,16 +58,17 @@
 (function () {
   const w = document.getElementById("weak-review"), c = document.getElementById("coming");
   if (c) { const look = async () => { try { const s = await (await fetch("{{ url_for('bridge.status') }}?job=" + c.dataset.job)).json(); if (s.status !== "fetching" && s.status !== "waiting") { location.reload(); return; } } catch (e) {} setTimeout(look, 3000); }; look(); }
-  if (w && !c) (async () => {
-    const out = w.querySelector("span"), f = new FormData(); f.append("which", w.dataset.which); let any = 0;
-    for (;;) {
-      let s; try { s = await (await fetch("{{ url_for('slips.review_weak') }}", { method: "POST", body: f })).json(); } catch (e) { return; }
-      any += s.done || 0;
-      if (s.note) { out.textContent = s.note + " The other weak picks follow the rules and say Not reviewed."; return; }
-      if (!s.left) { if (any) location.reload(); else w.remove(); return; }
-      out.textContent = s.left + " left.";
-    }
-  })();
+  if (w) {
+    const out = w.querySelector("span"), btn = w.querySelector("button"), url = "{{ url_for('slips.review_weak') }}";
+    const look = async first => {
+      let s; try { s = await (await fetch(url, first || {})).json(); } catch (e) { setTimeout(look, 5000); return; }
+      if (s.on) { btn.hidden = true; out.textContent = "The AI is looking." + (s.left ? " " + s.left + " left." : "") + " It goes on if you leave this page."; setTimeout(look, 3000); return; }
+      if (s.note) { btn.hidden = false; out.textContent = s.note + " The other weak picks follow the rules and say Not reviewed."; return; }
+      location.reload();
+    };
+    btn.addEventListener("click", () => { const f = new FormData(); f.append("which", w.dataset.which); look({ method: "POST", body: f }); });
+    if (w.dataset.on) look();
+  }
 })();
 </script>
 {% elif at %}<p class="muted">The codes of your last fetch are gone. Get new ones above.</p>{% endif %}
