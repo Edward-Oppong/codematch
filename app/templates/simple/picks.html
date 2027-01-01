@@ -115,7 +115,7 @@
   {% endif %}
 
   <form class="picker" id="pick-form" onsubmit="return false">
-  <div class="tickbar" id="pick-tools" hidden><button type="button" class="secondary small" data-best="3" title="The three likeliest picks of the whole list">Best 3</button> <button type="button" class="secondary small" data-best="5" title="The five likeliest picks of the whole list">Best 5</button> <button type="button" class="link" data-best="0">Untick all</button>
+  <div class="tickbar" id="pick-tools" hidden><button type="button" class="secondary small" data-best="3" title="The three likeliest picks of the whole list">Best 3</button> <button type="button" class="secondary small" data-best="5" title="The five likeliest picks of the whole list">Best 5</button> <button type="button" class="secondary small" data-best="all" title="Every pick on the tab you are looking at">Tick all</button> <button type="button" class="link" data-best="0">Untick all</button>
     <span class="muted small">Tick the picks you want in one code. Fewer picks win more often.</span></div>
   <nav class="pages" id="pick-pages" aria-label="Pages of picks" data-size="{{ page_size }}" hidden></nav>
   <div id="pick-list">
@@ -153,7 +153,7 @@
   const boxes = () => [...document.querySelectorAll("#pick-list input[name=sel]")];
   const draw = () => {
     const all = [...document.querySelectorAll("#pick-list .picks > div")], n = Math.ceil(all.length / SIZE);
-    at = Math.min(at, Math.max(0, n - 1)); tools.hidden = !all.length; nav.hidden = n < 2;
+    at = Math.min(at, Math.max(0, n - 1)); tools.hidden = !all.length; nav.hidden = n < 2; tools.querySelector("[data-best=all]").textContent = n < 2 ? "Tick all" : "Tick all on this tab";
     all.forEach((d, i) => { d.hidden = Math.floor(i / SIZE) !== at; });
     nav.replaceChildren(...Array.from({ length: n }, (_, i) => {
       const b = document.createElement("button"), a = i * SIZE, on = all.slice(a, a + SIZE).filter(d => d.querySelector("input[name=sel]:checked")).length;
@@ -165,7 +165,8 @@
   };
   tools.addEventListener("click", e => {
     const b = e.target.closest("[data-best]"); if (!b) return;
-    const all = boxes(), n = +b.dataset.best; all.forEach((x, i) => { x.checked = i < n; });
+    const all = boxes(), whole = b.dataset.best === "all", n = whole ? 0 : +b.dataset.best;
+    all.forEach((x, i) => { x.checked = whole ? !x.closest(".picks > div").hidden : i < n; });       // all: this tab only, so it still fits in one code
     if (all.length) all[0].dispatchEvent(new Event("change", { bubbles: true }));
     if (n) at = 0; draw();
   });
