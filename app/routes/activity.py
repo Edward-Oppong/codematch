@@ -190,8 +190,12 @@ def _work(db_path):
                 return
             job = _STATE["want"].pop(0)
             _STATE.update(now=_name(job), id=job_id(job), done=0, total=0, stop=None)
+        mine = _STATE["now"]
         note = warm(db_path, job["sport"], job["mode"], job["start"], job["end"], job["f"], wait=True, progress=progress, sleep=rest)
         _STATE["last"][_name(job)] = (time.time(), note)
+        with _LOCK:                                                # another list went first: this one was asked for too, so it is finished after it
+            if _STATE["stop"] == mine and mine not in [_name(j) for j in _STATE["want"]]:
+                _STATE["want"].append(job)
 
 
 def request_review(app, jobs, again=False):
@@ -231,33 +235,29 @@ def review_status():
                    total=total if mine else 0, paused_until=int(llm.paused_until(con)) or None)
 
 
-def review_after_fetch(app, con, sport=None, span=None):
-    """When a fetch finishes, have its games decided in the background, so the page opens already reviewed. Without a sport and days: the next
-    three days of both. Does nothing without a working Groq setup."""
-    from . import now_ms, simple
-    if not llm.active(con):
-        return False
-    mode = "cost" if today.STRONG else store.settings(con).get("order", "safe")
-    start_ms, end_ms = span or simple._window("3", "")
-    jobs = [{"sport": sp, "mode": mode, "start": max(start_ms, now_ms()), "end": end_ms, "f": simple.filters_for(con, sp)} for sp in ([sport] if sport else ("fb", "bb"))]
-    if app.config.get("TESTING"):
-        if activity.running(con, "groq") or llm.paused_until(con):
-            return False
-        for j in jobs:
-            warm(app.config["DB_PATH"], j["sport"], j["mode"], j["start"], j["end"], j["f"])
-        return True
-    return request_review(app, jobs)
+# The AI works when he tells it to (Eddie, 1 Jan 2027): "Get the picks", or the button on a list. Opening a page starts nothing. Once started it goes on until
+# the list is done, whatever page or site he is on.
+_OFFERED = {}                   # {short name: list}, the lists that pages have shown with a button
+
+
+def offer(job):
+    """A page shows this list: remember it for its button. True when the AI is at work on it already."""
+    _OFFERED[job_id(job)] = job
+    for k in list(_OFFERED)[:-50]:
+        _OFFERED.pop(k, None)
+    with _LOCK:
+        return _STATE["now"] == _name(job) or _name(job) in [_name(j) for j in _STATE["want"]]
 
 
 @bp.post("/review/start")
 def review_start():
-    """Try again, pressed by the person."""
+    """The person tells the AI to start, or to try again."""
     from . import now_ms, simple
     con = get_db()
     back = request.args.get("back") or ""
     if request.args.get("job"):                          # the page asks for its own list again, with whatever was chosen on it
-        for name in [n for n in _STATE["last"] if hashlib.md5(n.encode()).hexdigest()[:12] == request.args["job"]]:
-            _STATE["last"].pop(name, None)
+        if request.args["job"] in _OFFERED and llm.active(con):
+            request_review(current_app._get_current_object(), [_OFFERED[request.args["job"]]], again=True)
         return redirect(back if back.startswith("/") and not back.startswith("//") else url_for("simple.today_page"))
     sport, mode, _, date_val = simple._choices(con)
     date_val = date_val or simple.usual_days(con, sport)

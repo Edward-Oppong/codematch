@@ -241,6 +241,68 @@ def test_every_day_brings_a_slip_for_the_odds_of_the_plan(client, con, arsenal, 
     assert "The games are chosen on" in html and "make the code" not in html and "1 of 1 slips won" in html and f"After day 1 you have <b>{50 * s['odds']:.2f}</b>. The plan said 75.00" in html
 
 
+def test_two_plans_run_beside_each_other_on_different_games(client, con, arsenal):
+    _today(con, arsenal, 16)
+    start = lambda **k: client.post("/rollover/?new=1", data={"do": "start", "amount": "50", "how": "odds", "odds": "1.5", "d1": "4", **k})
+    plan = lambda r: r.headers["Location"].split("plan=")[1]
+    one, two = plan(start()), plan(start(amount="20", odds="1.3"))
+    assert one != two
+    page = lambda i: client.get(f"/rollover/?plan={i}").get_data(as_text=True)
+    for i in (one, two):
+        slip = re.search(r'name="slip" value="([^"]+)"', page(i)).group(1)
+        client.post(f"/rollover/?plan={i}", data={"do": "take", "slip": slip})
+    a, b = rollover.load(con)["plans"]
+    assert a["state"] == b["state"] == "playing" and (a["amount"], b["amount"]) == (50, 20)
+    assert not {c["event_id"] for c in a["steps"][0]["picks"]} & {c["event_id"] for c in b["steps"][0]["picks"]}
+    html = page(one)
+    assert "New rollover" in html and "50.00 at 1.50 a day" in html and "20.00 at 1.30 a day" in html and "In play: <b>50.00</b>" in html and "In play: <b>20.00</b>" in page(two)
+    d = rollover.load(con)                                                                      # the other one loses while he looks at this one
+    for c in d["plans"][1]["steps"][0]["picks"]:
+        c["status"] = "lost"
+    rollover.save(con, d)
+    assert "lost on day 1" in page(one) and "this plan is over" in page(two) and "lost on day 1" not in page(one)
+    start(), start()
+    assert "is the most at a time" in page(one)
+    start()
+    assert len(rollover.alive(rollover.load(con))) == 3
+
+
+def test_the_ai_starts_only_when_told_and_then_finishes(app, client, con, arsenal, monkeypatch):
+    from app.routes import activity
+    _today(con, arsenal)
+    store.save_settings(con, groq_key="k", groq_on=True)
+    con.commit()
+    started = []
+    monkeypatch.setattr(activity, "_STATE", {"want": [], "now": None, "id": None, "done": 0, "total": 0, "last": {}, "stop": None})
+    monkeypatch.setattr(activity.threading, "Thread", lambda **k: type("T", (), {"start": lambda self: started.append(1)})())
+    monkeypatch.setitem(app.config, "TESTING", False)
+    from app.routes import now_ms
+    html = client.get("/quick").get_data(as_text=True)
+    assert "Let the AI choose the picks" in html and not started
+    client.get("/markets"), client.get("/slips"), client.get("/rollover/")
+    assert not started
+    job = re.search(r"/review/start\?job=(\w+)", html).group(1)
+    client.post(f"/review/start?job={job}&back=/quick")
+    assert started == [1] and "The AI is looking at" in client.get("/quick").get_data(as_text=True)
+    first = activity._STATE["want"][0]
+    activity._STATE.update(want=[], now=None)
+    store.save_settings(con, ai_go="fb")                                                       # "Get the picks" counts as telling it
+    con.commit()
+    client.get("/quick")
+    assert started == [1, 1] and not store.settings(con).get("ai_go")
+    # a second list goes first, and the first one is finished after it
+    other, ran = {**first, "sport": "bb"}, []
+    activity._STATE.update(want=[first], now="starting")
+
+    def warm(db, sport, *a, **k):
+        ran.append(sport)
+        if len(ran) == 1:
+            activity.request_review(app, [other])
+    monkeypatch.setattr(activity, "warm", warm)
+    activity._work("x")
+    assert ran == ["fb", "bb", "fb"] and activity._STATE["now"] is None
+
+
 def test_one_press_takes_the_slip_and_builds_its_code(client, con, arsenal):
     _today(con, arsenal, 9)
     client.post("/rollover/", data={"do": "start", "amount": "50", "how": "odds", "odds": "1.5", "d1": "2"})
@@ -299,6 +361,10 @@ def test_the_ai_checks_the_slip_of_the_day(client, con, arsenal, monkeypatch):
     store.save_settings(con, groq_key="k", groq_on=True)
     monkeypatch.setattr(llm, "_call", lambda c, m, **k: json.dumps({"games": [{"id": g["id"], "choice": 1, "reason": "It fits the game.", "confidence": "medium"} for g in json.loads(m[1]["content"])["games"]]}))
     client.post("/rollover/", data={"do": "start", "amount": "50", "how": "target", "target": "150", "d1": "3"})
+    html = client.get("/rollover/").get_data(as_text=True)
+    assert "Let the AI check these games" in html and "Approved" not in html          # opening the page asks the AI nothing
+    client.post("/rollover/", data={"do": "ask"})
+    monkeypatch.setattr(llm, "_call", lambda *a, **k: 1 / 0)                                                            # and what it said is kept
     html = client.get("/rollover/").get_data(as_text=True)
     assert "Approved by the AI: It fits the game." in html and "Target: 150.00" in html and "Not reviewed" not in html
 

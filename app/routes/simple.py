@@ -378,7 +378,10 @@ def today_page(markets=False):
     if ai_on and not here and any(x["id"] not in verdicts for x in facts):
         from . import activity as reviews
         job = {"sport": sport, "mode": mode, "start": max(start_ms, now), "end": end_ms, "f": f}
-        reviewing = reviews.request_review(current_app._get_current_object(), [job])
+        reviewing = reviews.offer(job)
+        if not reviewing and not markets and store.settings(con).get("ai_go") == sport:          # he pressed "Get the picks" for this list
+            store.save_settings(con, ai_go=None)
+            reviewing = reviews.request_review(current_app._get_current_object(), [job], again=True)
         ai_note = None if reviewing else reviews.why_undecided(job)
     try:
         store.save_settings(con, last_cover=[sum(1 for x in facts if (x.get("stats") or {}).get("found")), len(facts)])
@@ -525,7 +528,7 @@ def parlay():
         for turn in range(3):
             ways, got = _reach(pool, goal, picks)
             facts = [_facts(con, c, [c], bb_of[c["event_id"]]) for c in got]
-            verdicts, ai_note = llm.judge(con, facts, "cost", task="slip")
+            verdicts, ai_note = supervise.complete(con, facts, "cost", task="slip")      # what was decided before is not asked again
             out = {e for e, v in verdicts.items() if v["choice"] is None}
             if not out or turn == 2:
                 break

@@ -99,8 +99,10 @@
   {% elif cards %}<p class="small muted">Every pick below was decided by the AI, from the best bet of every type in its game: <b>{{ summary.agreed }}</b> kept, <b>{{ summary.swapped }}</b> changed{% if summary.left_out %}, <b>{{ summary.left_out }}</b> left out{% endif %}.</p>
   <p class="small muted keys"><i class="k g"></i> Green side: the AI agrees with the system's first pick. <i class="k y"></i> Yellow side: the AI chose another bet in that game. It is no warning.</p>{% endif %}
   {% if undecided %}
-  <section class="msg{{ ' err' if not reviewing }}" id="undecided"{% if reviewing %} data-review="{{ url_for('activity.review_status', job=job_id) }}"{% endif %}>
+  <section class="msg{{ ' err' if not reviewing and ai_note }}" id="undecided"{% if reviewing %} data-review="{{ url_for('activity.review_status', job=job_id) }}"{% endif %}>
     {% if reviewing %}<b>The AI is looking at {{ undecided|length }} more game{{ 's' if undecided|length != 1 }}.</b> <span id="review-count" aria-live="polite"></span> Each one appears below as soon as it is decided, the best priced games first. This takes about {{ minutes }} minute{{ 's' if minutes != 1 }}.
+    {% elif not ai_note %}<b>The AI has not looked at {{ undecided|length }} of these games yet.</b> They become picks when it has decided them. That takes about {{ minutes }} minute{{ 's' if minutes != 1 }}, and it goes on if you leave this page.
+    <form method="post" action="{{ url_for('activity.review_start', job=job_id, back=request.full_path) }}"><button>Let the AI choose the picks</button></form>
     {% else %}<b>{{ undecided|length }} game{{ 's' if undecided|length != 1 }} could not be decided by the AI, so {{ 'they are' if undecided|length != 1 else 'it is' }} not shown as {{ 'picks' if undecided|length != 1 else 'a pick' }}.</b> {{ ai_note or '' }}
     <form method="post" action="{{ url_for('activity.review_start', job=job_id, back=request.full_path) }}"><button class="secondary small">Review them again</button></form>{% endif %}
     <details class="small"><summary>Which games?</summary><p>{{ undecided|join(', ') }}</p></details>
@@ -121,7 +123,7 @@
   <div id="pick-list">
   {% if cards %}
     {% if combo %}<p class="msg good"><b>{{ combo.n }} pick{{ 's' if combo.n != 1 }} ticked for total odds of {{ '%.2f'|format(combo.odds) }}.</b> The chance that they all win is about {{ combo.prob|one_in if combo.prob < 0.5 else combo.prob|pct }}. They are the likeliest set of these picks that reaches {{ '%g'|format(f.goal) }}.{% if combo.cost > 0 %} On average this costs about <b>{{ '%.0f'|format(combo.cost) }}</b> for every 100 staked{% if combo.n > 1 and combo.cost - combo.single >= 0.5 %}, against {{ '%.0f'|format(combo.single) }} if you play them one by one{% endif %}.{% endif %}</p>
-    {% elif f.goal and reviewing %}<p class="msg">Your picks for total odds of {{ '%g'|format(f.goal) }} are chosen when the reviews are done.</p>
+    {% elif f.goal and undecided %}<p class="msg">Your picks for total odds of {{ '%g'|format(f.goal) }} are chosen when the AI has decided these games.</p>
     {% elif f.goal %}<p class="msg">These picks can't reach total odds of {{ '%g'|format(f.goal) }}. Ask for less, or widen the filters.</p>{% endif %}
     <div class="picks">{% for c in cards %}
       <div>{{ s.pick_card(c, c.ticked) }}

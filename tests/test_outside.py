@@ -227,6 +227,7 @@ def test_a_fetch_brings_the_outside_price_before_the_ai_reads(client, con, arsen
     b.click()
     b.send(r["id"], {"bizCode": 10000, "data": game(ev, 1)})
     said = b.done(r["id"])["summary"]
+    client.get(f"/quick?from={_days(ev['estimateStartTime'])['from']}&to={_days(ev['estimateStartTime'])['to']}")
     assert "1 game compared with other bookmakers" in said and len(a.paid) == 1 and "outside_pays_pct" in seen[0]
 
 

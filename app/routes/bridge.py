@@ -1335,14 +1335,8 @@ def done():
             said = "The outside price check stopped on a fault."
         if said:
             j = _update_job(con, job_id, lambda x: x.update(outside=said))[0] or j
-    from ..analysis import today as today_rules
-    stats_in = j.get("sr_received", 0) > 0 or not today_rules.needs_stats(con)
-    if not made_codes(j) and not j.get("slips") and not j.get("results") and (j.get("received") or j.get("sr_received")) and stats_in:   # games with their stats, then the review
-        try:
-            from .activity import review_after_fetch
-            review_after_fetch(current_app._get_current_object(), con, j.get("sport") if j.get("span") else None, j.get("span"))
-        except Exception:
-            pass                                         # the review is a convenience; the fetch result stands
+    if j.get("span") and j.get("received"):              # "Get the picks" is telling the AI to work: the list that opens next starts it
+        store.save_settings(con, ai_go=j.get("sport") or "fb")
     return jsonify(summary=summary(j))
 
 
@@ -1451,7 +1445,7 @@ def status():
     if j["status"] == "fetching" and j.get("slips") and "next" not in j and j.get("said") and not j["slips"].get("codes"):
         out["early"] = j["redirect_to"]                              # the codes are in: they can be read while their games still come
     if j["status"] == "done" and j.get("rollover") and made_codes(j):    # the Rollover page shows the code itself, with the slip as it stands now
-        out["redirect_to"] = url_for("rollover.index")
+        out["redirect_to"] = url_for("rollover.index", plan=j["rollover"]["plan"])
     elif j["status"] == "done" and j.get("check") is not None:
         from flask import render_template
         out["check_html"] = render_template("_odds_check.html", c=odds_check(get_db(), j))

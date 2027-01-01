@@ -102,4 +102,4 @@ def test_total_odds_are_not_called_out_of_reach_while_reviews_run(app, client, c
     monkeypatch.setattr(activity, "request_review", lambda *a, **k: True)
     monkeypatch.setattr(review, "saved", lambda c, facts, mode, task="pick": {facts[0]["id"]: {"choice": 0, "reason": "ok", "confidence": "medium"}})
     html = client.get("/quick?f=1&goal=50").get_data(as_text=True)
-    assert "are chosen when the reviews are done" in html and "can't reach total odds" not in html
+    assert "are chosen when the AI has decided these games" in html and "can't reach total odds" not in html

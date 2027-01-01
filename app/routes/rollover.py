@@ -6,7 +6,7 @@ import math
 from flask import Blueprint, jsonify, redirect, render_template, request, url_for
 
 from .. import store
-from ..analysis import choice, llm, supervisor, target, words
+from ..analysis import choice, llm, review, supervisor, target, words
 from ..analysis import rollover as plan_
 from ..db import get_db
 from ..sources.sportybet import snippets
@@ -25,19 +25,30 @@ def _window(p):
     return start, (start // DAY + 1) * DAY
 
 
-def slip_of_the_day(con, p):
+def slip_of_the_day(con, p, ask=False, others=frozenset()):
+    """The slip without the games of his other plans. Only when that gives none, one that shares games with them, and the page says so."""
+    s, why = _slip(con, p, ask, others)
+    if s or not others:
+        return s, why
+    s, _ = _slip(con, p, ask, frozenset())
+    return ({**s, "shared": True}, None) if s else (None, why)
+
+
+def _slip(con, p, ask, others):
     """({picks, odds, prob, ret}, None) or (None, why there is none). The likeliest way to the odds this day needs; a game the AI refuses gives way to another."""
+    # ask: he told the AI to look. Else only what it decided before counts, and the other picks say so.
     from . import simple
     start, end = _window(p)
     when = datetime.datetime.fromtimestamp(start / 1000, datetime.timezone.utc).strftime("%d/%m/%Y")
-    pool, bb_of, n, _ = simple._pool(con, ("fb", "bb"), start, end, {**choice.parse({}, None, "fb"), "lo": plan_.LOWEST}, set())
+    pool, bb_of, n, _ = simple._pool(con, ("fb", "bb"), start, end, {**choice.parse({}, None, "fb"), "lo": plan_.LOWEST}, set(others))
     if not pool:
         return None, f"No fetched game with a good bet on {when}. Get the leagues of that day on Value Singles. If there is still none, skip the day: that is part of the plan."
     goal, got, said, note, strong = plan_.need(p), [], {}, None, True
     full = bool(p.get("target")) and len(p["steps"]) + 1 >= p["days"]
     for turn in range(3):
         got, strong = plan_.build(pool, goal, full)
-        said, note = llm.judge(con, [simple._facts(con, c, [c], bb_of[c["event_id"]]) for c in got], "cost", task="slip") if got else ({}, None)
+        sheets = [simple._facts(con, c, [c], bb_of[c["event_id"]]) for c in got]
+        said, note = ({}, None) if not got else review.complete(con, sheets, "cost", task="slip") if ask else (review.saved(con, sheets, "cost", "slip") if llm.active(con) else {}, None)
         out = {e for e, v in said.items() if v["choice"] is None}
         if not out:
             break
@@ -90,12 +101,12 @@ def code():
     from .codes import make_code
     con = get_db()
     d = plan_.load(con)
-    p = plan_.now(d)
+    p = plan_.now(d, request.args.get("plan"))
     if not p or p["state"] not in ("ready", "playing"):
         return jsonify(error="There is no slip to make a code for."), 400
     s = None
     if p["state"] == "ready":
-        s, why = (None, "The games of the next day are chosen on that day.") if _window(p)[0] // DAY > now_ms() // DAY else slip_of_the_day(con, p)
+        s, why = (None, "The games of the next day are chosen on that day.") if _window(p)[0] // DAY > now_ms() // DAY else slip_of_the_day(con, p, others=plan_.taken(d, p))
         if not s:
             return jsonify(error=why), 400
         if s["id"] != request.form.get("slip"):
@@ -113,7 +124,7 @@ def code_made(con, j, code):
     """SportyBet made the code of a day: the day keeps it, with the picks and odds that are really in it, so the plan is followed by what he can bet."""
     from .simple import bet_words
     d = plan_.load(con)
-    p = plan_.now(d)
+    p = plan_.now(d, j["rollover"]["plan"])
     if not p or p["state"] != "playing" or p["id"] != j["rollover"]["plan"] or len(p["steps"]) != j["rollover"]["day"]:
         return
     step, rows = p["steps"][-1], j.get("check") or []
@@ -140,17 +151,22 @@ def code_made(con, j, code):
 def index():
     con = get_db()
     d = plan_.load(con)
-    p = plan_.now(d)
+    pid = request.args.get("plan")
+    p = None if request.args.get("new") or "amount" in request.args else plan_.now(d, pid)
+    room = len(plan_.alive(d)) < plan_.PLANS
     form, ways, wrong = _asked(request.form if request.method == "POST" and request.form.get("do") == "start" else request.args)
     if request.method == "POST":
         do = request.form.get("do")
-        if do == "start" and not p and not wrong:
+        if do == "start" and room and not wrong:
             by_target = form["how"] == "target"
-            plan_.start(d, round(form["amount"], 2), form["d1"], bool(request.form.get("practice")), round(form["target"], 2) if by_target else None, None if by_target else form["odds"])
+            p = plan_.start(d, round(form["amount"], 2), form["d1"], bool(request.form.get("practice")), round(form["target"], 2) if by_target else None, None if by_target else form["odds"])
         elif do == "take" and p and p["state"] == "ready":
-            s, _ = slip_of_the_day(con, p)
+            s, _ = slip_of_the_day(con, p, others=plan_.taken(d, p))
             if s and s["id"] == request.form.get("slip"):
                 _take(p, s)
+        elif do == "ask" and p and p["state"] == "ready" and _window(p)[0] // DAY <= now_ms() // DAY:
+            s, _ = slip_of_the_day(con, p, True, plan_.taken(d, p))
+            p["ai_said"] = s["note"] if s else None
         elif do == "back" and p:
             plan_.undo(p, now_ms())
         elif do in ("stop", "half", "all") and p:
@@ -164,17 +180,25 @@ def index():
                 plan_.judge(con, p, mark=do, which=i)
         if not wrong:
             plan_.save(con, d)
-            return redirect(url_for("rollover.index"))
-    if p and p["state"] == "playing":
-        if plan_.judge(con, p) or any(c.get("needs_you") for c in plan_.picks(p["steps"][-1])):
-            plan_.save(con, d)
+            return redirect(url_for("rollover.index", plan=p["id"] if p else pid))
+    changed = False
+    for q in plan_.alive(d):                                     # every plan, so the tabs are right
+        if q["state"] == "playing" and (plan_.judge(con, q) or any(c.get("needs_you") for c in plan_.picks(q["steps"][-1]))):
+            changed, q["news"] = True, q["state"] not in plan_.ALIVE
+    last = next((q for q in d["plans"] if str(q["id"]) == pid and q["state"] not in plan_.ALIVE), None) or (d["plans"][-1] if d["plans"] and not plan_.alive(d) else None)
+    if p and p["state"] not in plan_.ALIVE:
+        last, p = p, None
+    if last and last.pop("news", None):
+        changed = True
+    if changed:
+        plan_.save(con, d)
     wait = None
     if p and p["state"] == "ready" and _window(p)[0] // DAY > now_ms() // DAY:                  # the games of a day are looked for on that day, never before
         wait = datetime.datetime.fromtimestamp(_window(p)[0] / 1000, datetime.timezone.utc).strftime("%d/%m/%Y")
-    slip, why = slip_of_the_day(con, p) if p and p["state"] == "ready" and not wait else (None, None)
+    slip, why = slip_of_the_day(con, p, others=plan_.taken(d, p)) if p and p["state"] == "ready" and not wait else (None, None)
     step = p["steps"][-1] if p and p["steps"] else None
     due = [(c["event_id"], c["match"]) for c in plan_.picks(step) if not c.get("needs_you") and c.get("status") not in ("won", "lost", "void")
            and (c["start_ms"] or 0) + 2.5 * 3600000 < now_ms()] if step and p["state"] == "playing" else []
-    return render_template("simple/rollover.html", p=p, last=d["plans"][-1] if d["plans"] and not p else None, step=step, slip=slip, why=why, wrong=wrong, practised=plan_.practised(d), most=plan_.DAYS,
+    return render_template("simple/rollover.html", p=p, last=last if not p and not request.args.get("new") else None, plans=plan_.alive(d), room=len(plan_.alive(d)) < plan_.PLANS, most_plans=plan_.PLANS, news=[q for q in d["plans"] if q.get("news")], step=step, slip=slip, why=why, wrong=wrong, practised=plan_.practised(d), most=plan_.DAYS,
                            form=form, ways=ways, best=_likeliest(ways), rest=plan_.schedule(p) if p and p["state"] in ("ready", "won") else [],
-                           wait=wait, ended=now_ms() - 2 * 3600000, early=bool(step) and p["state"] == "playing" and min(c.get("start_ms") or 0 for c in plan_.picks(step)) > now_ms(), track=plan_.track, record=plan_.record(d), picks=plan_.picks, need=plan_.need(p) if p else None, score=snippets.events_snippet(due) if due else None)
+                           wait=wait, ai_on=llm.active(con), ended=now_ms() - 2 * 3600000, early=bool(step) and p["state"] == "playing" and min(c.get("start_ms") or 0 for c in plan_.picks(step)) > now_ms(), track=plan_.track, record=plan_.record(d), picks=plan_.picks, need=plan_.need(p) if p else None, score=snippets.events_snippet(due) if due else None)

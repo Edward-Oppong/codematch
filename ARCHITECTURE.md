@@ -396,5 +396,11 @@ three at a time, each pick once, at most LOOKS in six hours. Only games that two
 
 `analysis/rollover.py`: a start amount and either a target with 1 to 30 days or the total odds of every day. `options` shows each number of days with its chance, `need`
 works out the odds of the next day again after every win, and `routes/rollover.slip_of_the_day` finds that slip
-(`build`: two or more games, every pick wins 9 times in 10, football and basketball mixed, never looked for before its day; one press takes it and makes its code, `code_made` keeps the code with the picks really in it; total odds a little under or over what the day needs) and has the AI check it. One slip a day, the first plan is
+(`build`: two or more games, every pick wins 9 times in 10, football and basketball mixed, never looked for before its day; up to three plans run beside each other on different games; one press takes it and makes its code, `code_made` keeps the code with the picks really in it; total odds a little under or over what the day needs) and has the AI check it. One slip a day, the first plan is
 practice, stop is the first choice after a win, a loss ends it.
+
+## When the AI works (v76)
+
+Only when the person tells it to: "Get the picks" (`ai_go`, used up by the next list), the button on a list (`activity.offer`, `/review/start`), the button on Codes
+(`/slips/review`), the button on a Rollover slip, total odds typed in the Parlay Builder, a code checked or made. Opening a page shows what was decided before and asks
+nothing. A list goes on to its end whatever page is open; a second list goes first and the first is finished after it.

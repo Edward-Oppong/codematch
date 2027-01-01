@@ -8,6 +8,7 @@ from .. import store
 from . import settle, target
 
 DAYS = 30
+PLANS = 3                       # plans that can run beside each other
 KEY = "rollover"
 LEAST = 1.10                    # no slip pays less than this
 CUT, STEP = 0.985, 1.08          # what comes back of 1 on a pick of about these odds; used for the table before the real slips are known
@@ -19,13 +20,26 @@ def load(con):
 
 
 def save(con, d):
-    d["plans"] = d["plans"][-30:]
+    d["plans"] = [p for i, p in enumerate(d["plans"][::-1]) if i < 30 or p["state"] in ALIVE][::-1]
     store.put_blob(con, KEY, "meta", d)
     con.commit()
 
 
-def now(d):
-    return next((p for p in d["plans"][::-1] if p["state"] in ("ready", "playing", "won")), None)
+ALIVE = ("ready", "playing", "won")
+
+
+def alive(d):
+    return [p for p in d["plans"] if p["state"] in ALIVE]
+
+
+def now(d, pid=None):
+    """The plan with this number, or the newest one, as long as it is running."""
+    return next((p for p in alive(d)[::-1] if not pid or str(p["id"]) == str(pid)), None)
+
+
+def taken(d, p):
+    """Games that are in an open slip of another plan: two plans on the same games would win and lose together."""
+    return {c["event_id"] for q in alive(d) if q is not p and q["state"] == "playing" for c in picks(q["steps"][-1])}
 
 
 def practised(d):
@@ -55,7 +69,7 @@ def options(amount, first, last, target=None, odds=None):
 
 
 def start(d, amount, days, practice, target=None, odds=None):
-    p = {"id": int(time.time() * 1000), "amount": amount, "pot": amount, "kept": 0.0, "days": max(1, min(int(days), DAYS)), "target": target, "odds": odds,
+    p = {"id": max([int(time.time() * 1000)] + [q["id"] + 1 for q in d["plans"]]), "amount": amount, "pot": amount, "kept": 0.0, "days": max(1, min(int(days), DAYS)), "target": target, "odds": odds,
          "practice": practice or not practised(d), "state": "ready", "steps": []}
     d["plans"].append(p)
     return p
