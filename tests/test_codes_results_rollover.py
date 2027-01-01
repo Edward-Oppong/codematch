@@ -238,7 +238,37 @@ def test_every_day_brings_a_slip_for_the_odds_of_the_plan(client, con, arsenal, 
     assert page._window(p)[0] > max(c["start_ms"] for c in s["picks"])                         # one slip a day: the next one is for another day
     monkeypatch.setattr(page, "slip_of_the_day", lambda *a: 1 / 0)                            # and its games are not looked for before that day
     html = client.get("/rollover/").get_data(as_text=True)
-    assert "The games are chosen on" in html and "Take this slip" not in html and "1 of 1 slips won" in html and f"After day 1 you have <b>{50 * s['odds']:.2f}</b>. The plan said 75.00" in html
+    assert "The games are chosen on" in html and "make the code" not in html and "1 of 1 slips won" in html and f"After day 1 you have <b>{50 * s['odds']:.2f}</b>. The plan said 75.00" in html
+
+
+def test_one_press_takes_the_slip_and_builds_its_code(client, con, arsenal):
+    _today(con, arsenal, 9)
+    client.post("/rollover/", data={"do": "start", "amount": "50", "how": "odds", "odds": "1.5", "d1": "2"})
+    html = client.get("/rollover/").get_data(as_text=True)
+    slip = re.search(r'name="slip" value="([^"]+)"', html).group(1)
+    assert client.post("/rollover/code", data={"slip": "another"}).status_code == 400 and not rollover.load(con)["plans"][0]["steps"]
+    job = client.post("/rollover/code", data={"slip": slip}).get_json()
+    p = rollover.load(con)["plans"][0]
+    assert p["state"] == "playing" and job["codes"] == 1 and job["n"] == len(p["steps"][0]["picks"])
+    from app.routes import bridge
+    j = bridge._job(con)
+    assert j["rollover"] == {"plan": p["id"], "day": 1} and j["next"] == "code"
+    gone = j["check"].pop()                                                                    # one pick fell out at the last check
+    j["check"][0]["odds"] = 1.01
+    j.update(status="fetching", next=None, msgs=[[True, "Booking code AB12CD made on SportyBet."]])
+    bridge._save(con, j)
+    monkey = bridge._from_button
+    bridge._from_button = lambda c: None
+    try:
+        client.post(f"/bridge/done?job={j['id']}&failed=0")
+    finally:
+        bridge._from_button = monkey
+    s = rollover.load(con)["plans"][0]["steps"][0]
+    assert s["code"] == "AB12CD" and len(s["picks"]) == job["n"] - 1 and s["odds"] == __import__("math").prod(c["odds"] for c in s["picks"]) and gone["match"] in s["notes"][0]
+    html = client.get("/rollover/").get_data(as_text=True)
+    assert "Code AB12CD" in html and "This is practice, so do not bet it" in html and "Make the booking code" not in html
+    client.post("/rollover/", data={"do": "back"})                                             # no game has started, so he may take another
+    assert rollover.load(con)["plans"][0]["state"] == "ready" and not rollover.load(con)["plans"][0]["steps"]
 
 
 def test_the_plan_is_followed_day_by_day():

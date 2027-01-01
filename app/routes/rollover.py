@@ -1,8 +1,11 @@
 """The Rollover page. The rules are in analysis/rollover.py; the slip of the day is found here, like in the Parlay Builder, and checked by the AI."""
 import datetime
+import json
+import math
 
-from flask import Blueprint, redirect, render_template, request, url_for
+from flask import Blueprint, jsonify, redirect, render_template, request, url_for
 
+from .. import store
 from ..analysis import choice, llm, supervisor, target, words
 from ..analysis import rollover as plan_
 from ..db import get_db
@@ -77,6 +80,62 @@ def _likeliest(ways):
     return top if top and top["chance"] >= min(w["chance"] for w in ways) * 1.1 else None
 
 
+def _take(p, s):
+    return plan_.take(p, [{k: v for k, v in c.items() if k != "ok"} for c in s["picks"]])
+
+
+@bp.post("/rollover/code")
+def code():
+    """One press: the slip of the day is taken and its booking code is asked for. For a slip already taken: only the code."""
+    from .codes import make_code
+    con = get_db()
+    d = plan_.load(con)
+    p = plan_.now(d)
+    if not p or p["state"] not in ("ready", "playing"):
+        return jsonify(error="There is no slip to make a code for."), 400
+    s = None
+    if p["state"] == "ready":
+        s, why = (None, "The games of the next day are chosen on that day.") if _window(p)[0] // DAY > now_ms() // DAY else slip_of_the_day(con, p)
+        if not s:
+            return jsonify(error=why), 400
+        if s["id"] != request.form.get("slip"):
+            return jsonify(error="The odds moved and the slip is a different one now. Reload this page to see it."), 400
+    rows = s["picks"] if s else plan_.picks(p["steps"][-1])
+    day = len(p["steps"]) + (1 if s else 0)
+    got = make_code([json.dumps(c["sel"]) for c in rows], rollover={"plan": p["id"], "day": day})
+    if not isinstance(got, tuple) and s:                          # only when the code could be asked for
+        _take(p, s)
+        plan_.save(con, d)
+    return got
+
+
+def code_made(con, j, code):
+    """SportyBet made the code of a day: the day keeps it, with the picks and odds that are really in it, so the plan is followed by what he can bet."""
+    from .simple import bet_words
+    d = plan_.load(con)
+    p = plan_.now(d)
+    if not p or p["state"] != "playing" or p["id"] != j["rollover"]["plan"] or len(p["steps"]) != j["rollover"]["day"]:
+        return
+    step, rows = p["steps"][-1], j.get("check") or []
+    old = {c["event_id"]: c for c in plan_.picks(step)}
+    new = []
+    for r, n in zip(rows, store.find_picks(con, [r["sel"] for r in rows])):
+        was, n = old.get(r["sel"]["eventId"]), n or {}
+        if was:
+            c = {**was, "odds": n.get("odds") or r["odds"] or was["odds"], "prob": n.get("prob") or r["prob"] or was["prob"]}
+            if r.get("swap") and not r["swap"]["same"]:
+                c.update(sel=r["sel"], label=r["label"], odesc=n.get("odesc") or was["odesc"], say=bet_words(con, r["sel"]["eventId"], r["label"]), why=None)
+            new.append(c)
+    if not new:
+        return
+    notes = [f'{r["match"]}: the bet was changed to {bet_words(con, r["sel"]["eventId"], r["label"])}, because {r["swap"]["why"]}.' for r in rows if r.get("swap") and not r["swap"]["same"]]
+    inside, said = {c["event_id"] for c in new}, {x["match"]: x["why"] for x in j.get("dropped") or []}
+    notes += [f'{c["match"]} is not in the code{", because " + said[c["match"]] if c["match"] in said else ", because it did not pass the last check"}.' for e, c in old.items() if e not in inside]
+    step.update(picks=new, code=code, link=(j.get("links") or {}).get(code) or f"https://www.sportybet.com/gh/?shareCode={code}", notes=notes,
+                odds=math.prod(c["odds"] for c in new), prob=math.prod(c["prob"] for c in new))
+    plan_.save(con, d)
+
+
 @bp.route("/rollover/", methods=["GET", "POST"])
 def index():
     con = get_db()
@@ -91,7 +150,9 @@ def index():
         elif do == "take" and p and p["state"] == "ready":
             s, _ = slip_of_the_day(con, p)
             if s and s["id"] == request.form.get("slip"):
-                plan_.take(p, [{k: v for k, v in c.items() if k != "ok"} for c in s["picks"]])
+                _take(p, s)
+        elif do == "back" and p:
+            plan_.undo(p, now_ms())
         elif do in ("stop", "half", "all") and p:
             plan_.go_on(p, do)
         elif do == "end" and p and p["state"] != "playing":
@@ -116,4 +177,4 @@ def index():
            and (c["start_ms"] or 0) + 2.5 * 3600000 < now_ms()] if step and p["state"] == "playing" else []
     return render_template("simple/rollover.html", p=p, last=d["plans"][-1] if d["plans"] and not p else None, step=step, slip=slip, why=why, wrong=wrong, practised=plan_.practised(d), most=plan_.DAYS,
                            form=form, ways=ways, best=_likeliest(ways), rest=plan_.schedule(p) if p and p["state"] in ("ready", "won") else [],
-                           wait=wait, ended=now_ms() - 2 * 3600000, track=plan_.track, record=plan_.record(d), picks=plan_.picks, need=plan_.need(p) if p else None, score=snippets.events_snippet(due) if due else None)
+                           wait=wait, ended=now_ms() - 2 * 3600000, early=bool(step) and p["state"] == "playing" and min(c.get("start_ms") or 0 for c in plan_.picks(step)) > now_ms(), track=plan_.track, record=plan_.record(d), picks=plan_.picks, need=plan_.need(p) if p else None, score=snippets.events_snippet(due) if due else None)

@@ -130,6 +130,15 @@ def take(p, chosen):
     return True
 
 
+def undo(p, now_ms):
+    """The slip of the day goes back, as long as none of its games has started."""
+    if p["state"] != "playing" or min((c.get("start_ms") or 0) for c in picks(p["steps"][-1])) <= now_ms:
+        return False
+    p["steps"].pop()
+    p["state"] = "ready"
+    return True
+
+
 def judge(con, p, mark=None, which=0):
     """Look at the open slip: won, lost, stake back, or not decided yet. mark: what he says about one pick that no score can settle."""
     if p["state"] != "playing":

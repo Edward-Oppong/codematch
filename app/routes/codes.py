@@ -697,14 +697,19 @@ def _quick_days():
 
 @bp.post("/codes/make")
 def make():
-    """Queue 'make a booking code' for the CodeMatch button, from the ticked picks: one code. Only makes the code on SportyBet; staking stays with
+    """Queue 'make a booking code' for the CodeMatch button, from the ticked picks."""
+    return make_code(request.form.getlist("sel"))
+
+
+def make_code(raws, **extra):
+    """One code from these picks (JSON texts). extra: what the job should remember, such as the Rollover day it is for. Only makes the code on SportyBet; staking stays with
     the user, on SportyBet."""
     import json as json_
     from flask import jsonify
     from .bridge import _save, make_job
     from . import num
     sels, seen = [], set()
-    for raw in request.form.getlist("sel"):
+    for raw in raws:
         try:
             s_ = json_.loads(raw)
         except ValueError:
@@ -744,7 +749,7 @@ def make():
     reqs = list(snippets.events_snippet([(e, names.get(e, e)) for e in eids]).requests)      # the code is asked for in a second round, after the check
     label = f"make a booking code ({len(sels)} pick{'s' if len(sels) != 1 else ''})" if len(parts) == 1 else f"make {len(parts)} booking codes ({len(sels)} picks)"
     job = make_job(con, label, reqs, check=check)
-    job.update(n_make=len(parts), next="code")
+    job.update(n_make=len(parts), next="code", **extra)
     _save(con, job)
     return jsonify(id=job["id"], n=len(reqs), codes=len(parts), notes=[n["why"] for n in notes])
 
