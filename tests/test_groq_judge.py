@@ -312,6 +312,402 @@ def test_only_get_the_picks_tells_the_ai_to_start(client, app, loaded, monkeypat
         assert store.settings(con).get("ai_go") == go and client.get("/activity").get_json()["items"] == []
 
 
+def test_fetch_done_does_nothing_without_groq(client, app, loaded):
+    from app.routes import bridge
+    con = connect(app.config["DB_PATH"])
+    j = bridge.make_job(con, "Fetch leagues", [{"url": "https://www.sportybet.com/x"}])
+    j["received"] = 3
+    bridge._save(con, j)
+    from app.routes.bridge import key
+    assert client.post(f"/bridge/done?job={j['id']}&k={key(con)}", headers={"Origin": "https://www.sportybet.com"}).status_code == 200
+    assert client.get("/activity").get_json()["items"] == []
+
+
+# ---- edge numbers and the overlap finder ----
+
+def test_edge_numbers():
+    from app.analysis import edge
+    c = {"odds": 2.0, "prob": 0.48, "adjusted": 0.55, "push": 0.0, "basis": "prices and stats"}
+    e = edge.numbers(c, bankroll=1000, fraction=0.25)
+    assert abs(e["ev"] - 0.10) < 1e-9 and abs(e["margin"] - 0.04) < 1e-9
+    assert 0 < e["share"] <= 0.05 and e["cash"] == round(1000 * e["share"], 2)
+    flat = edge.numbers({**c, "basis": "prices only", "adjusted": 0.48}, bankroll=1000)
+    assert flat["share"] == 0 and flat["cash"] is None and "prices alone" in flat["note"]
+    losing = edge.numbers({**c, "adjusted": 0.40})
+    assert losing["share"] == 0 and "No edge" in losing["note"]
+    assert edge.numbers({"odds": 1.0, "prob": 0.5, "adjusted": 0.5}) is None
+
+
+def test_cards_show_odds_chance_and_cost_and_no_stake(client, loaded):
+    html = client.get("/quick?days=3").get_data(as_text=True)
+    assert "<span>Chance</span>" in html and " per 100" in html and "Stake</span>" not in html and "bankroll" not in html.split("<main")[1].split("</main")[0]
+
+
+def test_overlap_finder_kinds(client, arsenal):
+    from app.analysis import codes, overlap
+    def leg(mid, spec, pick, key):
+        return {"event_id": "e1", "match": "Arsenal v Leeds United", "market_id": mid, "specifier": spec, "pick": pick,
+                "market": "", "sel_key": key, "sport_id": "sr:sport:1"}
+    nested = overlap.find([leg("18", "total=1.5", "Over 1.5", "a"), leg("18", "total=2.5", "Over 2.5", "b")])
+    assert len(nested) == 1 and nested[0]["kind"] == "nested" and "alone" in nested[0]["why"]
+    opposite = overlap.find([leg("18", "total=2.5", "Over 2.5", "a"), leg("18", "total=2.5", "Under 2.5", "b")])
+    assert opposite[0]["kind"] == "opposite" and "cannot win" in opposite[0]["why"]
+    twice = overlap.find([leg("1", "", "Home", "a"), leg("1", "", "Home", "a")])
+    assert twice[0]["kind"] == "same"
+    other_games = overlap.find([leg("1", "", "Home", "a"), {**leg("1", "", "Away", "b"), "event_id": "e2"}])
+    assert other_games == []
+
+
+def test_check_code_page_lists_overlaps(client, arsenal):
+    from conftest import make_code
+    ev = future(arsenal)
+    upload(client, json.dumps(make_league([ev])))
+    upload(client, json.dumps(make_code("OVLP01", ev, [("18", "total=1.5", "12"), ("18", "total=2.5", "12")])))
+    r = client.get("/check/OVLP01")
+    html = r.get_data(as_text=True)
+    assert r.status_code == 200 and "Picks that overlap" in html and "tighter pick" in html
+    upload(client, json.dumps(make_code("CLEAN01", ev, [("1", "", "1")])))
+    assert "Picks that overlap" not in client.get("/check/CLEAN01").get_data(as_text=True)
+
+
+def test_env_file_is_read_but_never_overrides(tmp_path, monkeypatch):
+    import os
+    from app import config
+    p = tmp_path / ".env"
+    p.write_text('# note\nGROQ_API_KEY="from-file"\nCM_BLANK=\nCM_OTHER = two\n')
+    for k in ("GROQ_API_KEY", "CM_BLANK", "CM_OTHER"):
+        monkeypatch.setenv(k, "placeholder")         # so the test's changes are undone to 'not set'
+        monkeypatch.delenv(k)
+    config.load_env_file(str(p))
+    assert os.environ["GROQ_API_KEY"] == "from-file" and os.environ["CM_OTHER"] == "two" and "CM_BLANK" not in os.environ
+    monkeypatch.setenv("GROQ_API_KEY", "already")
+    config.load_env_file(str(p))
+    assert os.environ["GROQ_API_KEY"] == "already"
+    for k in ("GROQ_API_KEY", "CM_OTHER"):
+        monkeypatch.delenv(k)
+
+
+def test_shipped_env_template_is_blank():
+    import pathlib
+    for name in (".env", ".env.example"):
+        t = pathlib.Path(__file__).resolve().parents[1] / name
+        if t.exists():
+            for key in ("GROQ_API_KEY", "OPENROUTER_API_KEY", "ODDS_API_KEY"):
+                assert [l for l in t.read_text().splitlines() if l.startswith(key)] == [f"{key}="]
+
+
+# ---- merged menu ----
+
+def test_merged_pages_have_sport_switch_and_tabs(client):
+    assert "sport=bb" in client.get("/quick").get_data(as_text=True)
+    g = client.get("/games/").get_data(as_text=True)
+    assert "Basketball</a>" in g and "/basketball/games" in g
+    assert "/games" in client.get("/basketball/games").get_data(as_text=True)
+    mine = client.get("/my-results?view=picks").get_data(as_text=True)
+    assert "My codes" in mine and "The suggestions" in mine
+    assert "My results" in client.get("/results/").get_data(as_text=True)
+
+
+def test_menu_marks_the_right_item_on_merged_pages(client):
+    import re
+    def active(path):
+        html = client.get(path).get_data(as_text=True)
+        return re.findall(r'nav-item active"><span class="nav-icon">[^<]*</span> ([^<\n]+)', html)
+    assert active("/quick?sport=bb") == ["Value Singles"]
+    assert active("/leagues/?mode=screen") == ["Markets"] and active("/import/") == ["Settings"]
+    assert active("/results/") == ["My results"]
+    assert active("/codes/combo") == ["Codes"]
+    assert active("/codes/batch-surgeon") == ["Codes"] or active("/codes/surgeon") == ["Codes"]
+
+
+# ---- model list ----
+
+class _Resp:
+    def __init__(self, body): self.body = body
+    def read(self): return self.body
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+
+
+def test_find_working_models_and_use_one(client, app, monkeypatch):
+    import urllib.request
+    _save(app, groq_key="test-key")
+    body = json.dumps({"data": [{"id": "alpha-chat", "active": True, "context_window": 8000},
+                                {"id": "whisper-large", "active": True}, {"id": "old-chat", "active": False},
+                                {"id": "compound-x", "active": True}]}).encode()
+    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=0: _Resp(body))
+    html = client.post("/import/groq-models", data={"model": "x"}).get_data(as_text=True)
+    assert "alpha-chat" in html and "compound-x" in html and "whisper" not in html and "old-chat" not in html
+    assert "test-key" not in html
+    monkeypatch.setattr(llm, "_call", lambda cfg, messages, **kw: '{"ok": true}')
+    html = client.post("/import/groq-model", data={"model": "alpha-chat"}).get_data(as_text=True)
+    assert "Saved alpha-chat for reviewing picks" in html and "Groq answered with alpha-chat" in html
+    from app import store
+    st = store.settings(connect(app.config["DB_PATH"]))
+    assert st["groq_model"] == "alpha-chat"
+
+
+def test_model_list_errors_are_plain(client, app, monkeypatch):
+    import urllib.error, urllib.request
+    html = client.post("/import/groq-models", data={}).get_data(as_text=True)
+    assert "No key saved yet" in html
+    _save(app, groq_key="test-key")
+    def refuse(req, timeout=0):
+        raise urllib.error.HTTPError("u", 401, "no", {}, None)
+    monkeypatch.setattr(urllib.request, "urlopen", refuse)
+    assert "the key was refused" in client.post("/import/groq-models", data={}).get_data(as_text=True)
+
+
+def test_model_not_found_hint(client, app, monkeypatch):
+    _save(app, groq_key="test-key")
+    def gone(cfg, messages, **kw):
+        raise llm.LLMError("that model name was not found")
+    monkeypatch.setattr(llm, "_call", gone)
+    assert "Find working models" in client.post("/import/groq-test", data={}).get_data(as_text=True)
+
+
+# ---- a busy database never breaks a page; internals are not shown ----
+
+def test_busy_database_does_not_break_pages(client, app, loaded, monkeypatch):
+    import sqlite3
+    _save(app, groq_key="test-key", groq_on=True, groq_research=True)
+    monkeypatch.setattr(llm, "_call", _verdict_all(1, "Fits the price."))
+    def locked(con):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(llm, "_ensure", locked)
+    for path in ("/quick", "/quick?sport=bb", "/build?picks=2"):
+        r = client.get(path)
+        assert r.status_code == 200, path
+    html = client.get("/quick?days=3").get_data(as_text=True)
+    assert "could not be decided by the AI" in html and '<article class="pick' not in html
+
+
+def test_log_failures_do_not_hide_the_verdicts(client, app, loaded, monkeypatch):
+    import sqlite3
+    _save(app, groq_key="test-key", groq_on=True, groq_research=False)
+    monkeypatch.setattr(llm, "_call", _verdict_all(1, "Fits the price."))
+    def locked(*a, **k):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(llm, "_log", locked)
+    html = client.get("/quick?days=3").get_data(as_text=True)
+    assert "Fits the price" in html
+
+
+def test_research_never_holds_a_write_open_while_waiting(client, app, loaded, monkeypatch):
+    """Each saved web note is committed at once, so another connection can write while later answers are awaited."""
+    _save(app, groq_key="test-key", groq_on=True, groq_research=True)
+    seen = {}
+    def fake(cfg, messages, **kw):
+        if kw.get("model") == cfg["research_model"]:
+            seen["calls"] = seen.get("calls", 0) + 1
+            return '{"notes": [{"type": "form", "text": "Won last three.", "source": "bbc.com"}]}'
+        return _verdict_all(1, "ok")(cfg, messages, **kw)
+    monkeypatch.setattr(llm, "_call", fake)
+    client.get("/quick?days=3")
+    other = connect(app.config["DB_PATH"])
+    other.execute("INSERT INTO activity(ts, kind, title, state) VALUES(1, 'x', 'y', 'done')")    # would fail if a write were left open
+    other.commit()
+
+
+def test_internal_workflow_bar_is_gone(client, loaded):
+    for path in ("/", "/quick", "/import/", "/results/"):
+        html = client.get(path).get_data(as_text=True)
+        assert 'class="quant-pipeline"' not in html and "q = 1 / d" not in html and 'sidebar-badge' not in html
+
+
+# ---- Groq free limit: rest, do not keep knocking ----
+
+def _limit_error(wait):
+    import urllib.error
+    return urllib.error.HTTPError("u", 429, "slow down", {"retry-after": str(wait)}, None)
+
+
+def test_free_limit_pauses_groq_and_later_calls_skip(client, app, loaded, monkeypatch):
+    import urllib.request
+    from app import store
+    _save(app, groq_key="test-key", groq_on=True, groq_research=False)
+    calls = []
+    def refuse(req, timeout=0):
+        calls.append(1)
+        raise _limit_error(120)
+    monkeypatch.setattr(urllib.request, "urlopen", refuse)
+    con = connect(app.config["DB_PATH"])
+    games = [{"id": "g1", "match": "A v B", "tournament": "T", "kickoff": "x", "basis": "b",
+              "options": [{"say": "A to win", "odds": 2.0, "chance": 0.5}]}]
+    out, note = llm.judge(con, games, "safe")
+    assert out == {} and "free limit is used up until" in note
+    assert llm.paused_until(con) > 0
+    n = len(calls)
+    out, note = llm.judge(con, games, "safe")          # no second request while resting
+    assert len(calls) == n and "used up until" in note
+    st = client.get("/activity").get_json()["groq"]
+    assert st["paused_until"]
+    assert store.settings(con).get("groq_pause_until")
+
+
+def test_background_review_skips_while_resting(client, app, loaded, monkeypatch):
+    from app import store
+    import time
+    _save(app, groq_key="test-key", groq_on=True, groq_research=False, groq_pause_until=time.time() + 600)
+    monkeypatch.setattr(llm, "_call", lambda *a, **k: (_ for _ in ()).throw(AssertionError("should not call")))
+    client.post("/review/start")
+    assert client.get("/activity").get_json()["items"] == []
+
+
+def test_wait_time_formats():
+    assert llm._seconds("7m12.5s") == 432.5 and llm._seconds("1.2s") == 1.2
+    assert llm._seconds("350ms") == 0.35 and llm._seconds("30") == 30.0 and llm._seconds("") is None
+
+
+def test_batches_are_small():
+    assert llm.BATCH <= 5
+
+
+# ---- stats that were lined up but never arrived are named ----
+
+def test_skipped_stats_are_named_in_summary_and_panel(client, app, loaded):
+    from app.routes import bridge
+    from app.routes.bridge import key
+    con = connect(app.config["DB_PATH"])
+    j = bridge.make_job(con, "Fetch leagues", [{"url": "https://www.sportybet.com/x"}])
+    j["received"] = 2
+    j["sr_queued"] = ["https://lmt.fn.sportradar.com/a", "https://lmt.fn.sportradar.com/b"]
+    bridge._save(con, j)
+    r = client.post(f"/bridge/done?job={j['id']}&k={key(con)}", headers={"Origin": "https://www.sportybet.com"})
+    assert "Team stats were NOT fetched" in r.get_json()["summary"]
+    job = client.get("/activity").get_json()["job"]
+    assert job["stats_note"] and "chart icon" in job["stats_note"]
+    assert client.get("/bridge/job?v=9&k=" + key(con), headers={"Origin": "https://www.sportybet.com"}).get_json()["requests"] == []   # no pass yet, nothing to run
+
+
+def test_arrived_stats_give_no_warning(client, app, loaded):
+    from app.routes import bridge
+    from app.routes.bridge import key
+    con = connect(app.config["DB_PATH"])
+    j = bridge.make_job(con, "Fetch leagues", [{"url": "https://www.sportybet.com/x"}])
+    j["received"] = 2
+    j["sr_queued"] = ["https://lmt.fn.sportradar.com/a"]
+    j["sr_received"] = 1
+    bridge._save(con, j)
+    r = client.post(f"/bridge/done?job={j['id']}&k={key(con)}", headers={"Origin": "https://www.sportybet.com"})
+    assert "NOT fetched" not in r.get_json()["summary"]
+
+
+def test_skipped_stats_are_fetched_when_a_pass_shows_up(client, app, loaded):
+    from app.routes import bridge
+    from app.routes.bridge import key, GISMO_BASE
+    con = connect(app.config["DB_PATH"])
+    urls = [f"{GISMO_BASE}/stats_team_lastx/{n}" for n in (11, 22)]
+    j = bridge.make_job(con, "Fetch leagues", [{"url": "https://www.sportybet.com/x"}])
+    j["received"] = 2
+    j["sr_queued"] = urls
+    bridge._save(con, j)
+    client.post(f"/bridge/done?job={j['id']}&k={key(con)}", headers={"Origin": "https://www.sportybet.com"})
+    far = 4102444800                                   # a pass that is valid
+    r = client.get(f"/bridge/job?v=9&k={key(con)}&srt=exp={far}~hmac=abc", headers={"Origin": "https://www.sportybet.com"}).get_json()
+    assert [q["url"] for q in r["requests"]] == urls and all(q["sr_gismo"] for q in r["requests"])
+    r = client.get(f"/bridge/job?v=9&k={key(con)}&srt=exp={far}~hmac=abc", headers={"Origin": "https://www.sportybet.com"}).get_json()
+    assert r["requests"] == []                          # used once
+
+
+def test_panel_reports_the_stats_pass(client, app, loaded):
+    from app.routes import bridge
+    from app.routes.bridge import key
+    con = connect(app.config["DB_PATH"])
+    assert client.get("/activity").get_json()["stats_pass"] is None
+    far = 4102444800
+    client.get(f"/bridge/job?v=9&k={key(con)}&srt=exp={far}~hmac=abc", headers={"Origin": "https://www.sportybet.com"})
+    assert client.get("/activity").get_json()["stats_pass"] == far
+    assert 'id="act-pass"' in client.get("/").get_data(as_text=True)
+
+
+def test_league_games_queue_their_stats_when_a_pass_is_saved(client, app, loaded):
+    """With a pass saved, the button is handed the pass with its job, so queued stats are fetched in the same trip."""
+    from app.routes import bridge
+    from app.routes.bridge import key
+    con = connect(app.config["DB_PATH"])
+    far = 4102444800
+    bridge._save_sr_token(con, f"exp={far}~hmac=abc")
+    bridge.make_job(con, "League games", [{"url": "https://www.sportybet.com/x"}])
+    r = client.get(f"/bridge/job?v=9&k={key(con)}", headers={"Origin": "https://www.sportybet.com"}).get_json()
+    assert r["sr_token"] == f"exp={far}~hmac=abc" and r["requests"]
+
+
+def test_unused_response_types_are_not_counted_as_unreadable(client, app, loaded):
+    from app.routes import bridge
+    from app.routes.bridge import key
+    con = connect(app.config["DB_PATH"])
+    j = bridge.make_job(con, "Fetch leagues", [{"url": "https://www.sportybet.com/x"}])
+    k = key(con)
+    r = client.post(f"/bridge/import?job={j['id']}&k={k}", data='{"bizCode": 10000, "data": {"foo": 1}}',
+                    headers={"Origin": "https://www.sportybet.com"})
+    got = client.get(f"/bridge/status?job={j['id']}&k={k}", headers={"Origin": "https://www.sportybet.com"}).get_json()
+    assert not any("isn't a response type" in str(m) for m in got.get("msgs", []))
+
+
+# ---- games wait for their stats ----
+
+@pytest.mark.stats_required
+def test_games_without_stats_wait_and_are_not_reviewed(client, app, loaded, monkeypatch):
+    _save(app, groq_key="test-key", groq_on=True, groq_research=False)
+    asked = []
+    monkeypatch.setattr(llm, "_call", lambda cfg, messages, **kw: asked.append(1) or "{}")
+    html = client.get("/quick?days=3").get_data(as_text=True)
+    assert "Waiting for stats" in html and "Statistics tab" in html
+    assert not asked                                    # Groq was not asked about games that have no stats yet
+    assert '<article class="pick' not in html
+
+
+def test_switch_off_lets_prices_only_games_through(client, app, loaded):
+    html = client.get("/quick?days=3").get_data(as_text=True)    # the test suite default allows them
+    assert "Waiting for stats" not in html
+
+
+def test_settings_switch_saves(client, app):
+    from app import store
+    client.post("/import/need-stats", data={"need": "1"})
+    assert store.settings(connect(app.config["DB_PATH"])).get("stats_first") is True
+    html = client.post("/import/need-stats", data={}).get_data(as_text=True)
+    assert store.settings(connect(app.config["DB_PATH"])).get("stats_first") is False
+    assert "judged on prices alone" in html
+
+
+@pytest.mark.stats_required
+def test_games_with_stats_are_reviewed_as_before(client, app, loaded, monkeypatch):
+    from app.analysis import reasoning
+    real = reasoning.reason_match
+    def with_stats(*a, **k):
+        mr = real(*a, **k)
+        for r in mr["by_label"].values():
+            r["basis"] = "prices and stats"
+        return mr
+    monkeypatch.setattr(reasoning, "reason_match", with_stats)
+    _save(app, groq_key="test-key", groq_on=True, groq_research=False)
+    monkeypatch.setattr(llm, "_call", _verdict_all(1, "Fits the price and the stats."))
+    html = client.get("/quick?days=3").get_data(as_text=True)
+    assert 'class="pick' in html and "Fits the price and the stats" in html
+
+
+# ---- one button to get the stats of every upcoming game ----
+
+def test_stats_queue_builds_one_job_for_all_games(client, app, loaded):
+    from app.routes.bridge import GISMO_BASE, key
+    con = connect(app.config["DB_PATH"])
+    r = client.post("/bridge/stats-queue", data={"sport": "fb", "days": "all"}, headers={"Origin": "http://localhost"})
+    body = r.get_json()
+    assert r.status_code == 200, body
+    assert body["n"] >= 1 and body["notes"] and "opens the stats by itself" in body["notes"][0]     # no pass yet, so it says so
+    far = 4102444800
+    j = client.get(f"/bridge/job?v=9&k={key(con)}&srt=exp={far}~hmac=abc", headers={"Origin": "https://www.sportybet.com"}).get_json()
+    assert j["requests"] and all(q["sr_gismo"] and q["url"].startswith(GISMO_BASE) for q in j["requests"])
+    st = client.get(f"/bridge/status?job={j['id']}").get_json()
+    assert st["sr_total"] == 0 and st["total"] == len(j["requests"])            # shown as one stats job, not 0 of N items
+
+
+# ---- stats before decisions, on every page that shows picks ----
+
+# ---- no second odds offered; unreviewed games are retried ----
+
 def test_today_never_offers_a_second_set_of_odds(client, app, loaded):
     html = client.get("/quick?days=3").get_data(as_text=True)
     assert "on this game:" not in html and 'class="small muted alt"' not in html
