@@ -10,7 +10,7 @@ from . import settle, target
 DAYS = 30
 KEY = "rollover"
 LEAST = 1.10                    # no slip pays less than this
-CUT, STEP = 0.96, 1.18          # what comes back of 1 on a pick of about these odds; used for the table before the real slips are known
+CUT, STEP = 0.985, 1.08          # what comes back of 1 on a pick of about these odds; used for the table before the real slips are known
 
 
 def load(con):
@@ -38,7 +38,7 @@ def picks(step):
 
 
 def chance(odds):
-    """About how often a slip of these total odds wins, when every pick in it costs about 4 per 100."""
+    """About how often a slip of these total odds wins, when every pick in it costs about 1.5 per 100."""
     return min(0.99, CUT ** max(1.0, math.log(odds) / math.log(STEP)) / odds)
 
 
@@ -69,24 +69,45 @@ def need(p):
     return p.get("odds") or 1.2
 
 
-SURE, LITTLE, OVER = 0.80, 0.97, 1.12        # every pick of a slip wins 8 times in 10; the slip may end this much under, and about this much over, the odds of the day
+SURE, LITTLE, OVER = (0.90, 0.80, 0.0), 0.97, 1.12        # every pick of a slip wins 9 times in 10; the slip may end this much under, and about this much over, the odds of the day
+LOWEST = 1.02                                             # a pick that wins 9 times in 10 pays 1.11 at most, so the 1.10 of the other pages would leave none
 
 
 def build(pool, odds, full=False):
-    """(picks, strong?): a slip of two or more games whose picks all win at least 8 times in 10, as close to the odds of the day as the likeliest way allows (Eddie,
-    1 Jan 2027: several games with a high chance, not one game). full: the last day to a target, when a little under is not enough. When there are too few strong
-    picks: two or more games with the best bets there are, and only then one game."""
+    """(picks, strong?): a slip of two or more games, football and basketball mixed, whose picks all win at least 9 times in 10 (Eddie, 1 Jan 2027), as close to
+    the odds of the day as the likeliest way allows, with as many games as that takes. full: the last day to a target, when a little under is not enough. When
+    there are too few such picks: 8 times in 10, then the best bets there are, and only then one game."""
     low = max(LEAST, odds if full else odds * LITTLE)
-    near = lambda got: got and math.prod(c["odds"] for c in got) <= max(odds, LEAST) * OVER
-    strong = [g for g in ([c for c in g if c["prob"] >= SURE] for g in pool) if g]
-    got = target.best_with_min_legs(strong, low, 2)
-    if near(got):
-        return got, True
-    got = target.best_with_min_legs(pool, low, 2)
-    if near(got):
-        return got, False
-    got = target.best_for_odds(pool, low)
-    return got or [], bool(got) and all(c["prob"] >= SURE for c in got)
+    for least in SURE:
+        part = [g for g in ([c for c in g if c["prob"] >= least] for g in pool) if g]
+        got = target.best_for_odds(part, low)
+        if got and len(got) < 2:
+            got = target.best_with_min_legs(part, low, 2)
+        if got and math.prod(c["odds"] for c in got) <= max(odds, LEAST) * OVER:
+            return got, least == SURE[0]
+    return target.best_for_odds(pool, low) or [], False
+
+
+def track(p):
+    """The plan beside what happened: [{day, plan, have, odds, status, picks}], have is all the money after that day, None while it is not decided."""
+    day, have, out = p.get("odds") or (p["target"] / p["amount"]) ** (1 / p["days"]) if p.get("odds") or p.get("target") else None, p["amount"], []
+    for n in range(1, p["days"] + 1):
+        s = p["steps"][n - 1] if n <= len(p["steps"]) else None
+        over = s and s["status"] != "open"
+        if over:
+            won = 0.0 if s["status"] == "lost" else math.prod(c["odds"] for c in picks(s) if c.get("status", s["status"]) == "won")
+            have += s["stake"] * (won - 1)
+        out.append({"day": n, "plan": p["amount"] * day ** n if day else None, "have": round(have, 2) if over else None, "odds": s["odds"] if s else None,
+                    "status": s["status"] if s else None, "picks": picks(s) if s else []})
+    return out
+
+
+def record(d):
+    """All the plans so far: slips decided and won, how many should have won by their own chance, and how the plans ended. None before the first result."""
+    steps = [s for p in d["plans"] for s in p["steps"] if s["status"] in ("won", "lost")]
+    ends = [p["state"] for p in d["plans"] if p["steps"]]
+    return {"slips": len(steps), "won": sum(s["status"] == "won" for s in steps), "due": sum(s["prob"] for s in steps), "lost_plans": ends.count("lost"),
+            "done": ends.count("finished"), "stopped": ends.count("stopped")} if steps else None
 
 
 def schedule(p):

@@ -3,12 +3,18 @@
 {% block title %}Rollover · CodeMatch{% endblock %}
 {% macro money(v) %}{{ '{:,.2f}'.format(v) }}{% endmacro %}
 {% macro often(c) %}{{ c|pct if c >= 0.1 else c|one_in }}{% endmacro %}
+{% macro follow(p) %}{% set rows = track(p) %}{% set done = rows|selectattr('have', 'ne', none)|list %}
+<h2>{{ 'How the plan is going' if p.state in ('ready', 'playing', 'won') else 'How that plan went' }}</h2>
+{% if done and done[-1].plan and p.state != 'lost' %}{% set gap = done[-1].have - done[-1].plan %}<p>After day {{ done[-1].day }} you have <b>{{ money(done[-1].have) }}</b>. The plan said {{ money(done[-1].plan) }}, so you are {% if gap|abs < 0.01 %}right on it{% else %}{{ money(gap|abs) }} {{ 'ahead' if gap > 0 else 'behind' }}{% endif %}.</p>{% endif %}
+<div class="scroll"><table class="plain"><tr><th>Day<th class="num">Plan<th class="num">You have<th class="num">Odds played<th>Result</tr>
+{% for r in rows %}<tr><td>{{ r.day }}<td class="num">{{ money(r.plan) if r.plan else '' }}<td class="num">{% if r.have is not none %}<b>{{ money(r.have) }}</b>{% endif %}<td class="num">{{ '%.2f'|format(r.odds) if r.odds else '' }}<td>{% if r.status %}{{ {'won': 'Won', 'lost': 'Lost', 'void': 'Stake back', 'open': 'Waiting for results'}[r.status] }}{% if r.status != 'open' %} <details><summary class="small">{{ r.picks|length }} pick{{ 's' if r.picks|length != 1 }}</summary>{% for c in r.picks %}<div class="small">{{ {'won': 'Won', 'lost': 'Lost', 'void': 'Stake back'}.get(c.status, 'Open') }}: {{ c.match }}, {{ c.say }}</div>{% endfor %}</details>{% endif %}{% endif %}</tr>{% endfor %}</table></div>{% endmacro %}
 {% block body %}
 <h1>Rollover</h1>
 <p class="muted">You set the plan. Each day the system and the AI bring the slip for it, and what you win goes on the next day. One lost slip, on any day, ends it with nothing.</p>
 {% if wrong %}<p class="msg err" role="alert">{{ wrong }}</p>{% endif %}
 {% if not p %}
 {% if last %}<p class="msg {{ 'err' if last.state == 'lost' else 'good' }}" role="status"><b>Your last {{ 'practice ' if last.practice }}plan is over.</b> {% if last.state == 'lost' %}It lost on day {{ last.steps|length }}{% if last.kept %}. You had kept {{ money(last.kept) }}{% endif %}.{% else %}You ended with {{ money(last.pot + last.kept) }} from {{ money(last.amount) }}{% if last.target and last.pot + last.kept >= last.target - 0.01 %}, so you reached your target{% endif %}.{% endif %}</p>{% endif %}
+{% if last and last.steps %}{{ follow(last) }}<h2>A new plan</h2>{% endif %}
 <form method="get" class="card goal parlay" id="roll-form">
   <label>Amount to start with <input name="amount" type="number" min="0.1" step="0.01" value="{{ '%g'|format(form.amount) if form.amount else '' }}" placeholder="50" required></label>
   <label>I want to <select name="how" id="roll-how"><option value="target">Reach an amount</option><option value="odds"{{ ' selected' if form.how == 'odds' }}>Play the same odds every day</option></select></label>
@@ -21,7 +27,7 @@
 <h2>Choose your plan</h2>
 <div class="scroll"><table class="plain ways-table"><tr><th>Days<th class="num">Odds a day<th class="num">You end with<th class="num">Chance of getting there<th class="num">Comes back per 100<th></tr>
 {% for w in ways %}<tr{{ ' class=best' if best and w.days == best.days }}><td>{{ w.days }}{% if best and w.days == best.days %} <b class="tag">Likeliest</b>{% endif %}<td class="num">{{ '%.2f'|format(w.odds) }}<td class="num">{{ money(w.end) }}<td class="num"><b>{{ often(w.chance) }}</b><td class="num">{{ '%.0f'|format(w.back) }}<td><form method="post"><input type="hidden" name="amount" value="{{ form.amount }}"><input type="hidden" name="how" value="{{ form.how }}"><input type="hidden" name="target" value="{{ form.target or '' }}"><input type="hidden" name="odds" value="{{ form.odds or '' }}"><input type="hidden" name="d1" value="{{ w.days }}">{% if practised %}<button class="small" name="do" value="start">Start</button> <button class="secondary small" name="practice" value="1" formaction="?" onclick="this.form.append(Object.assign(document.createElement('input'), {type: 'hidden', name: 'do', value: 'start'}))">Practice</button>{% else %}<button class="small" name="do" value="start">Practice</button>{% endif %}</form></tr>{% endfor %}</table></div>
-<p class="small muted">The chances are estimates with picks that cost about 4 per 100. The real chance stands on each day's slip.{% if not practised %} Your first plan is practice with pretend money, so you see how it goes.{% endif %} Only use an amount you can lose completely.</p>
+<p class="small muted">The chances are estimates with picks that win 9 times in 10 or more. The real chance stands on each day's slip.{% if not practised %} Your first plan is practice with pretend money, so you see how it goes.{% endif %} Only use an amount you can lose completely.</p>
 {% endif %}
 <script>
 (function () { const h = document.getElementById("roll-how"); if (!h) return; const set = () => document.querySelectorAll("#roll-form [data-how]").forEach(l => { l.hidden = l.dataset.how !== h.value; }); h.addEventListener("change", set); set(); })();
@@ -38,7 +44,7 @@
 {% elif p.state == 'playing' %}
 <section class="card"><h3>Day {{ p.steps|length }}: total odds {{ '%.2f'|format(step.odds) }}</h3>
   <ul class="plain day-list">{% for c in picks(step) %}<li class="{{ c.status }}"><b class="res">{{ {'won': 'Won', 'lost': 'Lost', 'void': 'Stake back'}.get(c.status, 'Open') }}</b><span class="what">{{ c.match }} <small class="muted">{{ c.start_ms|kickoff }}</small><br>{{ c.say }} <small class="muted">{{ '%.2f'|format(c.odds) }}, wins {{ c.prob|pct }}</small>
-    {% if c.needs_you and c.status not in ('won', 'lost', 'void') %}<form method="post" class="actions"><input type="hidden" name="pick" value="{{ loop.index0 }}"><span class="small">The score alone can't settle this one. How did it end?</span> <button class="secondary small" name="do" value="won">Won</button> <button class="secondary small" name="do" value="lost">Lost</button></form>{% endif %}</span></li>{% endfor %}</ul>
+    {% if c.needs_you and (c.start_ms or 0) < ended and c.status not in ('won', 'lost', 'void') %}<form method="post" class="actions"><input type="hidden" name="pick" value="{{ loop.index0 }}"><span class="small">The score alone can't settle this one. How did it end?</span> <button class="secondary small" name="do" value="won">Won</button> <button class="secondary small" name="do" value="lost">Lost</button></form>{% endif %}</span></li>{% endfor %}</ul>
   {% if score %}<div class="fetch"><button type="button" data-cm-job='{{ score.requests|tojson }}' data-label="Final scores">Get the final scores</button> <span class="cm-status muted small" aria-live="polite"></span></div>
   {% else %}<p class="small muted">Come back after the games.</p>{% endif %}
   {% if not p.practice %}<form method="post" class="picker" onsubmit="return false">{% for c in picks(step) %}<input type="checkbox" name="sel" value='{{ c.sel|tojson }}'{{ m.pick_data(c.odds, c.prob, c.event_id) }} checked hidden>{% endfor %}
@@ -47,17 +53,14 @@
 <section class="card" id="today"><h3>Day {{ p.steps|length + 1 }}{% if slip %}, {{ slip.when }}{% endif %}</h3>
   {% if slip %}<p class="big">Total odds <b>{{ '%.2f'|format(slip.odds) }}</b> from {{ slip.n }} pick{{ 's' if slip.n != 1 }}. Wins <b>{{ slip.prob|pct }}</b> of the time.</p>
   <ul class="plain day-list">{% for c in slip.picks %}<li><b class="res">{{ '%.2f'|format(c.odds) }}</b><span class="what">{{ c.match }} <small class="muted">{{ c.start_ms|kickoff }}</small><br>{{ c.say }} <small class="muted">wins {{ c.prob|pct }}</small><br><small class="muted">{% if c.ok %}Approved by the AI{{ ': ' ~ c.why if c.why }}{% else %}Not reviewed by the AI{% endif %}</small></span></li>{% endfor %}</ul>
-  {% if not slip.strong %}<p class="small warn"><b>Not enough strong picks that day.</b> This is the likeliest slip without them. Fetch more leagues for a better one, or wait a day.</p>{% endif %}
+  {% if not slip.strong %}<p class="small warn"><b>Too few picks that win 9 times in 10.</b> This is the likeliest slip there is. Fetch more leagues for a better one, or wait a day.</p>{% endif %}
   {% if slip.note %}<p class="small muted">{{ slip.note }}</p>{% endif %}
   <p class="small muted">If it wins you have {{ money(p.pot * slip.odds + p.kept) }}. If it loses, {{ money(p.pot) }} is gone.</p>
   <form method="post" class="actions"><input type="hidden" name="slip" value="{{ slip.id }}"><button name="do" value="take">Take this slip</button> <button class="link" name="do" value="end">End the plan here</button></form>
-  {% else %}<p>{{ why }}</p><form method="post" class="actions"><button class="link" name="do" value="end">End the plan here</button></form>{% endif %}</section>
+  {% else %}<p>{% if wait %}The games are chosen on {{ wait }}. Open this page that day, after you got its leagues on Value Singles.{% else %}{{ why }}{% endif %}</p><form method="post" class="actions"><button class="link" name="do" value="end">End the plan here</button></form>{% endif %}</section>
 {% endif %}
-{% if rest %}<h2>The days to come</h2>
-<div class="scroll"><table class="plain"><tr><th>Day<th class="num">Odds needed<th class="num">Stake<th class="num">You would have<th class="num">Chance of getting there</tr>
-{% for r in rest %}<tr><td>{{ r.day }}<td class="num">{{ '%.2f'|format(r.odds) }}<td class="num">{{ money(r.stake) }}<td class="num">{{ money(r.have) }}<td class="num">{{ often(r.chance) }}</tr>{% endfor %}</table></div>
-<p class="small muted">The games are chosen day by day, when their odds are out. After each win the odds still needed are worked out again.</p>{% endif %}
-{% set over = p.steps[:-1] if p.state == 'playing' else p.steps %}{% if over %}<h2>The days so far</h2><ul class="plain day-list">{% for s in over %}<li class="{{ s.status }}"><b class="res">{{ {'won': 'Won', 'lost': 'Lost', 'void': 'Stake back', 'open': 'Open'}[s.status] }}</b><span class="what">Day {{ loop.index }}: {{ money(s.stake) }} at {{ '%.2f'|format(s.odds) }}<br><small class="muted">{% for c in picks(s) %}{{ c.match }}: {{ c.say }}{{ '; ' if not loop.last }}{% endfor %}</small></span></li>{% endfor %}</ul>{% endif %}
+{{ follow(p) }}
 {% endif %}
+{% if record %}<p class="small muted">All plans so far, practice too: {{ record.won }} of {{ record.slips }} slips won, and by their chances about {{ '%.1f'|format(record.due) }} should have. Plans that reached the end: {{ record.done }}, stopped by you: {{ record.stopped }}, lost: {{ record.lost_plans }}.</p>{% endif %}
 <style>.floating-dock { display: none !important; } #roll-form [hidden] { display: none; } .days { display: flex; gap: 8px; align-items: center; } .days input { min-width: 0; } .ways-table form { margin: 0; display: flex; gap: 6px; } .ways-table tr.best td { background: var(--paper-2, transparent); }</style>
 {% endblock %}

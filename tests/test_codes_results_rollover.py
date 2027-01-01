@@ -209,13 +209,13 @@ def test_a_target_and_days_become_odds_a_day(client):
         assert said in client.get(f"/rollover/?{q}").get_data(as_text=True)
 
 
-def test_every_day_brings_a_slip_for_the_odds_of_the_plan(client, con, arsenal):
+def test_every_day_brings_a_slip_for_the_odds_of_the_plan(client, con, arsenal, monkeypatch):
     _today(con, arsenal)
     client.post("/rollover/", data={"do": "start", "amount": "50", "how": "odds", "odds": "1.5", "d1": "4"})
     p = rollover.load(con)["plans"][0]
     assert p["practice"] and (p["days"], p["odds"], p["target"]) == (4, 1.5, None)
     html = client.get("/rollover/").get_data(as_text=True)
-    assert "The days to come" in html and "Not reviewed by the AI" in html
+    assert "How the plan is going" in html and "Not reviewed by the AI" in html
     slip = re.search(r'name="slip" value="([^"]+)"', html).group(1)
     client.post("/rollover/", data={"do": "take", "slip": "something else"})
     assert not rollover.load(con)["plans"][0]["steps"]
@@ -224,7 +224,7 @@ def test_every_day_brings_a_slip_for_the_odds_of_the_plan(client, con, arsenal):
     d = rollover.load(con)
     p = d["plans"][0]
     s = p["steps"][0]
-    assert p["state"] == "playing" and len(p["steps"]) == 1 and 1.5 * .96 <= s["odds"] <= 1.5 * 1.12 and len(s["picks"]) >= 2 and all(c["prob"] >= .8 for c in s["picks"]) and len({c["event_id"] for c in s["picks"]}) == len(s["picks"])
+    assert p["state"] == "playing" and len(p["steps"]) == 1 and 1.5 * .96 <= s["odds"] <= 1.5 * 1.12 and len(s["picks"]) >= 2 and all(c["prob"] >= .9 for c in s["picks"]) and len({c["event_id"] for c in s["picks"]}) == len(s["picks"])
     assert "do not place these bets" in client.get("/rollover/").get_data(as_text=True)
     for c in s["picks"]:
         c["status"] = "won"
@@ -236,13 +236,27 @@ def test_every_day_brings_a_slip_for_the_odds_of_the_plan(client, con, arsenal):
     from app.routes import rollover as page
     p = rollover.load(con)["plans"][0]
     assert page._window(p)[0] > max(c["start_ms"] for c in s["picks"])                         # one slip a day: the next one is for another day
+    monkeypatch.setattr(page, "slip_of_the_day", lambda *a: 1 / 0)                            # and its games are not looked for before that day
+    html = client.get("/rollover/").get_data(as_text=True)
+    assert "The games are chosen on" in html and "Take this slip" not in html and "1 of 1 slips won" in html and f"After day 1 you have <b>{50 * s['odds']:.2f}</b>. The plan said 75.00" in html
+
+
+def test_the_plan_is_followed_day_by_day():
+    step = lambda stake, odds, status: {"stake": stake, "odds": odds, "prob": .6, "status": status, "picks": [{"odds": odds, "status": status}]}
+    p = {"amount": 100, "odds": 1.5, "days": 4, "kept": 0, "state": "lost", "steps": [step(100, 1.6, "won"), step(80, 1.5, "won"), step(120, 1.5, "lost")]}      # half kept after day 1
+    rows = rollover.track(p)
+    assert [r["have"] for r in rows] == [160, 200, 80, None] and [round(r["plan"], 2) for r in rows] == [150, 225, 337.5, 506.25]
+    r = rollover.record({"plans": [p]})
+    assert (r["slips"], r["won"], round(r["due"], 1), r["lost_plans"]) == (3, 2, 1.8, 1) and rollover.record({"plans": []}) is None
 
 
 def test_a_slip_has_several_strong_games_near_the_odds_of_the_day():
     c = lambda i, odds, prob: {"event_id": f"g{i}", "odds": odds, "prob": prob}
-    pool = [[c(i, 1.5, .655), c(i, 1.15, .845)] for i in range(6)]
+    pool = [[c(i, 1.5, .655), c(i, 1.15, .845), c(i, 1.07, .915)] for i in range(9)]
     got, strong = rollover.build(pool, 1.5)
-    assert strong and len(got) == 3 and len({x["event_id"] for x in got}) == 3 and all(x["prob"] >= .8 for x in got)         # never the one game at 1.50
+    assert strong and len(got) == 6 and len({x["event_id"] for x in got}) == 6 and all(x["prob"] >= .9 for x in got)
+    got, strong = rollover.build(pool[:4], 1.5)
+    assert not strong and len(got) >= 3 and all(x["prob"] >= .8 for x in got)                                                # too few games for that: 8 in 10, and the page says so
     near = [[c(i, 1.14, .85)] for i in range(6)]
     assert len(rollover.build(near, 1.5)[0]) == 3 and len(rollover.build(near, 1.5, full=True)[0]) == 4                      # 1.48 is near enough, but not on the last day to a target
     got, strong = rollover.build([[c(1, 1.5, .655)], [c(2, 1.3, .74)]], 1.5)
