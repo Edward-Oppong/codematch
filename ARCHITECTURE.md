@@ -394,4 +394,6 @@ of picks and how fetched codes ended.
 10. `slips.suggested` puts the ten best on top, `slips.best_of_all` makes one slip from picks that stand in several codes, and `/slips/review` puts weak picks to the AI
 three at a time, each pick once, at most LOOKS in six hours. Only games that two or more codes share are fetched; `/slips/prepare` brings the rest of one code.
 
-`analysis/rollover.py`: at most 7 picks in a row, the first plan is practice, one open pick at a time, stop is the first choice after a win, a loss ends it.
+`analysis/rollover.py`: a start amount and either a target with 1 to 30 days or the total odds of every day. `options` shows each number of days with its chance, `need`
+works out the odds of the next day again after every win, and `routes/rollover.slip_of_the_day` finds that slip and has the AI check it. One slip a day, the first plan is
+practice, stop is the first choice after a win, a loss ends it.

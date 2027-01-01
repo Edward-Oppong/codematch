@@ -179,34 +179,89 @@ def test_only_shared_games_that_are_not_fresh_are_fetched(client, con, hub, arse
 
 
 # ---- Rollover ----
-def test_the_first_plan_is_practice_and_a_loss_ends_it(client, con, arsenal):
-    for i in (1, 2):
-        importer.import_text(con, json.dumps({"bizCode": 10000, "data": {**future(arsenal, 5 + i), "eventId": f"sr:match:{i}", "homeTeamName": f"H{i}", "awayTeamName": f"A{i}"}}))
-    html = client.get("/rollover/").get_data(as_text=True)
-    assert "Start a practice plan" in html and "Chance of getting there" in html and '<option>7</option>' in html and "<option>8" not in html
-    client.post("/rollover/", data={"do": "start", "amount": "50", "days": "30"})
+def _put(con, arsenal, ids, hours):
+    for i in ids:
+        importer.import_text(con, json.dumps({"bizCode": 10000, "data": {**future(arsenal, hours), "eventId": f"sr:match:{i}", "homeTeamName": f"H{i}", "awayTeamName": f"A{i}"}}))
+
+
+def _today(con, arsenal, n=6):
+    """Games on the day the next slip looks at, whatever the time of the test."""
+    from app.routes import now_ms
+    from app.routes import rollover as page
+    start, end = page._window({"steps": []})
+    _put(con, arsenal, range(1, n + 1), 30)
+    con.execute("UPDATE events SET start_ms=?", ((start + end) // 2,))
+    con.execute("UPDATE picks SET start_ms=?", ((start + end) // 2,)) if "start_ms" in [r["name"] for r in con.execute("PRAGMA table_info(picks)")] else None
+    con.commit()
+    return now_ms()
+
+
+def test_a_target_and_days_become_odds_a_day(client):
+    ways = rollover.options(50, 3, 6, target=200)
+    assert [w["days"] for w in ways] == [3, 4, 5, 6] and round(ways[0]["odds"], 2) == 1.59 and all(abs(w["end"] - 200) < .01 for w in ways)
+    same = rollover.options(50, 5, 5, odds=1.5)[0]
+    assert round(same["end"]) == 380 and same["chance"] < 1 / 1.5 ** 5 and same["back"] < 100
+    assert not rollover.options(50, 10, 20, target=60)                                       # under 1.10 a day: fewer days are enough
+    html = client.get("/rollover/?amount=50&how=target&target=200&d1=3&d2=6").get_data(as_text=True)
+    assert "Choose your plan" in html and html.count('value="start">Practice') == 4 and "Likeliest" not in html          # all about the same
+    assert "Likeliest" in client.get("/rollover/?amount=50&how=odds&odds=1.5&d1=3&d2=6").get_data(as_text=True)
+    for q, said in (("amount=50&how=target&target=20&d1=3&d2=3", "must be more than"), ("amount=50&how=odds&odds=1.01&d1=3&d2=3", "from 1.10 to 20"), ("amount=50&how=odds&odds=1.5&d1=9&d2=3", "lower number first")):
+        assert said in client.get(f"/rollover/?{q}").get_data(as_text=True)
+
+
+def test_every_day_brings_a_slip_for_the_odds_of_the_plan(client, con, arsenal):
+    _today(con, arsenal)
+    client.post("/rollover/", data={"do": "start", "amount": "50", "how": "odds", "odds": "1.5", "d1": "4"})
     p = rollover.load(con)["plans"][0]
-    assert p["practice"] and p["days"] == 7
+    assert p["practice"] and (p["days"], p["odds"], p["target"]) == (4, 1.5, None)
     html = client.get("/rollover/").get_data(as_text=True)
-    eid = re.search(r'name="event" value="([^"]+)"', html).group(1)
-    client.post("/rollover/", data={"do": "take", "event": eid})
-    client.post("/rollover/", data={"do": "take", "event": eid})                                # a second press changes nothing
+    assert "The days to come" in html and "Not reviewed by the AI" in html
+    slip = re.search(r'name="slip" value="([^"]+)"', html).group(1)
+    client.post("/rollover/", data={"do": "take", "slip": "something else"})
+    assert not rollover.load(con)["plans"][0]["steps"]
+    client.post("/rollover/", data={"do": "take", "slip": slip})
+    client.post("/rollover/", data={"do": "take", "slip": slip})                              # a second press changes nothing
     d = rollover.load(con)
     p = d["plans"][0]
-    assert p["state"] == "playing" and len(p["steps"]) == 1 and 1.15 <= p["steps"][0]["odds"] <= 1.6
-    assert "Do not place these bets" in client.get("/rollover/").get_data(as_text=True)
-    assert rollover.judge(con, p, "won") and p["state"] == "won" and p["pot"] == round(50 * p["steps"][0]["odds"], 2)
-    pot = p["pot"]
-    rollover.go_on(p, "half")
-    assert p["state"] == "ready" and abs(p["kept"] + p["pot"] - pot) < .02
-    rollover.take(p, {k: v for k, v in p["steps"][0].items() if k not in ("stake", "status")})
-    rollover.judge(con, p, "lost")
-    assert p["state"] == "lost" and p["pot"] == 0 and rollover.now(d) is None and rollover.practised(d)
+    s = p["steps"][0]
+    assert p["state"] == "playing" and len(p["steps"]) == 1 and s["odds"] >= 1.5 - .01 and len({c["event_id"] for c in s["picks"]}) == len(s["picks"])
+    assert "do not place these bets" in client.get("/rollover/").get_data(as_text=True)
+    for c in s["picks"]:
+        c["status"] = "won"
+    assert rollover.judge(con, p) and p["state"] == "won" and p["pot"] == round(50 * s["odds"], 2)
     rollover.save(con, d)
     html = client.get("/rollover/").get_data(as_text=True)
-    assert "is over" in html and 'name="practice"' in html and "double" not in html.lower() and "win it back" not in html.lower()
+    assert html.index("Stop and keep it") < html.index("Play everything")
+    client.post("/rollover/", data={"do": "all"})
+    from app.routes import rollover as page
+    p = rollover.load(con)["plans"][0]
+    assert page._window(p)[0] > max(c["start_ms"] for c in s["picks"])                         # one slip a day: the next one is for another day
 
 
-def test_the_table_is_plain_multiplication():
-    t = rollover.table(50, 1.2, .8)
-    assert len(t) == 7 and round(t[4]["have"]) == 124 and round(t[4]["chance"], 2) == .33
+def test_the_ai_checks_the_slip_of_the_day(client, con, arsenal, monkeypatch):
+    _today(con, arsenal)
+    store.save_settings(con, groq_key="k", groq_on=True)
+    monkeypatch.setattr(llm, "_call", lambda c, m, **k: json.dumps({"games": [{"id": g["id"], "choice": 1, "reason": "It fits the game.", "confidence": "medium"} for g in json.loads(m[1]["content"])["games"]]}))
+    client.post("/rollover/", data={"do": "start", "amount": "50", "how": "target", "target": "150", "d1": "3"})
+    html = client.get("/rollover/").get_data(as_text=True)
+    assert "Approved by the AI: It fits the game." in html and "Target: 150.00" in html and "Not reviewed" not in html
+
+
+def test_the_odds_follow_the_target_and_a_loss_ends_it(con):
+    d = {"plans": []}
+    p = rollover.start(d, 100, 3, True, target=400)
+    pick = lambda odds: {"event_id": "sr:match:1", "match": "A v B", "label": "1X2: Home", "odesc": "Home", "odds": odds, "prob": .6, "start_ms": 1, "sport_id": "sr:sport:1", "sel": {"marketId": "1", "outcomeId": "1"}}
+    assert round(rollover.need(p), 2) == 1.59
+    rollover.take(p, [pick(2.0)])
+    rollover.judge(con, p, "won")
+    rollover.go_on(p, "all")
+    assert round(rollover.need(p), 2) == 1.41                                                 # a good day makes the next ones easier
+    rollover.take(p, [pick(2.0)])
+    assert rollover.judge(con, p, "won") and p["state"] == "finished" and p["pot"] == 400       # the target is there a day early
+    assert rollover.now(d) is None and rollover.practised(d)
+    q = rollover.start(d, 100, 3, False, odds=1.5)
+    assert not q["practice"]
+    rollover.take(q, [pick(1.2), {**pick(1.25), "event_id": "sr:match:2"}])
+    assert rollover.judge(con, q, "won") is False and rollover.judge(con, q, "lost", 1) and q["state"] == "lost" and q["pot"] == 0
+    old = {"state": "playing", "pot": 50, "kept": 0, "days": 3, "practice": True, "steps": [{**pick(1.2), "stake": 50, "status": "open"}]}      # a plan saved by v71
+    assert rollover.judge(con, old, "won") and old["pot"] == 60

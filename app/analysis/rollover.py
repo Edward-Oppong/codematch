@@ -1,13 +1,16 @@
-"""Rollover: a small plan where everything won goes on the next pick. At most DAYS steps, practice with pretend money first, one pick a day, no pick no step,
-and after every win the person is asked whether to stop. After a loss it is over, and nothing here ever suggests a bigger amount (Eddie, 31 Dec 2026)."""
+"""Rollover: everything won goes on the next day's slip. The person names a start amount and either a target with a number of days, or the total odds of every
+day. The program works out the odds each day needs, and the slip of the day is found and checked by the AI on that day. The first plan is practice with pretend
+money, a day without a good slip is skipped, stop is the first choice after every win, and a loss ends it: nothing here ever suggests a bigger amount."""
+import math
 import time
 
 from .. import store
 from . import settle
 
-DAYS = 7
+DAYS = 30
 KEY = "rollover"
-TYPICAL = (1.20, 0.80)          # odds and chance used for the table when no pick is known yet
+LEAST = 1.10                    # no slip pays less than this
+CUT, STEP = 0.96, 1.25          # what comes back of 1 on a pick of about these odds; used for the table before the real slips are known
 
 
 def load(con):
@@ -30,42 +33,86 @@ def practised(d):
     return any(p["practice"] and p["state"] in ("lost", "stopped", "finished") and p["steps"] for p in d["plans"])
 
 
-def table(amount, odds=None, prob=None, days=DAYS):
-    odds, prob = odds or TYPICAL[0], prob or TYPICAL[1]
-    return [{"day": n, "have": amount * odds ** n, "chance": prob ** n, "back": 100 * (odds * prob) ** n} for n in range(1, days + 1)]
+def picks(step):
+    return step.get("picks") or [step]                          # a plan of v71 had one pick a day, kept in the step itself
 
 
-def start(d, amount, days, practice):
-    p = {"id": int(time.time() * 1000), "amount": amount, "pot": amount, "kept": 0.0, "days": max(1, min(int(days), DAYS)), "practice": practice or not practised(d), "state": "ready", "steps": []}
+def chance(odds):
+    """About how often a slip of these total odds wins, when every pick in it costs about 4 per 100."""
+    return min(0.99, CUT ** max(1.0, math.log(odds) / math.log(STEP)) / odds)
+
+
+def options(amount, first, last, target=None, odds=None):
+    """One way for every number of days: [{days, odds, end, chance, back}]. Ways that need less than LEAST a day are left out: fewer days are enough."""
+    out = []
+    for n in range(max(1, first), min(last, DAYS) + 1):
+        day = odds or (target / amount) ** (1 / n)
+        if day < LEAST - 1e-9:
+            break
+        p = chance(day) ** n
+        out.append({"days": n, "odds": day, "end": amount * day ** n, "chance": p, "back": 100 * p * day ** n})
+    return out
+
+
+def start(d, amount, days, practice, target=None, odds=None):
+    p = {"id": int(time.time() * 1000), "amount": amount, "pot": amount, "kept": 0.0, "days": max(1, min(int(days), DAYS)), "target": target, "odds": odds,
+         "practice": practice or not practised(d), "state": "ready", "steps": []}
     d["plans"].append(p)
     return p
 
 
-def take(p, pick):
-    """The pick of today goes in. Only when the last one is decided and there is a step left."""
-    if p["state"] != "ready" or len(p["steps"]) >= p["days"]:
+def need(p):
+    """The total odds the next day needs: the plan's own, or what is still missing to the target spread over the days left."""
+    left = max(1, p["days"] - len(p["steps"]))
+    if p.get("target") and p["pot"]:
+        return max(LEAST, ((p["target"] - p["kept"]) / p["pot"]) ** (1 / left)) if p["target"] - p["kept"] > 0 else LEAST
+    return p.get("odds") or 1.2
+
+
+def schedule(p):
+    """The days still to come: [{day, odds, stake, have, chance}], chance counted from today."""
+    out, pot, c, odds = [], p["pot"], 1.0, need(p)
+    for n in range(len(p["steps"]) + 1, p["days"] + 1):
+        c *= chance(odds)
+        out.append({"day": n, "odds": odds, "stake": pot, "have": pot * odds + p["kept"], "chance": c})
+        pot *= odds
+    return out
+
+
+def take(p, chosen):
+    """The slip of the day goes in. Only when the last one is decided and there is a day left."""
+    if p["state"] != "ready" or len(p["steps"]) >= p["days"] or not chosen:
         return False
-    p["steps"].append({**pick, "stake": p["pot"], "status": "open"})
+    p["steps"].append({"picks": [{**c, "status": "open"} for c in chosen], "stake": p["pot"], "odds": math.prod(c["odds"] for c in chosen),
+                       "prob": math.prod(c["prob"] for c in chosen), "status": "open", "at": int(time.time())})
     p["state"] = "playing"
     return True
 
 
-def judge(con, p, mark=None):
-    """Look at the open pick: won, lost, stake back, or not decided yet."""
+def judge(con, p, mark=None, which=0):
+    """Look at the open slip: won, lost, stake back, or not decided yet. mark: what he says about one pick that no score can settle."""
     if p["state"] != "playing":
         return False
-    s = p["steps"][-1]
-    leg = {"match": s["match"], "market_id": s["sel"]["marketId"], "specifier": s["sel"].get("specifier") or "", "pick": s["odesc"], "market": s["label"].split(": ", 1)[0], "sport_id": s["sport_id"]}
-    st = mark or settle.leg_status(leg, store.results(con).get(s["event_id"]), periods=store.result_periods(con).get(s["event_id"]))
-    if st not in ("won", "lost", "void"):
-        s["needs_you"] = st == "manual"
-        return False
-    s["status"] = st
-    if st == "lost":
+    s, res, per = p["steps"][-1], store.results(con), store.result_periods(con)
+    for i, c in enumerate(picks(s)):
+        if c.get("status") in ("won", "lost", "void"):
+            continue
+        leg = {"match": c["match"], "market_id": c["sel"]["marketId"], "specifier": c["sel"].get("specifier") or "", "pick": c["odesc"], "market": c["label"].split(": ", 1)[0], "sport_id": c["sport_id"]}
+        st = mark if mark and i == which else settle.leg_status(leg, res.get(c["event_id"]), periods=per.get(c["event_id"]))
+        c["needs_you"] = st == "manual"
+        if st in ("won", "lost", "void"):
+            c["status"] = st
+    said = [c.get("status") for c in picks(s)]
+    if "lost" in said:
+        s["status"] = "lost"
         p.update(pot=0.0, state="lost")
+    elif all(x in ("won", "void") for x in said):
+        s["status"] = "won" if "won" in said else "void"
+        p["pot"] = round(s["stake"] * math.prod(c["odds"] for c in picks(s) if c["status"] == "won"), 2)
+        reached = p.get("target") and p["pot"] + p["kept"] >= p["target"] - 0.01
+        p["state"] = "finished" if reached or len(p["steps"]) >= p["days"] else "won"
     else:
-        p["pot"] = round(s["stake"] * (s["odds"] if st == "won" else 1), 2)
-        p["state"] = "finished" if len(p["steps"]) >= p["days"] else "won"
+        return False
     return True
 
 
