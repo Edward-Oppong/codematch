@@ -219,6 +219,23 @@ def test_points_of_a_college_game_read_as_words():
     assert words.say("Over/Under (incl. overtime) 150.5: Under 150.5", "A", "B", None, True) == "Both teams together score fewer than 150.5 points"
 
 
+def test_a_weak_pick_says_why(client, con, hub, arsenal):  # noqa: F811
+    from app.analysis import weak
+    two = _paste(client, con, hub, arsenal)
+    html = client.get("/slips?view=each").get_data(as_text=True)
+    assert "is the favourite: by the odds it wins 69%" in html and html.count("It loses about") == html.count(">weak</small>") > 1 and html.count("One wrong pick loses the whole code") == 2
+    assert "It loses about" in client.get(f"/slips/fix?code={two[0]}").get_data(as_text=True)
+    pic = {"home_win_pct": 69, "draw_pct": 19, "away_win_pct": 12, "expected_goals_home": 2.1, "expected_goals_away": .7, "both_teams_score_pct": 44}
+    say = lambda label, side=None, line=None: " ".join(weak._football(label, side, "A", "B", pic, {"home": {"last_results_newest_last": "WWLDW"}}, line))
+    assert say("1X2: Home", "home") == "A is the favourite, but by the odds 19% of games like this end in a draw and 12% in a loss. A won 3 of its last 5 games."
+    assert say("Total: Over 3.5", None, 3.5) == "The odds expect about 2.8 goals in this game, and the line is 3.5." and "44%" in say("BTTS: Yes")
+    bb = lambda label, side, line, **p: " ".join(weak._basketball(label, side, "A", "B", p, {"home": {"points_per_game": 70.5}}, line))
+    assert bb("A Over/Under: Over 74.5", "home", 74.5, expected_score="71 to 68") == "The odds expect about 71 points from A and the line is 74.5, so it needs more than a normal game. A scores 70.5 a game this season."
+    row = {"sel": {"eventId": "x", "marketId": "1", "specifier": "", "outcomeId": "1"}, "prob": .39, "odds": 1.95, "cost": 24, "why": None}
+    weak.explain(con, [row], [{"event_id": "x", "market_id": "1", "specifier": "", "outcome_id": "1", "match": "A v B", "market": "1X2", "pick": "Home", "sport_id": "sr:sport:1"}])
+    assert row["because"] == "It loses about 6 times in 10. Its game is not fetched yet, so more is not known. Press a fix to get it. Fair odds for this chance are about 2.56, and SportyBet pays 1.95."
+
+
 def test_a_code_whose_games_have_started_says_it_cannot_be_fixed(client, con, hub, arsenal):  # noqa: F811
     two = _paste(client, con, hub, arsenal)
     html = client.get("/slips?view=each").get_data(as_text=True)

@@ -8,7 +8,7 @@ from flask import Blueprint, jsonify, redirect, render_template, request, url_fo
 from .. import store
 from ..analysis import check
 from ..analysis import codes as review
-from ..analysis import shared, today
+from ..analysis import shared, today, weak
 from ..db import get_db
 from ..sources.sportybet import snippets
 from . import now_ms, num
@@ -59,11 +59,14 @@ def index():
     if view == "each":                                           # every code as it is: its games, bets and chances. The AI starts on the page of a fix
         pages = max(1, math.ceil(len(rows) / EACH_PAGE))
         page = min(page, pages)
+        memo = {}
         for r in rows[(page - 1) * EACH_PAGE:page * EACH_PAGE]:
             legs = legs_by_code[r["code"]]
             by_game = shared.options_of(con, {l["event_id"] for l in legs}, now)
             d = shared.repair(con, legs, by_game, now)
-            each.append({"code": r["code"], "rows": d["rows"], **shared.report(d, legs, now)})
+            about = shared.report(d, legs, now)
+            weak.explain(con, d["rows"], legs, memo)
+            each.append({"code": r["code"], "rows": d["rows"], **about})
     elif view == "games":
         games = shared.compare(con, live, now, least)
         ai = checked_rows(con, f"shared:{which}:{least}", [o for g in games for o in g["options"] if o["tags"]])
@@ -118,6 +121,8 @@ def fix():
         goal = min(max(goal, 1.01), 10000)
         d, ai, most = _to_odds(con, one, legs, goal, now)
         was = d["before"]["odds"] if d and d["before"] else was
+        if d:
+            weak.explain(con, d["rows"], legs)
         return render_template("slips/fix.html", ai=ai, ai_on=llm.active(con), done=[d] if d else [], one=one, aim="goal", goal=goal, was=was, most=most, keep=shared.KEEP, text=_text(one, d) if d and not ai else None)
     get = lambda: fixed_all(con, [one] if one in legs_by_code else [], legs_by_code, now, aim)
     done, ai = get(), None
@@ -125,6 +130,8 @@ def fix():
         ai = _ai_for(con, "last", one, aim)
         done = done if ai["on"] else get()
         ai = ai if any(r.get("ask") and r["act"] in ("keep", "swap") for d in done for r in shared.unseen(d)) else None
+    for d in done:
+        weak.explain(con, d["rows"], legs)
     return render_template("slips/fix.html", ai=ai, ai_on=llm.active(con), done=done, one=one, aim=aim, goal=None, was=was, most=None, keep=shared.KEEP, text=_text(one, done[0]) if done and not ai else None)
 
 
@@ -182,7 +189,7 @@ def _text(code, d):
     for r in d["rows"]:
         x = r["new"] or r
         bet = f'{x["say"]} @ {x["odds"]:.2f}'
-        out.append(f'{r["match"]}: ' + (f"keep {bet}" if r["act"] == "keep" else f'change "{r["say"]}" to {bet}' if r["act"] == "swap" else f'not checked, {bet}' if r["act"] == "unknown" else f'take out "{r["say"]}"' + (f' ({r["why"]})' if r["why"] else "")))
+        out.append(f'{r["match"]}: ' + (f"keep {bet}" if r["act"] == "keep" else f'change "{r["say"]}" to {bet}' if r["act"] == "swap" else f'not checked, {bet}' if r["act"] == "unknown" else f'take out "{r["say"]}"' + (f' ({r["why"]})' if r["why"] else "")) + (f'\n  Why: {r["because"]}' if r.get("because") and r["act"] != "keep" else ""))
     return "\n".join(out + ["", f'Fixed: total odds {d["after"]["odds"]:.2f} from {d["after"]["n"]} picks, {wins(d["after"]["prob"])}.', "These are chances, not promises. Any code can lose. Only play what you can afford to lose. 18+"])
 
 

@@ -402,7 +402,7 @@ practice, stop is the first choice after a win, a loss ends it.
 ## One code: the report and the two fixes (v78)
 
 `/slips?view=each` shows every code as it was given (`shared.report`): games, bets, odds, chances, cost. Pasted codes land there. Two fixes: `repair` (the AI decides on each pick) and `to_odds` (`/slips/fix?goal=`), the
-likeliest way to the wanted total odds from the code's own games, every pick approved by the AI. `_text` is the review in plain text, to send to someone.
+likeliest way to the wanted total odds from the code's own games, every pick approved by the AI. `_text` is the review in plain text, to send to someone. `weak.explain` says why a pick is weak or badly priced, from the saved odds and stats, without the AI.
 
 ## The AI is the last layer (v77)
 
