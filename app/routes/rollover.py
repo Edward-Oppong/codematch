@@ -27,7 +27,7 @@ def slip_of_the_day(con, p):
     from . import simple
     start, end = _window(p)
     when = datetime.datetime.fromtimestamp(start / 1000, datetime.timezone.utc).strftime("%d/%m/%Y")
-    pool, bb_of, n, _ = simple._pool(con, ("fb", "bb"), start, end, choice.parse({}, None, "fb"), set())
+    pool, bb_of, n, _ = simple._pool(con, ("fb", "bb"), start, end, {**choice.parse({}, None, "fb"), "lo": plan_.LOWEST}, set())
     if not pool:
         return None, f"No fetched game with a good bet on {when}. Get the leagues of that day on Value Singles. If there is still none, skip the day: that is part of the plan."
     goal, got, said, note, strong = plan_.need(p), [], {}, None, True
@@ -107,10 +107,13 @@ def index():
     if p and p["state"] == "playing":
         if plan_.judge(con, p) or any(c.get("needs_you") for c in plan_.picks(p["steps"][-1])):
             plan_.save(con, d)
-    slip, why = slip_of_the_day(con, p) if p and p["state"] == "ready" else (None, None)
+    wait = None
+    if p and p["state"] == "ready" and _window(p)[0] // DAY > now_ms() // DAY:                  # the games of a day are looked for on that day, never before
+        wait = datetime.datetime.fromtimestamp(_window(p)[0] / 1000, datetime.timezone.utc).strftime("%d/%m/%Y")
+    slip, why = slip_of_the_day(con, p) if p and p["state"] == "ready" and not wait else (None, None)
     step = p["steps"][-1] if p and p["steps"] else None
     due = [(c["event_id"], c["match"]) for c in plan_.picks(step) if not c.get("needs_you") and c.get("status") not in ("won", "lost", "void")
            and (c["start_ms"] or 0) + 2.5 * 3600000 < now_ms()] if step and p["state"] == "playing" else []
     return render_template("simple/rollover.html", p=p, last=d["plans"][-1] if d["plans"] and not p else None, step=step, slip=slip, why=why, wrong=wrong, practised=plan_.practised(d), most=plan_.DAYS,
                            form=form, ways=ways, best=_likeliest(ways), rest=plan_.schedule(p) if p and p["state"] in ("ready", "won") else [],
-                           picks=plan_.picks, need=plan_.need(p) if p else None, score=snippets.events_snippet(due) if due else None)
+                           wait=wait, ended=now_ms() - 2 * 3600000, track=plan_.track, record=plan_.record(d), picks=plan_.picks, need=plan_.need(p) if p else None, score=snippets.events_snippet(due) if due else None)
