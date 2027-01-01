@@ -231,10 +231,17 @@ def _describe(win_set, push_set, home, away):
     return text + back
 
 
+_CODE_TOTAL = re.compile(r"(?P<who>.*?)\s*Over/Under \(incl\. overtime\) [\d.]+: (?P<side>Over|Under) (?P<n>[\d.]+)")
+
+
 def say(label, home, away, row=None, basketball=False):
     """The pick in plain words: the known wording first, then (football) the meaning-based description, then
     SportyBet's own name."""
     text = plain_pick(label, home, away, basketball)
+    raw = _CODE_TOTAL.fullmatch(text) if basketball else None              # a code's own wording, of a game that is not saved here
+    if raw:
+        who = (raw["who"] or "").strip()
+        return f'{who + " to score" if who else "Both teams together score"} {"more" if raw["side"] == "Over" else "fewer"} than {raw["n"]} points'
     if basketball or ":" not in text or not row or not row.get("mid"):
         return text
     from . import markets

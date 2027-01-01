@@ -154,18 +154,16 @@ def _apart(r, label, c):
 
 def report(d, legs, now_ms):
     """A code as it was given to him, for the page that shows it: d is its repair(), for the words and the prices. {n, odds, prob, back, left, started, notes}."""
-    probs = [r["prob"] for r in d["rows"]]
     live = [r for r in d["rows"] if (r["start_ms"] or 0) > now_ms]
     for r in d["rows"]:
-        bad = []
-        if r["prob"] and r["prob"] < STRONG_PICK:
-            bad.append("weak")
-        if r["cost"] is not None and r["cost"] > KEEP:
-            bad.append("dear")
-        r["marks"], r["over"] = bad, r not in live
-    known = bool(probs) and all(probs)
+        r["over"] = r not in live
+        if r["over"]:                                     # SportyBet sends the chance of this minute for a game that is on, beside the odds of before it
+            r["prob"] = r["cost"] = None
+        r["marks"] = (["weak"] if r["prob"] and r["prob"] < STRONG_PICK else []) + (["dear"] if r["cost"] is not None and r["cost"] > KEEP else [])
+    known = bool(live) and all(r["prob"] for r in live)
     odds, then = math.prod(r["odds"] for r in d["rows"]), math.prod(l["odds"] for l in legs)
-    return {"n": len(legs), "odds": odds, "then": then if abs(odds / then - 1) > 0.02 else None, "prob": math.prod(probs) if known else None, "back": 100 * math.prod(r["odds"] * r["prob"] for r in d["rows"]) if known else None,
+    return {"n": len(legs), "odds": odds, "then": then if abs(odds / then - 1) > 0.02 else None, "prob": math.prod(r["prob"] for r in live) if known else None,
+            "back": 100 * math.prod(r["odds"] * r["prob"] for r in live) if known and len(live) == len(d["rows"]) else None,
             "left": len(live), "weak": sum("weak" in r["marks"] for r in d["rows"]), "dear": sum("dear" in r["marks"] for r in d["rows"]),
             "worst": min((r for r in live if r["prob"]), key=lambda r: r["prob"], default=None) if len(live) > 1 else None}
 

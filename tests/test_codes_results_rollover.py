@@ -213,6 +213,26 @@ def test_pasted_codes_show_every_game_and_its_chance(client, con, hub, arsenal):
     assert client.post("/slips/prepare", data={"code": two[0], "goal": "x"}, headers=HERE).status_code == 400
 
 
+def test_points_of_a_college_game_read_as_words():
+    from app.analysis import words
+    assert words.say("Weber State Wildcats Over/Under (incl. overtime) 74.5: Over 74.5", "Weber State Wildcats", "B", None, True) == "Weber State Wildcats to score more than 74.5 points"
+    assert words.say("Over/Under (incl. overtime) 150.5: Under 150.5", "A", "B", None, True) == "Both teams together score fewer than 150.5 points"
+
+
+def test_a_code_whose_games_have_started_says_it_cannot_be_fixed(client, con, hub, arsenal):  # noqa: F811
+    two = _paste(client, con, hub, arsenal)
+    html = client.get("/slips?view=each").get_data(as_text=True)
+    assert html.index("Let the AI fix it") < html.index("<th>Game")                            # the fixes stand above the games, not under a long list
+    con.execute("UPDATE selections SET start_ms=1000 WHERE code=?", (two[0],))                 # his code of 31 Dec: the chance of that minute stood beside the old odds
+    one = con.execute("SELECT rowid FROM selections WHERE code=? ORDER BY start_ms LIMIT 1", (two[1],)).fetchone()[0]
+    con.execute("UPDATE selections SET start_ms=1000 WHERE rowid=?", (one,))
+    con.commit()
+    html = client.get("/slips?view=each").get_data(as_text=True)
+    a, b = html.split('id="' + two[1])
+    assert "has started, so it can't be fixed any more" in a and "Let the AI fix it" not in a and "See how this one ended" in a and "%</" not in a.split("<th>Game")[1]
+    assert "A fix uses only the" in b and "Let the AI fix it" in b and "The rest wins" in b
+
+
 def test_a_code_is_fixed_to_the_odds_he_wants(client, con, hub, arsenal, monkeypatch):  # noqa: F811
     _paste(client, con, hub, arsenal)
     now, legs = int(time.time() * 1000), store.load_all_legs(con)
