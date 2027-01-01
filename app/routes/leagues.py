@@ -219,6 +219,11 @@ def screen():
     shown, dropped = _one_or_compatible(rows, one, noconf)
 
     # main feature: the highest-chance codes that reach the target total odds, one per number of selections
+    from ..analysis import llm
+    from .slips import checked_rows
+    ai = checked_rows(con, "find:fb:" + request.full_path, shown)
+    if llm.active(con):                                          # only what the AI approved can go in a code
+        rows = [r for r in shown if r["ok"]]
     combos, n_usable = [], 0
     if goal:
         per_game = {}
@@ -230,7 +235,7 @@ def screen():
             legs = sorted(legs, key=lambda l: -l["prob"])
             combos.append({"k": k, "legs": legs, "t": reach.totals(legs)})
         combos.sort(key=lambda c: -c["t"]["prob"])
-    return render_template("leagues/screen.html", imported=imported, chosen=set(chosen),
+    return render_template("leagues/screen.html", ai=ai, ai_on=llm.active(con), imported=imported, chosen=set(chosen),
                            all_chosen=set(chosen) == {l["tournament_id"] for l in imported}, start=start, end=end,
                            upcoming=upcoming, one=one, noconf=noconf, side=side, mino=mino, maxo=maxo, minp=minp,
                            rank=rank, ranks=RANKS, goal=goal, max_legs=max_legs, groups=groups, keys=set(keys),

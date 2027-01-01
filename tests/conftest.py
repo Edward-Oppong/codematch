@@ -89,3 +89,11 @@ def pytest_configure(config):
     config.addinivalue_line("markers", "stats_required: run with the 'only pick games that have stats' rule on")
     config.addinivalue_line("markers", "mixed: the options are sent to the AI in an order that says nothing, as in the app")
     config.addinivalue_line("markers", "strong: run with the strong pick rules on, as in the app")
+
+
+@pytest.fixture(autouse=True)
+def _no_old_work():
+    from app.routes import activity
+    activity._WORK.clear()
+    yield
+    activity._WORK.clear()

@@ -1335,8 +1335,6 @@ def done():
             said = "The outside price check stopped on a fault."
         if said:
             j = _update_job(con, job_id, lambda x: x.update(outside=said))[0] or j
-    if j.get("span") and j.get("received"):              # "Get the picks" is telling the AI to work: the list that opens next starts it
-        store.save_settings(con, ai_go=j.get("sport") or "fb")
     return jsonify(summary=summary(j))
 
 

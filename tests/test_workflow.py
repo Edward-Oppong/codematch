@@ -204,6 +204,13 @@ def test_waiting_and_taking_need_the_key(client):
 
 # ---- the odds are checked before the code is made ----
 
+@pytest.fixture
+def agrees(con, monkeypatch):
+    """The AI is on and takes the first bet it is given: no code is made without it."""
+    store.save_settings(con, groq_key="k", groq_on=True)
+    monkeypatch.setattr(llm, "_call", lambda cfg, m, **k: json.dumps({"games": [{"id": g["id"], "choice": 1, "reason": "It fits the odds.", "confidence": "medium"} for g in json.loads(m[1]["content"])["games"]]}))
+
+
 def _ready(con, arsenal, n=2):
     from app.sources.sportybet import importer
     ev = future(arsenal, 30)
@@ -235,7 +242,7 @@ def _make(client, button, sels, answers):
     return j, button.done(j).get("add") or []
 
 
-def test_small_moves_go_on(client, con, arsenal, button):
+def test_small_moves_go_on(client, con, arsenal, button, agrees):
     ev = _ready(con, arsenal)
     a, b = _sel(ev, 1), _sel(ev, 2)
     j, add = _make(client, button, [a, b], [_moved(ev, 1, a, "1.18"), {"bizCode": 10000, "data": game(ev, 2)}])
@@ -247,7 +254,7 @@ def test_small_moves_go_on(client, con, arsenal, button):
     assert len(store.get_blob(con, "made_code:AB12CD")[0]["picks"]) == 2
 
 
-def test_a_big_move_swaps_to_a_bet_about_as_likely(client, con, arsenal, button):
+def test_a_big_move_swaps_to_a_bet_about_as_likely(client, con, arsenal, button, agrees):
     ev = _ready(con, arsenal)
     a, b = _sel(ev, 1), _sel(ev, 2)
     old = store.find_picks(con, [a])[0]["prob"]
@@ -262,7 +269,7 @@ def test_a_big_move_swaps_to_a_bet_about_as_likely(client, con, arsenal, button)
     assert "was swapped for" in html and "no longer on offer" in html and "https://www.sportybet.com/gh/?shareCode=AB12CD" in html
 
 
-def test_a_pick_without_a_like_for_like_bet_is_left_out(client, con, arsenal, button, monkeypatch):
+def test_a_pick_without_a_like_for_like_bet_is_left_out(client, con, arsenal, button, monkeypatch, agrees):
     monkeypatch.setattr(bridge, "SWAP_CHANCE", -1)
     ev = _ready(con, arsenal, 1)
     a = _sel(ev, 1)
@@ -295,7 +302,7 @@ def test_the_ai_chooses_the_swap_and_strict_review_holds(client, con, arsenal, b
     assert "add" not in button.done(j) and "could not check another bet" in button.status(j)["check_html"]
 
 
-def test_an_old_bookmark_still_makes_codes(client, con, arsenal):
+def test_an_old_bookmark_still_makes_codes(client, con, arsenal, agrees):
     old = Button(client, con, v="9")
     ev = _ready(con, arsenal, 1)
     client.post("/codes/make", data={"sel": [json.dumps(_sel(ev, 1))]})

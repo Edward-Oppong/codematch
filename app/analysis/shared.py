@@ -145,11 +145,17 @@ def keep_verdicts(con, new):
     con.commit()
 
 
+def unseen(d):
+    """Picks that would go into this fixed code and that the AI has not decided yet. A pick of a game that is not fetched cannot be decided."""
+    return [r for r in d["rows"] if r["act"] in ("keep", "swap", "unknown") and not r["ai"]]
+
+
 def repair(con, legs, by_game, now_ms, aim="chance", said=None, memo=None):
     """{rows: [{match, start_ms, say, odds, prob, cost, act: keep | swap | out | cut | unknown, why, new, ask, ai}], before, after, sels}. before and after: total
     odds and chance of the picks still to be played. aim: chance looks at every pick that costs too much or wins less than 8 times in 10, swaps it for a strong bet
     of the same game or takes it out, then takes the weakest picks out until the code wins 1 time in 10; odds only swaps dear picks for the bet that pays most
     and still wins as often. said: what the AI decided about weak picks (verdicts), which goes before the rule. ask: what to put to the AI about this pick."""
+    from . import supervisor
     from .codes import leg_info
     rows, games, said, memo = [], [l["event_id"] for l in legs], said or {}, memo if memo is not None else {}
     for l in legs:
@@ -175,7 +181,13 @@ def repair(con, legs, by_game, now_ms, aim="chance", said=None, memo=None):
                 r.update(act="unknown", why="this game is not fetched, so the price could not be checked")
             continue
         dear = not now or cost is None or cost > KEEP
-        if not dear and not weak:
+        if not dear and not weak:                                            # strong: it stays, if the AI agrees
+            r["ask"] = {"id": f'{l["event_id"]}#{sel["marketId"]}|{sel["specifier"]}|{sel["outcomeId"]}|', "options": [same]} if same else None
+            v = said.get(r["ask"]["id"]) if same else None
+            if v:
+                r.update(act="out" if v["choice"] is None else "keep", ai=v["reason"] or "No reason given.")
+            elif same and supervisor._approved(con, sel, {"odds": odds}):
+                r["ai"] = "It approved this pick on another page."
             continue
         info = leg_info(l)
         type_ = same["type"] if same else bet_types.of_market(con, l["event_id"], sel["marketId"])
@@ -195,7 +207,7 @@ def repair(con, legs, by_game, now_ms, aim="chance", said=None, memo=None):
             r.update(act="swap", why=why, new=new)
         else:
             r.update(act="out", why=why + ("" if better else ", and its game has nothing better"))
-        if aim == "chance" and now and same and (new or not dear):            # a dear pick with nothing better is out by the price rule: nothing to ask
+        if now and same and (new or not dear):            # a dear pick with nothing better is out by the price rule: nothing to ask
             r["ask"] = {"id": f'{l["event_id"]}#{sel["marketId"]}|{sel["specifier"]}|{sel["outcomeId"]}|{c["label"] if c else ""}', "options": [same] + ([c] if c else [])}
             v = said.get(r["ask"]["id"])
             if v:
@@ -212,4 +224,5 @@ def repair(con, legs, by_game, now_ms, aim="chance", said=None, memo=None):
     kept = [r["new"] or r for r in use]
     total = lambda xs: {"n": len(xs), "odds": math.prod(x["odds"] for x in xs), "prob": math.prod(x["prob"] for x in xs) if all(x.get("prob") for x in xs) else None} if xs else None
     return {"rows": rows, "before": total(live), "after": total(kept), "sels": [x["sel"] for x in kept if x["sel"]["marketId"] and x["sel"]["outcomeId"]], "started": len(rows) - len(live),
-            "changed": sum(r["act"] in ("swap", "out", "cut") for r in rows), "unknown": sum(r["act"] == "unknown" for r in rows)}
+            "changed": sum(r["act"] in ("swap", "out", "cut") for r in rows), "unknown": sum(r["act"] == "unknown" for r in rows),
+            "blind": sum(r["act"] in ("keep", "swap") and not r["ask"] and not r["ai"] for r in rows)}          # picks the AI cannot be asked about

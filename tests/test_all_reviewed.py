@@ -143,8 +143,6 @@ def test_the_real_app_opens_at_once_and_finishes_in_the_background(app, client, 
         return json.dumps({"games": [{"id": g["id"], **KEEP} for g in json.loads(messages[1]["content"])["games"]]})
     monkeypatch.setattr(llm, "_call", call)
     activity._STATE["last"].clear()
-    store.save_settings(con, ai_go="fb")                     # "Get the picks" was pressed
-    con.commit()
     t = time.time()
     html = client.get("/quick").get_data(as_text=True)
     assert time.time() - t < 10 and "The AI is looking at 2 more games" in html and '<article class="pick' not in html
@@ -173,8 +171,6 @@ def test_a_review_that_cannot_finish_does_not_start_over_and_over(app, client, c
     monkeypatch.setattr(review.time, "sleep", lambda s: None)
     monkeypatch.setattr(review.complete, "__defaults__", ("pick", False, None, lambda s: None))
     activity._STATE["last"].clear()
-    store.save_settings(con, ai_go="fb")
-    con.commit()
     client.get("/quick")
     for _ in range(100):
         if not client.get("/review/status").get_json()["running"]:

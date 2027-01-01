@@ -185,7 +185,7 @@ def test_the_list_has_pages_of_fifty_and_nothing_is_ticked(client, con, arsenal)
 def test_three_slips_are_ready_before_anything_is_typed(client, con, arsenal):
     _games(con, arsenal, 10)
     html = client.get("/build").get_data(as_text=True)
-    assert all(f"<b>{n}</b>" in html for n in ("Small", "Middle", "Big")) and html.count(" come back on average") == 3 and "The AI checks the picks when you open one" in html
+    assert all(f"<b>{n}</b>" in html for n in ("Small", "Middle", "Big")) and html.count(" come back on average") == 3 and "The AI approved every pick in them" in html
     assert "Each pick wins at least" in html.split('id="own"')[1]
 
 

@@ -9,7 +9,7 @@ from flask import Blueprint, current_app, render_template, request, send_file
 
 from .. import store
 from ..db import get_db
-from ..analysis import council, features, llm, outside
+from ..analysis import council, features, llm, outside, today
 from ..sources.sportybet import importer, snippets
 
 bp = Blueprint("imports", __name__, url_prefix="/import")
@@ -22,7 +22,7 @@ def _page(msgs=(), models=None, or_list=None):
     from ..analysis import record
     from . import now_ms
     health = record.data_health(con, now_ms())
-    groq = {"saved": bool(cfg["key"]), "tail": cfg["key"][-4:], "model": cfg["model"], "on": cfg["on"], "strict": cfg["strict"], "from_env": cfg["from_env"]}
+    groq = {"saved": bool(cfg["key"]), "tail": cfg["key"][-4:], "model": cfg["model"], "on": cfg["on"], "strict": cfg["strict"], "always": today.STRONG, "from_env": cfg["from_env"]}
     cc = council.config(con)
     cncl = {"saved": bool(cc["key"]), "tail": cc["key"][-4:], "models": cc["models"], "on": cc["on"], "from_env": cc["from_env"],
             "left": council.left_today(con), "cap": council.DAILY_CAP}

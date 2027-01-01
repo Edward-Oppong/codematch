@@ -302,6 +302,11 @@ def screen():
     rows.sort(key=order)
     shown, dropped = _bb_one_or_compatible(rows, one, noconf)
 
+    from ..analysis import llm
+    from .slips import checked_rows
+    ai = checked_rows(con, "find:bb:" + request.full_path, shown)
+    if llm.active(con):                                          # only what the AI approved can go in a code
+        rows = [r for r in shown if r["ok"]]
     combos, n_usable = [], 0
     if goal:
         per_game = {}
@@ -315,7 +320,7 @@ def screen():
         combos.sort(key=lambda c: -c["t"]["prob"])
 
     return render_template(
-        "basketball/screen.html",
+        "basketball/screen.html", ai=ai, ai_on=llm.active(con),
         imported=imported,
         chosen=set(chosen),
         all_chosen=set(chosen) == {l["tournament_id"] for l in imported},

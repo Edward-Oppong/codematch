@@ -157,11 +157,44 @@ def test_codes_are_suggested_fixed_and_checked_by_the_ai_in_steps(client, con, h
     store.save_settings(con, groq_key="k", groq_on=True)
     n = []
     monkeypatch.setattr(llm, "_call", lambda c, m, **k: n.append(1) or json.dumps({"games": [{"id": g["id"], "choice": 1, "reason": "It fits the game.", "confidence": "medium"} for g in json.loads(m[1]["content"])["games"]]}))
-    for _ in range(40):
-        r = client.post("/slips/review", data={"which": "last"}).get_json()
-        if not r["left"]:
-            break
-    assert n and not r["left"] and not r["note"] and "<b>The AI:</b> It fits the game." in client.get("/slips").get_data(as_text=True)
+    html = client.get("/slips").get_data(as_text=True)                                       # opening the page is enough
+    assert n and "<b>The AI:</b> It fits the game." in html and "Make the" in html
+    done = slips.fixed_all(con, [r["code"] for r in slips.current(con)], legs, now)
+    shown = [d for d in slips.suggested(done, True) if not shared.unseen(d)]
+    assert shown and html.count("Make the fixed code") + html.count("Make it again") == len(shown) and "could not check" not in html
+
+
+def test_codes_the_ai_could_not_check_are_not_suggested(client, con, hub, arsenal, monkeypatch):  # noqa: F811
+    _get(client, con, hub, arsenal)
+    store.save_settings(con, groq_key="k", groq_on=True)
+
+    def dead(*a, **k):
+        raise llm.LLMError("no answer today")
+    monkeypatch.setattr(llm, "_call", dead)
+    html = client.get("/slips").get_data(as_text=True)
+    assert "could not check the best codes to the end" in html and "Make the" not in html and "Make it again" not in html and "Try again" in html
+    html = client.get("/slips?view=games").get_data(as_text=True)
+    assert 'name="sel"' not in html and "not checked by the AI" in html
+
+
+def test_shared_games_offer_only_what_the_ai_approved(client, con, hub, arsenal, monkeypatch):  # noqa: F811
+    _get(client, con, hub, arsenal)
+    store.save_settings(con, groq_key="k", groq_on=True)
+    n = []
+
+    def call(c, m, **k):
+        return json.dumps({"games": [{"id": g["id"], "choice": None if not n.append(1) and len(n) == 1 else 1, "reason": "So it is.", "confidence": "medium"} for g in json.loads(m[1]["content"])["games"]]})
+    monkeypatch.setattr(llm, "_call", call)
+    html = client.get("/slips?view=games").get_data(as_text=True)
+    assert n and "The AI left it out: So it is." in html and 'name="sel"' in html
+
+
+@pytest.mark.strong
+def test_no_code_without_the_ai(client, con, arsenal):
+    _today(con, arsenal, 2)
+    sel = {"eventId": "sr:match:1", "marketId": "1", "specifier": "", "outcomeId": "1"}
+    r = client.post("/codes/make", data={"sel": json.dumps(sel)})
+    assert r.status_code == 400 and "The AI is off" in r.get_json()["error"]
 
 
 def test_only_shared_games_that_are_not_fresh_are_fetched(client, con, hub, arsenal):  # noqa: F811
@@ -267,7 +300,7 @@ def test_two_plans_run_beside_each_other_on_different_games(client, con, arsenal
     assert len(rollover.alive(rollover.load(con))) == 3
 
 
-def test_the_ai_starts_only_when_told_and_then_finishes(app, client, con, arsenal, monkeypatch):
+def test_the_ai_works_for_the_page_he_opens_and_finishes(app, client, con, arsenal, monkeypatch):
     from app.routes import activity
     _today(con, arsenal)
     store.save_settings(con, groq_key="k", groq_on=True)
@@ -276,22 +309,16 @@ def test_the_ai_starts_only_when_told_and_then_finishes(app, client, con, arsena
     monkeypatch.setattr(activity, "_STATE", {"want": [], "now": None, "id": None, "done": 0, "total": 0, "last": {}, "stop": None})
     monkeypatch.setattr(activity.threading, "Thread", lambda **k: type("T", (), {"start": lambda self: started.append(1)})())
     monkeypatch.setitem(app.config, "TESTING", False)
-    from app.routes import now_ms
-    html = client.get("/quick").get_data(as_text=True)
-    assert "Let the AI choose the picks" in html and not started
-    client.get("/markets"), client.get("/slips"), client.get("/rollover/")
-    assert not started
-    job = re.search(r"/review/start\?job=(\w+)", html).group(1)
-    client.post(f"/review/start?job={job}&back=/quick")
-    assert started == [1] and "The AI is looking at" in client.get("/quick").get_data(as_text=True)
+    client.get("/my-results"), client.get("/import/")
+    assert not started                                                                         # pages of other things ask it nothing
+    assert "The AI is looking at" in client.get("/quick").get_data(as_text=True) and started == [1]
+    client.post("/rollover/", data={"do": "start", "amount": "50", "how": "odds", "odds": "1.5", "d1": "4"})
+    html = client.get("/rollover/").get_data(as_text=True)
+    assert "The AI is checking the slip of this day" in html and "Take this slip" not in html and len(started) == 2
+    client.get("/rollover/")
+    assert len(started) == 2                                                                   # once is enough
     first = activity._STATE["want"][0]
-    activity._STATE.update(want=[], now=None)
-    store.save_settings(con, ai_go="fb")                                                       # "Get the picks" counts as telling it
-    con.commit()
-    client.get("/quick")
-    assert started == [1, 1] and not store.settings(con).get("ai_go")
-    # a second list goes first, and the first one is finished after it
-    other, ran = {**first, "sport": "bb"}, []
+    other, ran = {**first, "sport": "bb"}, []                                                  # the list of another page goes first, and this one is finished after it
     activity._STATE.update(want=[first], now="starting")
 
     def warm(db, sport, *a, **k):
@@ -303,7 +330,9 @@ def test_the_ai_starts_only_when_told_and_then_finishes(app, client, con, arsena
     assert ran == ["fb", "bb", "fb"] and activity._STATE["now"] is None
 
 
-def test_one_press_takes_the_slip_and_builds_its_code(client, con, arsenal):
+def test_one_press_takes_the_slip_and_builds_its_code(client, con, arsenal, monkeypatch):
+    store.save_settings(con, groq_key="k", groq_on=True)
+    monkeypatch.setattr(llm, "_call", lambda c, m, **k: json.dumps({"games": [{"id": g["id"], "choice": 1, "reason": "It fits.", "confidence": "medium"} for g in json.loads(m[1]["content"])["games"]]}))
     _today(con, arsenal, 9)
     client.post("/rollover/", data={"do": "start", "amount": "50", "how": "odds", "odds": "1.5", "d1": "2"})
     html = client.get("/rollover/").get_data(as_text=True)
@@ -361,9 +390,7 @@ def test_the_ai_checks_the_slip_of_the_day(client, con, arsenal, monkeypatch):
     store.save_settings(con, groq_key="k", groq_on=True)
     monkeypatch.setattr(llm, "_call", lambda c, m, **k: json.dumps({"games": [{"id": g["id"], "choice": 1, "reason": "It fits the game.", "confidence": "medium"} for g in json.loads(m[1]["content"])["games"]]}))
     client.post("/rollover/", data={"do": "start", "amount": "50", "how": "target", "target": "150", "d1": "3"})
-    html = client.get("/rollover/").get_data(as_text=True)
-    assert "Let the AI check these games" in html and "Approved" not in html          # opening the page asks the AI nothing
-    client.post("/rollover/", data={"do": "ask"})
+    client.get("/rollover/")
     monkeypatch.setattr(llm, "_call", lambda *a, **k: 1 / 0)                                                            # and what it said is kept
     html = client.get("/rollover/").get_data(as_text=True)
     assert "Approved by the AI: It fits the game." in html and "Target: 150.00" in html and "Not reviewed" not in html

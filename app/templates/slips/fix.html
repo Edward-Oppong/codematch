@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% import "slips/_fixed.html" as x with context %}
+{% import "_ai_work.html" as w with context %}
 {% block title %}Fix codes · CodeMatch{% endblock %}
 {% block body %}
 <a class="back" href="{{ url_for('slips.index') }}">&larr; Codes</a>
@@ -12,8 +13,8 @@
   <header><h2>{{ d.code }}</h2><a class="small" href="{{ url_for('simple.check_code', code=d.code) }}">Audit</a></header>
   {% if d.after %}{{ x.strip(d) }}{% endif %}
   {% if not d.changed %}<p class="good">{% if d.unknown == d.rows|length %}None of its games are fetched, so nothing could be checked. Go back and press Fix.{% else %}Nothing needs to change.{% endif %}</p>{% elif not d.after %}<p class="warn">No pick of this code is worth keeping.</p>{% endif %}
-  {{ x.rows(d, true) }}
-  {{ x.make(d) }}
+  {{ x.rows(d, ai_on) }}
+  {% if ai %}{{ w.box(ai, "the picks of this code", url_for("slips.review_weak", code=one, aim=aim)) }}{% else %}{{ x.make(d, ai_on) }}{% endif %}
 </section>
 {% endfor %}
 <style>.floating-dock { display: none !important; }</style>

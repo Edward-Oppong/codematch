@@ -30,7 +30,7 @@
   {{ s.tickbar() }}
   <div class="picks">{% for r in rows %}
     <article class="pick{{ ' weak' if r.weak }}">
-      {% if r.sel and not r.started %}<label class="tick"><input type="checkbox" name="sel"{{ '' if (r.ai and r.ai.unreviewed) else ' checked' }} value='{{ r.sel|tojson }}'
+      {% if r.sel and not r.started and not (r.ai and (r.ai.unreviewed or r.ai.flag)) %}<label class="tick"><input type="checkbox" name="sel" checked value='{{ r.sel|tojson }}'
         data-odds="{{ (r.use or r.new).odds }}"{% if (r.use or r.new).prob %} data-prob="{{ (r.use or r.new).prob }}"{% endif %} data-game="{{ r.leg.event_id }}" aria-label="Select {{ r.leg.match }}"></label>{% else %}<span class="tick"></span>{% endif %}
       <div class="body">
       <header><b>{{ r.leg.match }}</b><span class="muted small">{{ r.leg.start_ms|kickoff }}</span></header>

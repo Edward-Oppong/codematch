@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% import "_macros.html" as m with context %}
 {% import "slips/_fixed.html" as x with context %}
+{% import "_ai_work.html" as w with context %}
 {% block title %}Codes · CodeMatch{% endblock %}
 {% block body %}
 <h1>Codes</h1>
@@ -43,11 +44,11 @@
   <ul class="plain small">{% for p in best.picks %}<li>{{ p.match }}: {{ p.say }} <b>{{ '%.2f'|format(p.odds) }}</b> <span class="muted">wins {{ p.prob|pct }}, in {{ p.in }} codes</span></li>{% endfor %}</ul>
   <form method="post" class="picker" onsubmit="return false">{% for p in best.picks %}<input type="checkbox" name="sel" value='{{ p.sel|tojson }}'{{ m.pick_data(p.odds, p.prob, p.event_id) }} checked hidden>{% endfor %}
     <div class="fetch"><button type="button" data-cm-queue="{{ url_for('codes.make') }}">Make this code</button> <span class="cm-status muted small" aria-live="polite">The AI checks the picks and the odds are fetched again first.</span></div></form></article>{% endif %}
-{% if weak and ai_on %}<p class="msg small" id="weak-review" data-which="{{ which }}"{% if weak_on %} data-on="1"{% endif %}><b>{{ weak }} weak pick{{ 's' if weak != 1 }} in these codes.</b> <button type="button" class="secondary small">Let the AI check {{ 'them' if weak != 1 else 'it' }}</button> <span aria-live="polite"></span></p>{% endif %}
+{% if ai %}{{ w.box(ai, "the best codes" if not top else waiting ~ " more good codes", url_for('slips.review_weak', which=which)) }}{% endif %}
 {% for d in top %}<article class="card fixed" id="{{ d.code }}"><header><h3>{{ d.code }}</h3><span class="small muted">about {{ '%.0f'|format(100 * d.after.prob * d.after.odds) }} of every 100 come back</span></header>
   {{ x.strip(d) }}
   <details><summary class="small">{{ d.changed }} pick{{ 's' if d.changed != 1 }} changed. See them all</summary>{{ x.rows(d, ai_on) }}</details>{{ x.make(d) }}</article>
-{% else %}{% if n_live %}<p>No code is good enough to suggest, also after fixing. A suggested code has two or more picks, total odds of 1.40 or more, and wins at least 1 time in 10.</p>{% endif %}{% endfor %}
+{% else %}{% if n_live and not ai %}<p>No code is good enough to suggest, also after fixing. A suggested code has two or more picks, total odds of 1.40 or more, and wins at least 1 time in 10.</p>{% endif %}{% endfor %}
 {% if rest %}<h2>All the other codes</h2>
 <p class="small muted">Fixed too, the likeliest first.</p>
 <ul class="plain other-codes">{% for d in rest %}<li><b>{{ d.code }}</b> <span class="small">{% if d.before %}{{ '%.2f'|format(d.before.odds) }} from {{ d.before.n }}{% if d.before.prob %}, wins {{ d.before.prob|one_in }}{% endif %}{% endif %} &rarr; {% if d.after %}<b>{{ '%.2f'|format(d.after.odds) }}</b> from {{ d.after.n }}{% if d.after.prob %}, wins <b>{{ d.after.prob|one_in }}</b>{% endif %}{% else %}no pick worth keeping{% endif %}</span>
@@ -56,19 +57,8 @@
 <style>.floating-dock { display: none !important; }</style>
 <script>
 (function () {
-  const w = document.getElementById("weak-review"), c = document.getElementById("coming");
+  const c = document.getElementById("coming");
   if (c) { const look = async () => { try { const s = await (await fetch("{{ url_for('bridge.status') }}?job=" + c.dataset.job)).json(); if (s.status !== "fetching" && s.status !== "waiting") { location.reload(); return; } } catch (e) {} setTimeout(look, 3000); }; look(); }
-  if (w) {
-    const out = w.querySelector("span"), btn = w.querySelector("button"), url = "{{ url_for('slips.review_weak') }}";
-    const look = async first => {
-      let s; try { s = await (await fetch(url, first || {})).json(); } catch (e) { setTimeout(look, 5000); return; }
-      if (s.on) { btn.hidden = true; out.textContent = "The AI is looking." + (s.left ? " " + s.left + " left." : "") + " It goes on if you leave this page."; setTimeout(look, 3000); return; }
-      if (s.note) { btn.hidden = false; out.textContent = s.note + " The other weak picks follow the rules and say Not reviewed."; return; }
-      location.reload();
-    };
-    btn.addEventListener("click", () => { const f = new FormData(); f.append("which", w.dataset.which); look({ method: "POST", body: f }); });
-    if (w.dataset.on) look();
-  }
 })();
 </script>
 {% elif at %}<p class="muted">The codes of your last fetch are gone. Get new ones above.</p>{% endif %}
@@ -84,6 +74,7 @@
   <p class="small"><b>{{ games|length }} game{{ 's' if games|length != 1 }} in {{ least }} or more of {{ n_live }} codes.</b> <span class="muted">Fill your slip with one press, then untick what you don't want.</span></p>
   {% if goal and total %}<p class="msg good" role="status">Total odds {{ '%.2f'|format(total.odds) }} from {{ total.n }} pick{{ 's' if total.n != 1 }}, wins {{ total.prob|one_in }}. That is the likeliest way to {{ '%g'|format(goal) }} from what these codes hold.</p>
   {% elif goal %}<p class="msg err" role="alert">These games can't reach total odds of {{ '%g'|format(goal) }}. Ask for less, or get more codes.</p>{% endif %}
+  {% if ai %}{{ w.box(ai, "these picks", url_for('slips.again', name=ai.name, back=request.full_path)) }}{% endif %}
   <form method="post" class="picker" onsubmit="return false">
     <div class="tick-tools">
       <button type="button" class="secondary" data-tick="safest">Safest</button>
@@ -92,8 +83,8 @@
       <button type="button" class="link" data-tick="none">Clear</button>
       <span class="small muted"><b>Safest</b>: the likeliest pick any code made. <b>Common ground</b>: one bet that wins whenever theirs do. <b>Most picked</b>: what most codes chose. That shows what people like, not what wins.</span>
     </div>
-    {% macro row(o, g) %}<label class="opt{{ ' main' if o.tags }}"><input type="checkbox" name="sel" value='{{ o.sel|tojson }}'{{ m.pick_data(o.odds, o.prob, g.event_id) }}{% for t in o.tags %} data-{{ t }}{% endfor %}{{ ' checked' if key(o.sel) in ticked }} aria-label="{{ g.match }}: {{ o.say }}">
-      <span class="what">{% for t in o.tags %}<b class="tag {{ t }}">{{ {'safest': 'Safest', 'common': 'Common ground', 'popular': 'Most picked'}[t] }}</b> {% endfor %}{{ o.say }}{% if o.push %} <small class="muted">stake can come back</small>{% endif %}{% if not o.live %} <small class="muted">odds from the code</small>{% endif %}<small class="muted">SportyBet calls it {{ o.label }}</small><small class="muted">{% if o.n %}In {{ o.n }} code{{ 's' if o.n != 1 }}: {{ o.codes[:6]|join(', ') }}{% if o.n > 6 %} and {{ o.n - 6 }} more{% endif %}{% else %}Found by CodeMatch, in none of the codes{% endif %}</small></span>
+    {% macro row(o, g) %}<label class="opt{{ ' main' if o.tags }}">{% if o.ok %}<input type="checkbox" name="sel" value='{{ o.sel|tojson }}'{{ m.pick_data(o.odds, o.prob, g.event_id) }}{% for t in o.tags %} data-{{ t }}{% endfor %}{{ ' checked' if key(o.sel) in ticked }} aria-label="{{ g.match }}: {{ o.say }}">{% else %}<span></span>{% endif %}
+      <span class="what">{% for t in o.tags %}<b class="tag {{ t }}">{{ {'safest': 'Safest', 'common': 'Common ground', 'popular': 'Most picked'}[t] }}</b> {% endfor %}{{ o.say }}{% if not o.ok %} <small class="warn">{{ "The AI left it out: " ~ o.no if o.no else "not checked by the AI, so it can't be picked" }}</small>{% endif %}{% if o.push %} <small class="muted">stake can come back</small>{% endif %}{% if not o.live %} <small class="muted">odds from the code</small>{% endif %}<small class="muted">SportyBet calls it {{ o.label }}</small><small class="muted">{% if o.n %}In {{ o.n }} code{{ 's' if o.n != 1 }}: {{ o.codes[:6]|join(', ') }}{% if o.n > 6 %} and {{ o.n - 6 }} more{% endif %}{% else %}Found by CodeMatch, in none of the codes{% endif %}</small></span>
       <span class="num"><b>{{ '%.2f'|format(o.odds) }}</b><small>{{ o.prob|pct }}</small></span></label>{% endmacro %}
     <div class="shared-games">{% for g in games %}<article class="card shared">
       <header><b>{{ g.match }}</b><span class="muted small">{{ g.start_ms|kickoff }}</span></header>

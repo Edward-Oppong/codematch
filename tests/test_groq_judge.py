@@ -298,20 +298,6 @@ def test_three_panel_layout_present(client):
     assert 'id="cm-activity"' in html and "redesign.css" in html and "js/activity.js" in html
 
 
-def test_only_get_the_picks_tells_the_ai_to_start(client, app, loaded, monkeypatch):
-    from app import store
-    from app.routes import bridge
-    from app.routes.bridge import key
-    _save(app, groq_key="test-key", groq_on=True, groq_research=False)
-    con = connect(app.config["DB_PATH"])
-    for span, go in ((None, None), ([1, 2], "bb")):
-        j = bridge.make_job(con, "Fetch leagues", [{"url": "https://www.sportybet.com/x"}])
-        j.update(received=3, **({"span": span, "sport": "bb"} if span else {}))
-        bridge._save(con, j)
-        assert client.post(f"/bridge/done?job={j['id']}&k={key(con)}", headers={"Origin": "https://www.sportybet.com"}).status_code == 200
-        assert store.settings(con).get("ai_go") == go and client.get("/activity").get_json()["items"] == []
-
-
 def test_fetch_done_does_nothing_without_groq(client, app, loaded):
     from app.routes import bridge
     con = connect(app.config["DB_PATH"])

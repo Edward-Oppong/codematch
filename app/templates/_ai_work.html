@@ -1,0 +1,4 @@
+{# what stands in place of a slip or codes while the AI has not checked every pick. ai: {on, note, name}, what: in words, again: the address that tries again #}
+{% macro box(ai, what, again) %}{% if ai.on %}<div class="msg" data-ai-work="{{ url_for('activity.work_status', name=ai.name) }}"><b>The AI is checking {{ what }}.</b> <span class="ai-left" aria-live="polite"></span> It opens here by itself when it is ready, and the AI goes on if you leave this page.</div>
+{% else %}<div class="msg err" role="alert"><b>The AI could not check {{ what }} to the end, so what it did not check is not offered.</b> {{ ai.note or '' }}
+<form method="post" action="{{ again }}"><button class="secondary small" name="do" value="ask">Try again</button></form></div>{% endif %}{% endmacro %}

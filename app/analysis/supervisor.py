@@ -8,7 +8,7 @@ import json
 import time
 
 from .. import store
-from . import council, dossier, guide, llm, words
+from . import council, dossier, guide, llm, words, today
 
 MAX_UNITS = 16          # most games Groq reviews in one page load, which keeps a load inside Groq's free rate limit
 
@@ -113,10 +113,12 @@ def vet_selections(con, sels, mode):
 
 def _ask(con, sels, mode):
     picks = store.find_picks(con, sels)
-    units, cache = [], {}
+    units, cache, blind = [], {}, set()
     for i, (s, p) in enumerate(zip(sels, picks)):
         ev = _event(con, s["eventId"])
         if not ev or not p:
+            if today.STRONG:
+                blind.add(i)
             continue
         bb = str(ev.get("sport_id") or "") == "sr:sport:2"
         units.append(unit(con, f"{s['eventId']}#{i}", ev, [option(p["label"], ev.get("home"), ev.get("away"), bb, p["odds"], p["prob"], p.get("push_prob"), con, p)], cache))
@@ -131,7 +133,7 @@ def _ask(con, sels, mode):
             return [], [{"why": f"{n} ticked pick{'s have' if n != 1 else ' has'} not been checked by the supervisor, so {'they' if n != 1 else 'it'} can't go into a code yet. "
                                 f"{why}. Try again after that, or turn off strict review in Settings to make codes without the check."}], state
         return sels, [{"why": f"Groq could not review these picks ({note or 'no answer'}), so they were not reviewed."}], state
-    drop, notes = set(), []
+    drop, notes = set(blind), [{"why": "One pick is of a game that is not saved here, so the AI could not check it and it was left out."} for _ in blind]
     for u in units:
         i = int(u["id"].rsplit("#", 1)[1])
         v = verdicts.get(u["id"])

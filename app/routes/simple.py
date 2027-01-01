@@ -378,10 +378,7 @@ def today_page(markets=False):
     if ai_on and not here and any(x["id"] not in verdicts for x in facts):
         from . import activity as reviews
         job = {"sport": sport, "mode": mode, "start": max(start_ms, now), "end": end_ms, "f": f}
-        reviewing = reviews.offer(job)
-        if not reviewing and not markets and store.settings(con).get("ai_go") == sport:          # he pressed "Get the picks" for this list
-            store.save_settings(con, ai_go=None)
-            reviewing = reviews.request_review(current_app._get_current_object(), [job], again=True)
+        reviewing = reviews.offer(job) or reviews.request_review(current_app._get_current_object(), [job])
         ai_note = None if reviewing else reviews.why_undecided(job)
     try:
         store.save_settings(con, last_cover=[sum(1 for x in facts if (x.get("stats") or {}).get("found")), len(facts)])
@@ -505,6 +502,40 @@ def _span_in(con, sport, now):
     return (day(r["a"]), day(r["z"])) if r["a"] else None
 
 
+def _search(con, goal, picks, pool, bb_of, ask):
+    """(ways, picks, verdicts, games the AI left out, note, games left): the likeliest way to these odds. A game the AI refuses gives way to another one. ask: the AI
+    looks at picks it has not decided yet; else only what it decided before counts."""
+    dropped = []
+    for turn in range(8):
+        ways, got = _reach(pool, goal, picks)
+        facts = [_facts(con, c, [c], bb_of[c["event_id"]]) for c in got]
+        verdicts, note = supervise.complete(con, facts, "cost", task="slip", wait=True) if ask else (supervise.saved(con, facts, "cost", "slip"), None)
+        out = {e for e, v in verdicts.items() if v["choice"] is None}
+        if not out:
+            return ways, got, verdicts, dropped, note, pool
+        dropped += [c["match"] for c in got if c["event_id"] in out]
+        pool = [p for p in pool if p[0]["event_id"] not in out]
+    return [], [], {}, dropped, None, pool
+
+
+def _checked(con, name, wanted, pool, bb_of, again=False):
+    """[(ways, picks, verdicts, dropped, note, pool, ai)] for each (odds, number of picks). Picks stand there only when the AI has approved all of them; until
+    then they are empty and ai says what it is doing."""
+    from . import activity as work
+    look = lambda c, ask: [_search(c, goal, n, pool, bb_of, ask) for goal, n in wanted]
+    done = lambda g: all(c["event_id"] in g[2] for c in g[1])
+    got = look(con, False)
+    if not llm.active(con) or all(map(done, got)):
+        return [(*g, None) for g in got]
+
+    def check(own, tell):
+        return next((g[4] or "It gave no usable answer for one of the picks." for g in look(own, True) if not done(g)), None)
+    ai = {**work.work_on(name, check, again), "name": name}
+    if not ai["on"]:
+        got = look(con, False)
+    return [(*g, None) if done(g) else ([], [], {}, g[3], None, g[5], ai) for g in got]
+
+
 def parlay():
     """The person writes total odds, or opens one of three ready slips; the system finds games and bets of any type that reach them with the best chance. A
     game the AI left out on Value Singles is not used. It may leave another one out here, and then the next best way is found without that game."""
@@ -518,22 +549,15 @@ def parlay():
     asked = bool(goal) and not wrong
     f = filters_for(con, sports[0], MultiDict({"minp": a.get("minp")}) if a.get("minp") else None)
     skip = [x for x in a.getlist("skip") if x.startswith("sr:match:")][:40]
-    legs, ways, total, dropped, ai_note, five, ready = [], [], None, [], None, None, []
+    legs, ways, total, dropped, ai_note, five, ready, ai = [], [], None, [], None, None, [], None
     pool, bb_of, n_games, left = [], {}, 0, 0
     if not wrong:
         start, end = dates.window(first, last)
         pool, bb_of, n_games, left = _pool(con, sports, max(start, now), end, f, set(skip))
     if asked:
         goal = min(goal, 10000.0)
-        for turn in range(3):
-            ways, got = _reach(pool, goal, picks)
-            facts = [_facts(con, c, [c], bb_of[c["event_id"]]) for c in got]
-            verdicts, ai_note = supervise.complete(con, facts, "cost", task="slip")      # what was decided before is not asked again
-            out = {e for e, v in verdicts.items() if v["choice"] is None}
-            if not out or turn == 2:
-                break
-            dropped += [c["match"] for c in got if c["event_id"] in out]
-            pool = [p for p in pool if p[0]["event_id"] not in out]
+        name = "parlay:" + request.full_path
+        ways, got, verdicts, dropped, ai_note, pool, ai = _checked(con, name, [(goal, picks)], pool, bb_of)[0]
         outside_on = outside.active(con)
         for c in sorted(got, key=lambda c: c["start_ms"] or 0):
             leg = {**_card(c, bb_of[c["event_id"]]), "type_name": bet_types.NAMES.get(c.get("type")), "outside_says": outside.in_words(c.get("outside")) if outside_on else None,
@@ -546,22 +570,32 @@ def parlay():
             elif llm.active(con):
                 leg["ai"] = {"unreviewed": True, "reason": "", "confidence": "", "agrees": False, "flag": False}
             legs.append(leg)
-        total = target.totals(got)
+        total = target.totals(got) if got else None
         for s in ("fb", "bb"):
             record.remember(con, [c for c in got if bb_of[c["event_id"]] == (s == "bb")], s, now, own=f["own"])
         if total and total["prob"] < LONG_SHOT and goal > 5:
             easier = target.best_for_odds(pool, 5.0)
             five = target.totals(easier) if easier else None
     elif not wrong:
-        for odds, name in READY:
-            got = target.best_for_odds(pool, odds)
+        found = _checked(con, f"ready:{sport}:{first}:{last}:{n_games}", [(odds, 0) for odds, _ in READY], pool, bb_of)
+        for (odds, name), (_, got, *_, ai) in zip(READY, found):
             if got:
                 ready.append({"name": name, "goal": odds, **target.totals(got), "picks": [
                     {"match": c["match"], "say": words.say(c["label"], c["home"], c["away"], c, bb_of[c["event_id"]]), "odds": c["odds"]} for c in sorted(got, key=lambda c: c["start_ms"] or 0)]})
     n_saved = con.execute("SELECT COUNT(*) AS n FROM events WHERE full_at IS NOT NULL AND start_ms>?", (now,)).fetchone()["n"]
     keep = {k: v for k, v in {"odds": f"{goal:g}" if goal else None, "sport": sport, "minp": a.get("minp") if f["own"] else None, "from": dates.show(first.isoformat()), "to": dates.show(last.isoformat())}.items() if v}
     return render_template("simple/parlay.html", legs=legs, ways=ways, total=total, goal=goal, sport=sport, f=f, wins=list(choice.WINS), asked=asked, wrong=wrong, dropped=dropped, ready=ready, keep=keep,
-                           skip=skip, five=five, left=left, n_games=n_games, n_saved=n_saved, ai_note=ai_note, from_day=dates.show(first.isoformat()), to_day=dates.show(last.isoformat()))
+                           skip=skip, five=five, ai=ai, left=left, n_games=n_games, n_saved=n_saved, ai_note=ai_note, from_day=dates.show(first.isoformat()), to_day=dates.show(last.isoformat()))
+
+
+@bp.post("/build/again")
+def ai_again():
+    """The AI could not finish a slip: try once more."""
+    from . import activity as work
+    back = request.args.get("back") or ""
+    for k in [k for k, v in work._WORK.items() if not v["on"] and k.startswith(("parlay:", "ready:"))]:
+        work._WORK.pop(k, None)
+    return redirect(back if back.startswith("/build") else url_for("simple.build"))
 
 
 @bp.route("/build")

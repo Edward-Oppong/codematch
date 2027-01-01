@@ -723,7 +723,9 @@ def make_code(raws, **extra):
                 sels.append(s_)
     if not sels:
         return jsonify(error="Tick at least one pick first."), 400
-    from ..analysis import disguise, gate, supervisor
+    from ..analysis import disguise, gate, supervisor, today
+    if today.STRONG and not supervisor.active(get_db()):            # the AI is the last layer before a code (Eddie, 1 Jan 2027)
+        return jsonify(error="The AI is off, and no code is made from picks it has not checked. Add your Groq key in Settings."), 400
     sels, started = gate.filter_ticked(get_db(), sels)
     if not sels:
         return jsonify(error=(started[0]["why"] if started else "Tick at least one pick first.")), 400

@@ -1,11 +1,9 @@
 """Codes: fetch as many as the person asks for, see which games they share, and check or fix each one. One page with three views."""
-import logging
 import math
 import re
-import threading
 import time
 
-from flask import Blueprint, current_app, jsonify, redirect, render_template, request, url_for
+from flask import Blueprint, jsonify, redirect, render_template, request, url_for
 
 from .. import store
 from ..analysis import check
@@ -20,8 +18,8 @@ MOST = 500                                        # codes in one fetch, as far a
 PAGES = 25                                        # Code Hub pages of one band of odds
 LEGS = 50                                         # picks SportyBet takes in one code
 FRESH = 1800                                      # a game fetched this many seconds ago is not fetched again
-SHOWN = 10                                        # suggested codes
-LOOKS = 40                                        # weak picks put to the AI in six hours: a taken out pick can bring another code up, and that must end
+SHOWN = 6                                         # suggested codes
+LOOKS = 90                                        # picks put to the AI in six hours: a taken out pick can bring another code up, and that must end
 BANDS = ((1, 10), (10, 100), (100, None))         # small, middle and big total odds: an even share of each, so one kind of code does not fill the list
 PER_PAGE = 14                                     # a Code Hub page holds about 20, of which some cannot be used
 MAX_GAMES = 100                                   # games fetched in full after the codes, the most shared first
@@ -55,22 +53,41 @@ def index():
     view = "games" if request.args.get("view") == "games" else "codes"
     games, ticked, total, goal = [], None, None, num(request.args, "odds", None)
     least = int(min(max(num(request.args, "min", 2) or 2, 2), 50))
-    top, rest, best, weak = [], [], None, 0
+    top, rest, best, ai, waiting = [], [], None, None, []
     if view == "games":
         games = shared.compare(con, live, now, least)
+        ai = checked_rows(con, f"shared:{which}:{least}", [o for g in games for o in g["options"] if o["tags"]])
+        if llm.active(con):                                      # what the AI has not approved cannot go in a slip
+            for g in games:
+                for o in g["options"]:
+                    o.setdefault("ok", None)
+        else:
+            for g in games:
+                for o in g["options"]:
+                    o["ok"] = True
         if goal:
             goal = min(max(goal, 1.01), 10000)
-            ticked, total = shared.for_odds(games, goal)
+            ticked, total = shared.for_odds([{**g, "options": [o for o in g["options"] if o["ok"]]} for g in games], goal)
     elif live:
         done = fixed_all(con, list(live), legs_by_code, now)
-        top, best = suggested(done), best_of_all(done)
-        names = {d["code"] for d in top}
+        top, best = suggested(done, llm.active(con)), best_of_all(done)
+        names, ai = {d["code"] for d in top}, None
+        coming_in = (_job(con) or {}).get("slips") and (_job(con) or {}).get("status") in ("waiting", "fetching")
+        if llm.active(con):                                      # only what the AI has checked is suggested
+            if any(shared.unseen(d) for d in top) and not coming_in:
+                ai = _ai_for(con, which)
+                if not ai["on"]:
+                    done = fixed_all(con, list(live), legs_by_code, now)
+                    top, best = suggested(done, True), best_of_all(done, seen=True)
+                    names = {d["code"] for d in top}
+            waiting = [d for d in top if shared.unseen(d)]
+            top, best = [d for d in top if d not in waiting], best_of_all(done, seen=True)
+            ai = ai if waiting else None
         rest = sorted((d for d in done if d["code"] not in names), key=lambda d: -((d["after"] or {}).get("prob") or 0))
-        weak = len({r["ask"]["id"] for d in top for r in d["rows"] if r.get("ask") and not r.get("ai")}) if len(shared.verdicts(con)) < LOOKS else 0
     j = _job(con) or {}
     return render_template("slips/index.html", rows=rows, view=view, which=which, n_live=len(live), n_all=len(store.pulled_codes(con)), games=games, least=least, goal=goal,
                            ticked=ticked or set(), total=total, key=lambda s: shared._key(s), missing=sum(not g["imported"] for g in games), most=MOST, at=_set(con).get("at"), legs_most=LEGS,
-                           asked=_set(con).get("asked"), want=_set(con).get("want") or 20, top=top, rest=rest, best=best, weak=weak, weak_on=_WEAK["on"], ai_on=llm.active(con), n_over=len(rows) - len(live),
+                           asked=_set(con).get("asked"), want=_set(con).get("want") or 20, top=top, rest=rest, best=best, ai=ai, waiting=len(waiting), ai_on=llm.active(con), n_over=len(rows) - len(live),
                            coming=j["id"] if j.get("slips") and j.get("status") in ("waiting", "fetching") else None)
 
 
@@ -83,8 +100,14 @@ def fix():
         return redirect(url_for("slips.index", which=request.args.get("which")))
     legs_by_code = store.load_all_legs(con)
     aim = "odds" if request.args.get("aim") == "odds" else "chance"
-    done = fixed_all(con, [one] if one in legs_by_code else [], legs_by_code, now, aim)
-    return render_template("slips/fix.html", done=done, one=one, aim=aim, keep=shared.KEEP)
+    from ..analysis import llm
+    get = lambda: fixed_all(con, [one] if one in legs_by_code else [], legs_by_code, now, aim)
+    done, ai = get(), None
+    if llm.active(con) and any(r.get("ask") and r["act"] in ("keep", "swap") for d in done for r in shared.unseen(d)):
+        ai = _ai_for(con, "last", one, aim)
+        done = done if ai["on"] else get()
+        ai = ai if any(r.get("ask") and r["act"] in ("keep", "swap") for d in done for r in shared.unseen(d)) else None
+    return render_template("slips/fix.html", ai=ai, ai_on=llm.active(con), done=done, one=one, aim=aim, keep=shared.KEEP)
 
 
 @bp.post("/slips/fetch")
@@ -254,13 +277,13 @@ def fixed_all(con, codes, legs_by_code, now, aim="chance"):
     """[{code, rows, before, after, ...}] of every code with a game to come, fixed by the rules and by what the AI said before about their weak picks."""
     codes = [c for c in codes if any((l["start_ms"] or 0) > now for l in legs_by_code.get(c) or [])]
     by_game = shared.options_of(con, {l["event_id"] for c in codes for l in legs_by_code[c]}, now)
-    memo, said = {}, shared.verdicts(con) if aim == "chance" else {}
+    memo, said = {}, shared.verdicts(con)
     return [{"code": c, **shared.repair(con, legs_by_code[c], by_game, now, aim, said=said, memo=memo)} for c in codes]
 
 
-def suggested(done):
+def suggested(done, ai=False):
     """The best fixed codes: likeliest first, total odds of 1.40 or more, wins at least 1 in 10. Of two that are nearly the same only the better one."""
-    good = [d for d in done if d["after"] and d["after"]["prob"] and d["after"]["n"] >= 2 and d["after"]["odds"] >= 1.4 and d["after"]["prob"] >= shared.WORTH]
+    good = [d for d in done if not (ai and (d["unknown"] or d["blind"])) and d["after"] and d["after"]["prob"] and d["after"]["n"] >= 2 and d["after"]["odds"] >= 1.4 and d["after"]["prob"] >= shared.WORTH]
     good.sort(key=lambda d: -d["after"]["prob"] * d["after"]["odds"] ** 0.5)          # a likely code first, but not only the shortest ones
     out, seen = [], []
     for d in good:
@@ -274,12 +297,12 @@ def suggested(done):
     return out
 
 
-def best_of_all(done, goal=5.0):
+def best_of_all(done, goal=5.0, seen=False):
     """One slip from the picks that stand in two or more fixed codes: the likeliest way to total odds of about 5."""
     n, picks = {}, {}
     for d in done:
         for r in d["rows"]:
-            if r["act"] in ("keep", "swap") and (r["new"] or r).get("prob"):
+            if r["act"] in ("keep", "swap") and (r["new"] or r).get("prob") and (r["ai"] or not seen):
                 x = r["new"] or r
                 k = shared._key(x["sel"])
                 n[k] = n.get(k, 0) + 1
@@ -298,7 +321,7 @@ def _sheets(con, top, now):
     out = []
     for d in top:
         for r in d["rows"]:
-            if r.get("ask") and r["ask"]["id"] not in {x["id"] for x in out}:
+            if r.get("ask") and not r["ai"] and r["act"] in ("keep", "swap") and r["ask"]["id"] not in {x["id"] for x in out}:
                 a = r["ask"]
                 ev = con.execute("SELECT home, away, sport_id, tournament, start_ms FROM events WHERE event_id=?", (r["event_id"],)).fetchone()
                 if ev:
@@ -309,56 +332,101 @@ def _sheets(con, top, now):
 
 @bp.post("/slips/review")
 def review_weak():
-    """He told the AI to look at the weak picks of the suggested codes. It goes on until none is left, whatever page he is on."""
-    from ..analysis import llm
-    which = "all" if request.form.get("which") == "all" else "last"
-    if current_app.config.get("TESTING"):
-        return jsonify(**_few_weak(get_db(), which))
-    if llm.active(get_db()) and not _WEAK["on"]:
-        _WEAK.update(on=True, left=None, note=None)
-        threading.Thread(target=_all_weak, args=(current_app._get_current_object(), which), daemon=True).start()
-    return jsonify(**_WEAK)
+    """Try again, after the AI could not finish."""
+    con, one = get_db(), (request.args.get("code") or "").upper()
+    which, aim = "all" if request.args.get("which") == "all" else "last", "odds" if request.args.get("aim") == "odds" else "chance"
+    _ai_for(con, which, one, aim, again=True)
+    return redirect(url_for("slips.fix", code=one, aim=aim) if one else url_for("slips.index", which=which))
 
 
-@bp.get("/slips/review")
-def weak_status():
-    return jsonify(**_WEAK)
+LISTED = 30                                       # picks of one list the AI looks at, from the top
 
 
-_WEAK = {"on": False, "left": None, "note": None}
+def checked_rows(con, name, rows, match=None):
+    """Mark each row (sel, odds) with ok: True when the AI approved it, False when it left it out (no says why), None when it has not looked. It starts on the first
+    LISTED of them by itself. Returns what the AI is doing, or None when nothing is left to do. With the AI off every ok is None."""
+    from ..analysis import llm, supervisor
+    from .activity import work_on
+    rid = lambda r: "row:" + "|".join(map(str, shared._key(r["sel"])))
 
-
-def _all_weak(app, which):
-    from ..db import connect
-    con = connect(app.config["DB_PATH"])
-    try:
-        with app.app_context():
-            while True:
-                got = _few_weak(con, which)
-                _WEAK.update(left=got["left"], note=got.get("note"))
-                if not got["left"] or got.get("note"):
-                    return
-    except Exception:
-        logging.getLogger("codematch").exception("The check of weak picks stopped")
-        _WEAK["note"] = "The check stopped because of a fault in the app."
-    finally:
-        _WEAK["on"] = False
-        con.close()
-
-
-def _few_weak(con, which):
-    """One question to the AI about a few weak picks. A pick in many codes is decided once."""
-    from ..analysis import llm
-    now = now_ms()
+    def mark(c):
+        seen = shared.verdicts(c)
+        for r in rows:
+            v = seen.get(rid(r))
+            r["ok"] = v["choice"] is not None if v else True if supervisor._approved(c, r["sel"], r) else None
+            r["no"] = (v["reason"] or "it gave no reason.") if v and v["choice"] is None else None
+        return [r for r in rows[:LISTED] if r["ok"] is None and r.get("odds")]
     if not llm.active(con):
+        for r in rows:
+            r["ok"] = r["no"] = None
+        return None
+    if not mark(con):
+        return None
+
+    def check(own, tell):
+        while True:
+            todo = mark(own)
+            tell(len(todo))
+            if not todo:
+                return None
+            if len(shared.verdicts(own)) >= LOOKS:
+                return f"It has checked {LOOKS} picks in the last six hours. The rest waits, so your free limit lasts."
+            part, units, cache = todo[:llm.BATCH], [], {}
+            for r, p in zip(part, store.find_picks(own, [r["sel"] for r in part])):
+                ev = supervisor._event(own, r["sel"]["eventId"])
+                if ev and p:
+                    bb = str(ev.get("sport_id") or "") == "sr:sport:2"
+                    units.append(supervisor.unit(own, rid(r), ev, [supervisor.option(p["label"], ev.get("home"), ev.get("away"), bb, p["odds"], p["prob"], p.get("push_prob"), own, p)], cache))
+            got, note = llm.judge(own, units, "cost", task="slip") if units else ({}, None)
+            if units and not got:
+                return note or "It gave no usable answer."
+            blind = {rid(r): {"choice": None, "reason": "Its game is not fetched, so it could not be checked."} for r in part if rid(r) not in {u["id"] for u in units}}
+            shared.keep_verdicts(own, {**got, **blind})
+            supervisor.remember_approved(own, [(r["sel"], r["odds"]) for r in part if (got.get(rid(r)) or {}).get("choice") is not None])
+    ai = {**work_on(name, check), "name": name}
+    return ai if mark(con) else None
+
+
+@bp.post("/review/again")
+def again():
+    """A list the AI could not finish: once more."""
+    from .activity import _WORK
+    back, name = request.args.get("back") or "", request.args.get("name") or ""
+    if name in _WORK and not _WORK[name]["on"]:
+        _WORK.pop(name, None)
+    return redirect(back if back.startswith("/") and not back.startswith("//") else url_for("slips.index"))
+
+
+def _ai_for(con, which, one="", aim="chance", again=False):
+    """The AI checks the picks of one code, or of the codes that could be suggested, until every pick is decided."""
+    from .activity import work_on
+    name = f"codes:{one or which}:{aim}"
+
+    def check(own, tell):
+        while True:
+            got = _few(own, which, one, aim)
+            tell(got["left"])
+            if not got["left"] or got["note"]:
+                return got["note"]
+    return {**work_on(name, check, again), "name": name}
+
+
+def _few(con, which, one="", aim="chance"):
+    """One question to the AI about a few picks. A pick in many codes is decided once. The first code is finished before the next one."""
+    from ..analysis import llm, supervisor
+    now, legs = now_ms(), store.load_all_legs(con)
+    done = fixed_all(con, [one] if one else [r["code"] for r in current(con, which)], legs, now, aim)
+    seen = shared.verdicts(con)
+    todo = [s for s in _sheets(con, done if one else suggested(done, True), now) if s["id"] not in seen]
+    if not todo:
         return {"left": 0, "note": None}
-    done = fixed_all(con, [r["code"] for r in current(con, which)], store.load_all_legs(con), now)
-    todo = [s for s in _sheets(con, suggested(done), now) if s["id"] not in shared.verdicts(con)]
-    if not todo or len(shared.verdicts(con)) >= LOOKS:
-        return {"left": 0, "note": None}
+    if len(seen) >= LOOKS:
+        return {"left": len(todo), "note": f"It has checked {LOOKS} picks of codes in the last six hours. The rest waits, so your free limit lasts."}
     got, note = llm.judge(con, todo[:llm.BATCH], "cost", task="audit")
     shared.keep_verdicts(con, got)
-    return {"left": len(todo) - len(got) if got else 0, "done": len(got), "note": note if not got else None}
+    bets = {r["ask"]["id"]: r["ask"]["options"] for d in done for r in d["rows"] if r.get("ask")}
+    supervisor.remember_approved(con, [(o["sel"], o["odds"]) for i, v in got.items() if v["choice"] is not None for o in [bets[i][v["choice"]]]])
+    return {"left": len(todo) - len(got), "note": None if got else note or "It gave no usable answer."}
 
 
 @bp.before_app_request

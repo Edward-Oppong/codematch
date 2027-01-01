@@ -19,7 +19,7 @@ import urllib.error
 import urllib.request
 
 from .. import store
-from . import activity
+from . import activity, today
 
 URL = "https://api.groq.com/openai/v1/chat/completions"
 DEFAULT_MODEL = "openai/gpt-oss-120b"
@@ -133,7 +133,7 @@ def config(con):
     model = (s.get("groq_model") or DEFAULT_MODEL).strip()
     return {"key": key, "model": RETIRED.get(model, model),
             "on": bool(s.get("groq_on", True)), "from_env": bool(os.environ.get("GROQ_API_KEY")),
-            "strict": bool(s.get("groq_strict", True))}
+            "strict": today.STRONG or bool(s.get("groq_strict", True))}
 
 
 def active(con):
@@ -368,6 +368,9 @@ def settle(v, game, mode, task="pick"):
     answer, and the free limit pays twice. A choice whose reason quotes a number that is not on the sheet stands without that reason. Built on
     news, a promise or too dear, it falls back to the system's own first pick. In a check of a slip or a code (task) a refused answer decides nothing."""
     got = _trust_rules(v, game, mode)
+    if got is None and task != "pick" and today.STRONG:            # the last layer before a code: what the AI does not want is not offered, even when its reason is weak
+        why = unfounded(v["reason"], game)
+        return {**v, "reason": "" if why else v["reason"]}
     if got is not None or task != "pick":
         return got
     why = unfounded(v["reason"], game) if v["reason"] else None
@@ -491,7 +494,7 @@ def judge(con, games, mode, task="pick"):
             elif raw is not None:
                 refused.append(g)
         passes = [i for i, (g, v) in chunk_verdicts.items() if v["choice"] is None]
-        if task != "pick" and len(chunk) >= 3 and len(passes) * 2 > len(chunk):
+        if task != "pick" and not today.STRONG and len(chunk) >= 3 and len(passes) * 2 > len(chunk):
             for i in passes:                       # flagging most of a slip at once is not trusted; for picks each pass already had to stand on a stat
                 refused.append(chunk_verdicts.pop(i)[0])
             note = "Groq left out most of the games in one batch, which is not trusted."

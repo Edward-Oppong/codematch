@@ -52,6 +52,12 @@
     fetch(document.getElementById("cm-activity").dataset.feed, { headers: { Accept: "application/json" } }).then(r => r.json())
       .then(d => { window.cmListening = !!d.listening; const tab = document.getElementById("act-tab"); if (tab) tab.textContent = d.listening ? "SportyBet tab connected" : ""; timer = setTimeout(poll, paint(d) ? 2500 : 9000); }).catch(() => { timer = setTimeout(poll, 15000); });
   }
+  const w = document.querySelector("[data-ai-work]");           // the AI is checking what this page will show
+  if (w) { const out = w.querySelector(".ai-left"), look = async () => {
+    let s; try { s = await (await fetch(w.dataset.aiWork)).json(); } catch (e) { setTimeout(look, 5000); return; }
+    if (!s.on) { location.reload(); return; }
+    if (out && s.left) out.textContent = s.left + " left.";
+    setTimeout(look, 2000); }; setTimeout(look, 1000); }
   poll();
   document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
 })();
