@@ -224,7 +224,7 @@ def test_every_day_brings_a_slip_for_the_odds_of_the_plan(client, con, arsenal):
     d = rollover.load(con)
     p = d["plans"][0]
     s = p["steps"][0]
-    assert p["state"] == "playing" and len(p["steps"]) == 1 and s["odds"] >= 1.5 - .01 and len({c["event_id"] for c in s["picks"]}) == len(s["picks"])
+    assert p["state"] == "playing" and len(p["steps"]) == 1 and 1.5 * .96 <= s["odds"] <= 1.5 * 1.12 and len(s["picks"]) >= 2 and all(c["prob"] >= .8 for c in s["picks"]) and len({c["event_id"] for c in s["picks"]}) == len(s["picks"])
     assert "do not place these bets" in client.get("/rollover/").get_data(as_text=True)
     for c in s["picks"]:
         c["status"] = "won"
@@ -236,6 +236,18 @@ def test_every_day_brings_a_slip_for_the_odds_of_the_plan(client, con, arsenal):
     from app.routes import rollover as page
     p = rollover.load(con)["plans"][0]
     assert page._window(p)[0] > max(c["start_ms"] for c in s["picks"])                         # one slip a day: the next one is for another day
+
+
+def test_a_slip_has_several_strong_games_near_the_odds_of_the_day():
+    c = lambda i, odds, prob: {"event_id": f"g{i}", "odds": odds, "prob": prob}
+    pool = [[c(i, 1.5, .655), c(i, 1.15, .845)] for i in range(6)]
+    got, strong = rollover.build(pool, 1.5)
+    assert strong and len(got) == 3 and len({x["event_id"] for x in got}) == 3 and all(x["prob"] >= .8 for x in got)         # never the one game at 1.50
+    near = [[c(i, 1.14, .85)] for i in range(6)]
+    assert len(rollover.build(near, 1.5)[0]) == 3 and len(rollover.build(near, 1.5, full=True)[0]) == 4                      # 1.48 is near enough, but not on the last day to a target
+    got, strong = rollover.build([[c(1, 1.5, .655)], [c(2, 1.3, .74)]], 1.5)
+    assert not strong and len(got) == 1                                                                                       # both together would be far over
+    assert rollover.build([[c(1, 1.12, .87)]], 1.5) == ([], False)
 
 
 def test_the_ai_checks_the_slip_of_the_day(client, con, arsenal, monkeypatch):

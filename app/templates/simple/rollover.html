@@ -47,6 +47,7 @@
 <section class="card" id="today"><h3>Day {{ p.steps|length + 1 }}{% if slip %}, {{ slip.when }}{% endif %}</h3>
   {% if slip %}<p class="big">Total odds <b>{{ '%.2f'|format(slip.odds) }}</b> from {{ slip.n }} pick{{ 's' if slip.n != 1 }}. Wins <b>{{ slip.prob|pct }}</b> of the time.</p>
   <ul class="plain day-list">{% for c in slip.picks %}<li><b class="res">{{ '%.2f'|format(c.odds) }}</b><span class="what">{{ c.match }} <small class="muted">{{ c.start_ms|kickoff }}</small><br>{{ c.say }} <small class="muted">wins {{ c.prob|pct }}</small><br><small class="muted">{% if c.ok %}Approved by the AI{{ ': ' ~ c.why if c.why }}{% else %}Not reviewed by the AI{% endif %}</small></span></li>{% endfor %}</ul>
+  {% if not slip.strong %}<p class="small warn"><b>Not enough strong picks that day.</b> This is the likeliest slip without them. Fetch more leagues for a better one, or wait a day.</p>{% endif %}
   {% if slip.note %}<p class="small muted">{{ slip.note }}</p>{% endif %}
   <p class="small muted">If it wins you have {{ money(p.pot * slip.odds + p.kept) }}. If it loses, {{ money(p.pot) }} is gone.</p>
   <form method="post" class="actions"><input type="hidden" name="slip" value="{{ slip.id }}"><button name="do" value="take">Take this slip</button> <button class="link" name="do" value="end">End the plan here</button></form>

@@ -30,9 +30,10 @@ def slip_of_the_day(con, p):
     pool, bb_of, n, _ = simple._pool(con, ("fb", "bb"), start, end, choice.parse({}, None, "fb"), set())
     if not pool:
         return None, f"No fetched game with a good bet on {when}. Get the leagues of that day on Value Singles. If there is still none, skip the day: that is part of the plan."
-    goal, got, said, note = plan_.need(p), [], {}, None
+    goal, got, said, note, strong = plan_.need(p), [], {}, None, True
+    full = bool(p.get("target")) and len(p["steps"]) + 1 >= p["days"]
     for turn in range(3):
-        got = target.best_for_odds(pool, goal) or []
+        got, strong = plan_.build(pool, goal, full)
         said, note = llm.judge(con, [simple._facts(con, c, [c], bb_of[c["event_id"]]) for c in got], "cost", task="slip") if got else ({}, None)
         out = {e for e, v in said.items() if v["choice"] is None}
         if not out:
@@ -44,7 +45,7 @@ def slip_of_the_day(con, p):
     rows = [{**{k: c[k] for k in ("event_id", "match", "label", "odds", "prob", "sel", "odesc", "start_ms")}, "sport_id": "sr:sport:2" if bb_of[c["event_id"]] else "sr:sport:1",
              "say": words.say(c["label"], c["home"], c["away"], c, bb_of[c["event_id"]]), "why": (said.get(c["event_id"]) or {}).get("reason"), "ok": c["event_id"] in said}
             for c in sorted(got, key=lambda c: c["start_ms"] or 0)]
-    return {"picks": rows, "when": when, "note": note, "id": _id(rows), **target.totals(got)}, None
+    return {"picks": rows, "when": when, "note": note, "strong": strong, "need": goal, "id": _id(rows), **target.totals(got)}, None
 
 
 def _id(rows):

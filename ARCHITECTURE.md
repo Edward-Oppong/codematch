@@ -395,5 +395,6 @@ of picks and how fetched codes ended.
 three at a time, each pick once, at most LOOKS in six hours. Only games that two or more codes share are fetched; `/slips/prepare` brings the rest of one code.
 
 `analysis/rollover.py`: a start amount and either a target with 1 to 30 days or the total odds of every day. `options` shows each number of days with its chance, `need`
-works out the odds of the next day again after every win, and `routes/rollover.slip_of_the_day` finds that slip and has the AI check it. One slip a day, the first plan is
+works out the odds of the next day again after every win, and `routes/rollover.slip_of_the_day` finds that slip
+(`build`: two or more games, every pick wins 8 times in 10, total odds a little under or over what the day needs) and has the AI check it. One slip a day, the first plan is
 practice, stop is the first choice after a win, a loss ends it.
