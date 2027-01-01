@@ -22,6 +22,7 @@ SHOWN = 6                                         # suggested codes
 LOOKS = 90                                        # picks put to the AI in six hours: a taken out pick can bring another code up, and that must end
 BANDS = ((1, 10), (10, 100), (100, None))         # small, middle and big total odds: an even share of each, so one kind of code does not fill the list
 PER_PAGE = 14                                     # a Code Hub page holds about 20, of which some cannot be used
+EACH_PAGE = 20                                    # codes on one page, each with all its games
 MAX_GAMES = 100                                   # games fetched in full after the codes, the most shared first
 SET = "slips_set"
 CHECKED = "slips_checked"
@@ -50,11 +51,20 @@ def index():
     legs_by_code, rows = store.load_all_legs(con), [r for r in current(con, which)]
     rows = [r for r in rows if legs_by_code.get(r["code"])]
     live = {r["code"]: legs_by_code[r["code"]] for r in rows if any((l["start_ms"] or 0) > now for l in legs_by_code[r["code"]])}
-    view = "games" if request.args.get("view") == "games" else "codes"
+    view = request.args.get("view") if request.args.get("view") in ("games", "each") else "codes"
     games, ticked, total, goal = [], None, None, num(request.args, "odds", None)
     least = int(min(max(num(request.args, "min", 2) or 2, 2), 50))
     top, rest, best, ai, waiting = [], [], None, None, []
-    if view == "games":
+    each, page, pages = [], max(1, int(num(request.args, "page", 1) or 1)), 1
+    if view == "each":                                           # every code as it is: its games, bets and chances. The AI starts on the page of a fix
+        pages = max(1, math.ceil(len(rows) / EACH_PAGE))
+        page = min(page, pages)
+        for r in rows[(page - 1) * EACH_PAGE:page * EACH_PAGE]:
+            legs = legs_by_code[r["code"]]
+            by_game = shared.options_of(con, {l["event_id"] for l in legs}, now)
+            d = shared.repair(con, legs, by_game, now)
+            each.append({"code": r["code"], "rows": d["rows"], **shared.report(d, legs, now)})
+    elif view == "games":
         games = shared.compare(con, live, now, least)
         ai = checked_rows(con, f"shared:{which}:{least}", [o for g in games for o in g["options"] if o["tags"]])
         if llm.active(con):                                      # what the AI has not approved cannot go in a slip
@@ -85,7 +95,7 @@ def index():
             ai = ai if waiting else None
         rest = sorted((d for d in done if d["code"] not in names), key=lambda d: -((d["after"] or {}).get("prob") or 0))
     j = _job(con) or {}
-    return render_template("slips/index.html", rows=rows, view=view, which=which, n_live=len(live), n_all=len(store.pulled_codes(con)), games=games, least=least, goal=goal,
+    return render_template("slips/index.html", rows=rows, each=each, page=page, pages=pages, lost=_set(con).get("lost") or [] if which == "last" else [], view=view, which=which, n_live=len(live), n_all=len(store.pulled_codes(con)), games=games, least=least, goal=goal,
                            ticked=ticked or set(), total=total, key=lambda s: shared._key(s), missing=sum(not g["imported"] for g in games), most=MOST, at=_set(con).get("at"), legs_most=LEGS,
                            asked=_set(con).get("asked"), want=_set(con).get("want") or 20, top=top, rest=rest, best=best, ai=ai, waiting=len(waiting), ai_on=llm.active(con), n_over=len(rows) - len(live),
                            coming=j["id"] if j.get("slips") and j.get("status") in ("waiting", "fetching") else None)
@@ -101,13 +111,79 @@ def fix():
     legs_by_code = store.load_all_legs(con)
     aim = "odds" if request.args.get("aim") == "odds" else "chance"
     from ..analysis import llm
+    legs = legs_by_code.get(one) or []
+    was = math.prod(l["odds"] for l in legs) if legs else None
+    goal = num(request.args, "goal", None)
+    if goal and legs:
+        goal = min(max(goal, 1.01), 10000)
+        d, ai, most = _to_odds(con, one, legs, goal, now)
+        was = d["before"]["odds"] if d and d["before"] else was
+        return render_template("slips/fix.html", ai=ai, ai_on=llm.active(con), done=[d] if d else [], one=one, aim="goal", goal=goal, was=was, most=most, keep=shared.KEEP, text=_text(one, d) if d and not ai else None)
     get = lambda: fixed_all(con, [one] if one in legs_by_code else [], legs_by_code, now, aim)
     done, ai = get(), None
     if llm.active(con) and any(r.get("ask") and r["act"] in ("keep", "swap") for d in done for r in shared.unseen(d)):
         ai = _ai_for(con, "last", one, aim)
         done = done if ai["on"] else get()
         ai = ai if any(r.get("ask") and r["act"] in ("keep", "swap") for d in done for r in shared.unseen(d)) else None
-    return render_template("slips/fix.html", ai=ai, ai_on=llm.active(con), done=done, one=one, aim=aim, keep=shared.KEEP)
+    return render_template("slips/fix.html", ai=ai, ai_on=llm.active(con), done=done, one=one, aim=aim, goal=None, was=was, most=None, keep=shared.KEEP, text=_text(one, done[0]) if done and not ai else None)
+
+
+def _to_odds(con, code, legs, goal, now, again=False):
+    """(the code rebuilt to these total odds, what the AI is doing, the most its games can reach). Only shown when the AI has approved every pick in it: a bet it does not
+    want gives way to the next best way."""
+    from ..analysis import llm, review, supervisor
+    from . import simple
+    from .activity import work_on
+    name = f"goal:{code}:{goal:g}"
+
+    def look(c, ask):
+        by_game, refused, note = shared.options_of(c, {l["event_id"] for l in legs}, now), set(), None
+        bb = {l["event_id"]: l.get("sport_id") == "sr:sport:2" for l in legs}
+        for _ in range(12):
+            d, got = shared.to_odds(c, legs, by_game, now, goal, refused)
+            if not d:
+                return None, got, None, True
+            sheets = [simple._facts(c, x, [x], bb[x["event_id"]]) for x in got]
+            said, note = review.complete(c, sheets, "cost", task="slip", wait=True) if ask else (review.saved(c, sheets, "cost", "slip"), None)
+            no = {shared._key(x["sel"]) for x in got if (said.get(x["event_id"]) or {"choice": 0})["choice"] is None}
+            if not no:
+                for r in d["rows"]:
+                    if r["act"] in ("keep", "swap") and r["event_id"] in said:
+                        r["ai"] = said[r["event_id"]]["reason"] or "Approved."
+                supervisor.remember_approved(c, [(x["sel"], x["odds"]) for x in got if x["event_id"] in said])
+                return d, None, note, all(x["event_id"] in said for x in got)
+            refused |= no
+        return None, None, None, True
+    d, most, _, done = look(con, False)
+    if d:
+        d["code"] = code
+    if done or not llm.active(con):
+        return d, None, most
+
+    def check(own, tell):
+        _, _, note, ok = look(own, True)
+        return None if ok else note or "It gave no usable answer for one of the picks."
+    ai = {**work_on(name, check, again), "name": name}
+    if not ai["on"]:
+        d, most, _, done = look(con, False)
+        if d:
+            d["code"] = code
+        if done:
+            return d, None, most
+    return d, ai, most
+
+
+def _text(code, d):
+    """The review in plain text, to send to the person whose code it is."""
+    if not d.get("after") or not d.get("before"):
+        return None
+    wins = lambda p: (f"wins about {p:.0%} of the time" if p >= 0.1 else f"wins about 1 time in {1 / p:.0f}") if p else "chance not known"
+    out = [f"Review of code {code}", f'Your code: total odds {d["before"]["odds"]:.2f} from {d["before"]["n"]} picks, {wins(d["before"]["prob"])}.', ""]
+    for r in d["rows"]:
+        x = r["new"] or r
+        bet = f'{x["say"]} @ {x["odds"]:.2f}'
+        out.append(f'{r["match"]}: ' + (f"keep {bet}" if r["act"] == "keep" else f'change "{r["say"]}" to {bet}' if r["act"] == "swap" else f'not checked, {bet}' if r["act"] == "unknown" else f'take out "{r["say"]}"' + (f' ({r["why"]})' if r["why"] else "")))
+    return "\n".join(out + ["", f'Fixed: total odds {d["after"]["odds"]:.2f} from {d["after"]["n"]} picks, {wins(d["after"]["prob"])}.', "These are chances, not promises. Any code can lose. Only play what you can afford to lose. 18+"])
 
 
 @bp.post("/slips/fetch")
@@ -140,7 +216,7 @@ def fetch():
                 reqs.append({**r, "label": f"{r['label']}, {name}"})
     job = make_job(con, f"{want} booking code{'s' if want != 1 else ''}", reqs)
     job.update(next="slips", slips={"want": want, "codes": good, "had": [c["code"] for c in store.codes(con)], "since": int(time.time())}, ticked=True,
-               redirect_to=url_for("slips.index"))
+               redirect_to=url_for("slips.index", view="each") if good else url_for("slips.index"))
     _save(con, job)
     return jsonify(id=job["id"], n=len(reqs), notes=[])
 
@@ -234,14 +310,14 @@ def chosen(con, job):
                 store.delete_code(con, c["code"])
     if not keep:
         return [], None
-    store.put_blob(con, SET, "meta", {"codes": keep, "want": s["want"], "at": int(time.time())})
+    store.put_blob(con, SET, "meta", {"codes": keep, "want": s["want"] if not s["codes"] else _set(con).get("want") or 20, "at": int(time.time()), "lost": [c for c in s["codes"] or [] if c not in keep]})
     count, names = {}, {}
     for c in keep:
         for e in {l["event_id"] for l in legs[c] if (l["start_ms"] or 0) > now_ms()}:
             count[e] = count.get(e, 0) + 1
         names.update({l["event_id"]: l["match"] for l in legs[c]})
     fresh = _fresh(con)
-    least = 1 if len(keep) <= 3 else 2                                     # with many codes only the games they share; a code's own games come when he opens its fix
+    least = 1 if s["codes"] or len(keep) <= 3 else 2                                     # with many codes only the games they share; a code's own games come when he opens its fix
     wanted = sorted((e for e in count if count[e] >= least), key=lambda e: -count[e])
     todo = [e for e in wanted if e not in fresh]
     more, both = max(0, len(todo) - MAX_GAMES), sum(n >= 2 for n in count.values())
@@ -261,7 +337,10 @@ def prepare():
     """Before one code is fixed: fetch the games in it that are not here yet, so every pick can be checked. Answers {go} when nothing is missing."""
     from .bridge import _save, make_job
     con, c = get_db(), (request.form.get("code") or "").upper()
-    page, legs = url_for("slips.fix", code=c), store.load_legs(con, c)
+    goal = num(request.form, "goal", None)
+    if "goal" in request.form and not (goal and 1.01 <= goal <= 10000):
+        return jsonify(error="Write the total odds you want, like 5."), 400
+    page, legs = url_for("slips.fix", code=c, goal=f"{goal:g}" if goal else None), store.load_legs(con, c)
     have = {r[0] for r in con.execute("SELECT event_id FROM events WHERE full_at>?", (int(time.time()) - 12 * 3600,))}
     todo = {l["event_id"]: l["match"] for l in legs if (l["start_ms"] or 0) > now_ms() and l["event_id"] not in have}
     if not todo:
@@ -335,6 +414,10 @@ def review_weak():
     """Try again, after the AI could not finish."""
     con, one = get_db(), (request.args.get("code") or "").upper()
     which, aim = "all" if request.args.get("which") == "all" else "last", "odds" if request.args.get("aim") == "odds" else "chance"
+    goal, legs = num(request.args, "goal", None), store.load_legs(con, one) if one else []
+    if goal and legs:
+        _to_odds(con, one, legs, goal, now_ms(), again=True)
+        return redirect(url_for("slips.fix", code=one, goal=f"{goal:g}"))
     _ai_for(con, which, one, aim, again=True)
     return redirect(url_for("slips.fix", code=one, aim=aim) if one else url_for("slips.index", which=which))
 

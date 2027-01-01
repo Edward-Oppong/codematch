@@ -145,6 +145,66 @@ def keep_verdicts(con, new):
     con.commit()
 
 
+def _apart(r, label, c):
+    """Two different bets can read the same in plain words (to win, and to win with an early payout): then SportyBet's own names stand beside them."""
+    if r["new"] and r["new"]["say"] == r["say"]:
+        r["say"] += f" ({label.split(': ', 1)[0]})"
+        r["new"]["say"] += f" ({c['label'].split(': ', 1)[0]})"
+
+
+def report(d, legs, now_ms):
+    """A code as it was given to him, for the page that shows it: d is its repair(), for the words and the prices. {n, odds, prob, back, left, started, notes}."""
+    probs = [r["prob"] for r in d["rows"]]
+    live = [r for r in d["rows"] if (r["start_ms"] or 0) > now_ms]
+    for r in d["rows"]:
+        bad = []
+        if r["prob"] and r["prob"] < STRONG_PICK:
+            bad.append("weak")
+        if r["cost"] is not None and r["cost"] > KEEP:
+            bad.append("dear")
+        r["marks"], r["over"] = bad, r not in live
+    known = bool(probs) and all(probs)
+    odds, then = math.prod(r["odds"] for r in d["rows"]), math.prod(l["odds"] for l in legs)
+    return {"n": len(legs), "odds": odds, "then": then if abs(odds / then - 1) > 0.02 else None, "prob": math.prod(probs) if known else None, "back": 100 * math.prod(r["odds"] * r["prob"] for r in d["rows"]) if known else None,
+            "left": len(live), "weak": sum("weak" in r["marks"] for r in d["rows"]), "dear": sum("dear" in r["marks"] for r in d["rows"]),
+            "worst": min((r for r in live if r["prob"]), key=lambda r: r["prob"], default=None) if len(live) > 1 else None}
+
+
+def to_odds(con, legs, by_game, now_ms, goal, refused=()):
+    """The code rebuilt to total odds of about goal from its own games: the likeliest set of picks that reaches it, one a game, his own pick where it is part of the best
+    way, never a bet against it. refused: bets the AI did not want. Returns (repair() shaped result, [chosen bet]) or (None, the most these games can reach)."""
+    from .codes import leg_info
+    base = repair(con, legs, by_game, now_ms, "odds")
+    pool, no = {}, set(refused)
+    for l in legs:
+        if (l.get("start_ms") or 0) <= now_ms or l["event_id"] not in by_game or [x["event_id"] for x in legs].count(l["event_id"]) > 1:
+            continue
+        info, label, k = leg_info(l), f'{l["market"]}: {l["pick"]}', _key(_sel(l))
+        pool[l["event_id"]] = [c for c in by_game[l["event_id"]] if _key(c["sel"]) not in no and not c["push"] and c["cost"] <= bet_types.CEILING and c["prob"] >= 0.35
+                               and (_key(c["sel"]) == k or c["type"] not in bet_types.UNSEEN and _fits(c, info, label, l["match"]) is not None)]
+    games = [g for g in pool.values() if g]
+    got = (target.best_with_min_legs(games, goal, min(2, len(games))) or target.best_for_odds(games, goal)) if games else None
+    if not got:
+        return None, math.prod(max(c["odds"] for c in g) for g in games) if games else None
+    chosen = {c["event_id"]: c for c in got}
+    for r in base["rows"]:
+        c = chosen.get(r["event_id"])
+        r.update(ai=None, ask=None, new=None)
+        if c is None:
+            if r["why"] != "the game has started":
+                r.update(act="out", why="its game is not fetched" if r["event_id"] not in by_game else "these odds are reached more safely without it")
+        elif _key(c["sel"]) == _key(r["sel"]):
+            r.update(act="keep", why=None, odds=c["odds"], prob=c["prob"], cost=c["cost"])
+        else:
+            r.update(act="swap", why="this bet fits the odds you want with a better chance",
+                     new={"say": words.say(c["label"], c["home"], c["away"], c, bool(c.get("sport_id") == "sr:sport:2")), "odds": c["odds"], "prob": c["prob"], "cost": c["cost"], "sel": c["sel"]})
+            _apart(r, next(f'{l["market"]}' for l in legs if l["event_id"] == r["event_id"]), c)
+    use = [r["new"] or r for r in base["rows"] if r["act"] in ("keep", "swap")]
+    base.update(after={"n": len(use), "odds": math.prod(x["odds"] for x in use), "prob": math.prod(x["prob"] for x in use)}, sels=[x["sel"] for x in use],
+                changed=sum(r["act"] != "keep" for r in base["rows"]), unknown=0, blind=0)
+    return base, got
+
+
 def unseen(d):
     """Picks that would go into this fixed code and that the AI has not decided yet. A pick of a game that is not fetched cannot be decided."""
     return [r for r in d["rows"] if r["act"] in ("keep", "swap", "unknown") and not r["ai"]]
@@ -169,7 +229,7 @@ def repair(con, legs, by_game, now_ms, aim="chance", said=None, memo=None):
         same = next((c for c in cands or [] if _key(c["sel"]) == k), None)
         if same:
             odds, prob, cost = same["odds"], same["prob"], same["cost"]
-        r = {"match": l["match"], "start_ms": l.get("start_ms"), "say": _say((now or {}).get("label") or label, l["match"], sel, now, bb), "odds": odds, "prob": prob, "cost": cost,
+        r = {"match": l["match"], "league": l.get("league"), "start_ms": l.get("start_ms"), "say": _say((now or {}).get("label") or label, l["match"], sel, now, bb), "odds": odds, "prob": prob, "cost": cost,
              "sel": sel, "event_id": l["event_id"], "new": None, "act": "keep", "why": None, "ask": None, "ai": None}
         rows.append(r)
         if (l.get("start_ms") or 0) <= now_ms:
@@ -205,6 +265,7 @@ def repair(con, legs, by_game, now_ms, aim="chance", said=None, memo=None):
         new = c and {"say": words.say(c["label"], c["home"], c["away"], c, bb), "odds": c["odds"], "prob": c["prob"], "cost": c["cost"], "sel": c["sel"]}
         if new:
             r.update(act="swap", why=why, new=new)
+            _apart(r, label, c)
         else:
             r.update(act="out", why=why + ("" if better else ", and its game has nothing better"))
         if now and same and (new or not dear):            # a dear pick with nothing better is out by the price rule: nothing to ask

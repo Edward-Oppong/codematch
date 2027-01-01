@@ -207,7 +207,7 @@ def test_the_fix_page_offers_each_fixed_code_and_both_ways(client, con, hub, ars
     assert html.count("Make the fixed code") >= 1 and "Swap" in html and "Suggested codes" in html
     code = store.get_blob(con, slips.SET)[0]["codes"][0]
     one = client.get(f"/slips/fix?code={code}&aim=odds").get_data(as_text=True)
-    assert "Keep the odds close" in one and one.count('class="card fixed"') == 1 and f"Fix {code}" in one
+    assert "Fix to total odds" in one and one.count('class="card fixed"') == 1 and f"Fix {code}" in one
     assert client.get(f"/check/{code}").status_code == 200
     assert "Nothing to fix" in client.get("/slips/fix?code=NOPE99").get_data(as_text=True)
 

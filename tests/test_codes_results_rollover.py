@@ -189,6 +189,55 @@ def test_shared_games_offer_only_what_the_ai_approved(client, con, hub, arsenal,
     assert n and "The AI left it out: So it is." in html and 'name="sel"' in html
 
 
+def _paste(client, con, hub, arsenal):
+    """Two real codes, pasted with one that SportyBet does not know, with their games. Returns the two."""
+    _get(client, con, hub, arsenal)
+    now = int(time.time() * 1000)
+    two = [r["code"] for r in slips.current(con)][:2]
+    from app.routes.slips import chosen
+    add, said = chosen(con, {"slips": {"codes": [*two, "GONE99"], "want": 3, "had": [], "since": 0}})
+    assert "2 codes in" in said and now
+    return two
+
+
+def test_pasted_codes_show_every_game_and_its_chance(client, con, hub, arsenal):  # noqa: F811
+    r = client.post("/slips/fetch", data={"how": "paste", "codes": "AB12CD"}, headers=HERE)
+    from app.routes import bridge
+    assert r.status_code == 200 and bridge._job(con)["redirect_to"] == "/slips?view=each"
+    two = _paste(client, con, hub, arsenal)
+    html = client.get("/slips?view=each").get_data(as_text=True)
+    legs = store.load_all_legs(con)
+    assert html.count('class="card fixed code-report"') == 2 and "SportyBet did not give GONE99" in html and html.count("Fix to these odds") == 2
+    for c in two:
+        assert f'id="{c}"' in html and all(l["match"].replace("'", "&#39;") in html or l["match"] in html for l in legs[c])
+    assert client.post("/slips/prepare", data={"code": two[0], "goal": "x"}, headers=HERE).status_code == 400
+
+
+def test_a_code_is_fixed_to_the_odds_he_wants(client, con, hub, arsenal, monkeypatch):  # noqa: F811
+    _paste(client, con, hub, arsenal)
+    now, legs = int(time.time() * 1000), store.load_all_legs(con)
+    code = max(legs, key=lambda c: len({l["event_id"] for l in legs[c]}))
+    by_game = shared.options_of(con, {l["event_id"] for l in legs[code]}, now)
+    d, got = shared.to_odds(con, legs[code], by_game, now, 3.0)
+    assert d and 3.0 * .99 <= d["after"]["odds"] < 4 and len({c["event_id"] for c in got}) == len(got) >= 2 and d["after"]["prob"] > d["before"]["prob"]
+    none, most = shared.to_odds(con, legs[code], by_game, now, 1e9)
+    assert none is None and most > 3
+    store.save_settings(con, groq_key="k", groq_on=True)
+    first = []
+
+    def call(c, m, **k):
+        out = []
+        for g in json.loads(m[1]["content"])["games"]:
+            no = not first
+            first.append(g["options"][0]["label"] if "label" in g["options"][0] else 1)
+            out.append({"id": g["id"], "choice": None if no else 1, "reason": "It fits.", "confidence": "medium"})
+        return json.dumps({"games": out})
+    monkeypatch.setattr(llm, "_call", call)
+    html = client.get(f"/slips/fix?code={code}&goal=3").get_data(as_text=True)
+    assert "Make the fixed code" in html and "<b>The AI:</b> It fits." in html and f"Review of code {code}" in html and "chances, not promises" in html
+    assert "can&#39;t reach total odds" in client.get(f"/slips/fix?code={code}&goal=9999").get_data(as_text=True).replace("can't", "can&#39;t")
+
+
 @pytest.mark.strong
 def test_no_code_without_the_ai(client, con, arsenal):
     _today(con, arsenal, 2)
