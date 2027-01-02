@@ -435,8 +435,8 @@ def today_page(markets=False):
             keeps = math.prod(c["adjusted"] * c["odds"] for c in got)
             combo.update(prob=math.prod(c["adjusted"] for c in got), cost=100 * (1 - keeps),
                          single=100 * (1 - sum(c["adjusted"] * c["odds"] for c in got) / len(got)))
-    if mode == "safe" or today.STRONG and mode == "cost":            # the chance leads, after the outside price: a bet that pays too little goes last
-        cards.sort(key=lambda c: (c["outside_rank"] if outside_on else 0, -(c["adjusted"] or c["prob"])))
+    if mode == "safe" or today.STRONG and mode == "cost":            # the chance on the card leads, over the whole list, so the first 50 are the likeliest 50 (Eddie, 2 Jan 2027)
+        cards.sort(key=lambda c: (-c["prob"], c["outside_rank"] if outside_on else 0))
     summary = {"picks": len(cards), "worth": sum(c["worth"] for c in cards), "left_out": len(passed),
                "agreed": sum(1 for c in cards if c["ai"] and c["ai"].get("agrees")),
                "swapped": sum(1 for c in cards if c["ai"] and c["ai"].get("was")),

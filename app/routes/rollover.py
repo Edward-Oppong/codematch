@@ -6,7 +6,7 @@ import math
 from flask import Blueprint, jsonify, redirect, render_template, request, url_for
 
 from .. import store
-from ..analysis import choice, llm, review, supervisor, target, words
+from ..analysis import choice, llm, review, supervisor, target, today, words
 from ..analysis import rollover as plan_
 from ..db import get_db
 from ..sources.sportybet import snippets
@@ -45,8 +45,11 @@ def _slip(con, p, ask, others):
         return None, f"No fetched game with a good bet on {when}. Press the button to get the fixtures. If there is still none, skip the day: that is part of the plan."
     goal, got, said, note, strong = plan_.need(p), [], {}, None, True
     full = bool(p.get("target")) and len(p["steps"]) + 1 >= p["days"]
+    known = {g[0]["event_id"] for g in pool if today.stats_state(con, g[0])[0] == "found"}
     for turn in range(TURNS):
-        got, strong = plan_.build(pool, goal, full)
+        got, strong = plan_.build([g for g in pool if g[0]["event_id"] in known], goal, full) if known else ([], False)
+        if not (got and strong):                                 # games whose team stats the AI can read go first, as long as they give a strong slip
+            got, strong = plan_.build(pool, goal, full)
         sheets = [simple._facts(con, c, [c], bb_of[c["event_id"]]) for c in got]
         said, note = ({}, None) if not got else review.complete(con, sheets, "cost", task="slip", wait=True) if ask else (review.saved(con, sheets, "cost", "slip") if llm.active(con) else {}, None)
         out = {e for e, v in said.items() if v["choice"] is None}
@@ -56,8 +59,11 @@ def _slip(con, p, ask, others):
     if not got:
         return None, f"The good games of {when} can't reach total odds of {goal:.2f}. Get the fixtures again, add more leagues on Value Singles, or skip the day."
     supervisor.remember_approved(con, [(c["sel"], c["odds"]) for c in got if c["event_id"] in said])
+    seen = {x["id"] for x in sheets if (x.get("stats") or {}).get("found")}
+    none = {c["event_id"] for c in got if c["event_id"] not in seen and today.stats_state(con, c)[0] == "none"}
     rows = [{**{k: c[k] for k in ("event_id", "match", "label", "odds", "prob", "sel", "odesc", "start_ms")}, "sport_id": "sr:sport:2" if bb_of[c["event_id"]] else "sr:sport:1",
-             "say": words.say(c["label"], c["home"], c["away"], c, bb_of[c["event_id"]]), "why": (said.get(c["event_id"]) or {}).get("reason"), "ok": c["event_id"] in said}
+             "say": words.say(c["label"], c["home"], c["away"], c, bb_of[c["event_id"]]), "why": (said.get(c["event_id"]) or {}).get("reason"), "ok": c["event_id"] in said,
+             "stats": "in" if c["event_id"] in seen else "none" if c["event_id"] in none else "missing"}
             for c in sorted(got, key=lambda c: c["start_ms"] or 0)]
     return {"picks": rows, "when": when, "note": note, "strong": strong, "need": goal, "id": _id(rows), **target.totals(got)}, None
 
@@ -75,7 +81,7 @@ def ready_slip(con, p, others, again=False):
 
     def check(own, tell):
         got, _ = slip_of_the_day(own, p, True, others)
-        return got["note"] if got and not all(c["ok"] for c in got["picks"]) else None
+        return (got["note"] or "It gave no usable answer for one of the picks.") if got and not all(c["ok"] for c in got["picks"]) else None
     ai = {**activity.work_on(name, check, again), "name": name}
     if not ai["on"]:
         s, why = slip_of_the_day(con, p, others=others)
@@ -114,7 +120,7 @@ def _likeliest(ways):
 
 
 def _take(p, s):
-    return plan_.take(p, [{k: v for k, v in c.items() if k != "ok"} for c in s["picks"]])
+    return plan_.take(p, [{k: v for k, v in c.items() if k not in ("ok", "stats")} for c in s["picks"]])
 
 
 @bp.post("/rollover/code")
