@@ -40,7 +40,7 @@ def _slip(con, p, ask, others):
     from . import simple
     start, end = _window(p)
     when = datetime.datetime.fromtimestamp(start / 1000, datetime.timezone.utc).strftime("%d/%m/%Y")
-    pool, bb_of, n, _ = simple._pool(con, ("fb", "bb"), start, end, {**choice.parse({}, None, "fb"), "lo": plan_.LOWEST}, set(others))
+    pool, bb_of, n, _ = simple._pool(con, ("fb", "bb"), start, end, {**choice.parse({}, None, "fb"), "lo": plan_.LOWEST, "minp": choice.WIDER}, set(others))
     if not pool:
         return None, f"No fetched game with a good bet on {when}. Press the button to get the fixtures. If there is still none, skip the day: that is part of the plan."
     goal, got, said, note, strong = plan_.need(p), [], {}, None, True

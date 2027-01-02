@@ -135,7 +135,7 @@
   {% elif not n_games %}<p><b>No games with these {{ 'markets' if markets_page else 'days' }}.</b> {% if markets_page %}Tick other markets, or choose more days.{% else %}Choose other days or leagues above.{% endif %}</p>
   {% elif held %}<p><b>The odds need a refresh.</b> {{ n_games }} game{{ 's' if n_games != 1 }} found, but: {{ held }}. Fetch your leagues again.</p>
   {% elif dear %}<p><b>No good bet in these games.</b> In {{ dear }} of {{ n_games }} games every bet that fits costs more than {{ '%g'|format(ceiling) }} per 100. Try other days or leagues, or a wider range of odds.</p>
-  {% else %}<p><b>No bet fits what you asked for.</b> {{ n_games }} game{{ 's were' if n_games != 1 else ' was' }} checked. Ask for fewer wins in 10, or a wider range of odds.</p>{% endif %}
+  {% else %}<p><b>No bet fits what you asked for.</b> {{ n_games }} game{{ 's were' if n_games != 1 else ' was' }} checked. {% if f.own or f.mids or f.lo > f_base.lo %}Ask for fewer wins in 10, or a wider range of odds.{% else %}None wins at least {{ '%g'|format(f.minp / 10) }} times in 10 at odds of {{ '%.2f'|format(f.lo) }} or more. Fetch more leagues, or open My own choice to go lower.{% endif %}</p>{% endif %}
   </div>
   <div class="fetch make" id="make-code"><button type="button" data-cm-queue="{{ url_for('codes.make') }}" hidden>Make booking code</button><p class="picker-sum" hidden></p><span class="cm-status muted" aria-live="polite"></span></div>
   </form>

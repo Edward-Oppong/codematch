@@ -105,9 +105,9 @@ def test_one_league_costs_one_request_and_is_kept(con, api):
 
 
 def test_the_outside_chance_replaces_sportybets_own(con, api):
-    before = {c["label"]: c for c in _find(con)[0][1]}
+    before = {c["label"]: c for c in _find(con, minp=60.0)[0][1]}
     outside.fetch(con, "fb", *_span())
-    after = {c["label"]: c for c in _find(con)[0][1]}
+    after = {c["label"]: c for c in _find(con, minp=60.0)[0][1]}
     home, p = after["1X2: Home"], outside.fair([1.45, 4.8, 7.5])
     assert home["prob"] == pytest.approx(p[0]) and home["cost"] == pytest.approx(100 * (1 - p[0] * home["odds"])) and home["own_prob"] == before["1X2: Home"]["prob"]
     prices = outside._load(con, ["sr:match:1"])["sr:match:1"]
