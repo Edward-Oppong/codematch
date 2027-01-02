@@ -396,7 +396,10 @@ def test_the_ai_works_for_the_page_he_opens_and_finishes(app, client, con, arsen
     monkeypatch.setitem(app.config, "TESTING", False)
     client.get("/my-results"), client.get("/import/")
     assert not started                                                                         # pages of other things ask it nothing
-    assert "The AI is looking at" in client.get("/quick").get_data(as_text=True) and started == [1]
+    html = client.get("/quick").get_data(as_text=True)
+    assert "The AI is looking at" in html and started == [1]
+    n, left = map(int, re.search(r'id="where-games"><b>(\d+) games? ha\w+ a good bet:</b> 0 are picks below, (\d+) still being checked', html).groups())
+    assert n == left and f"looking at {left} more game" in html and f"0 of {n} done" in html       # one count, so the two never disagree (his screenshot, 2 Jan 2027)
     client.post("/rollover/", data={"do": "start", "amount": "50", "how": "odds", "odds": "1.5", "d1": "4"})
     html = client.get("/rollover/").get_data(as_text=True)
     assert "The AI is checking the slip of this day" in html and "Take this slip" not in html and len(started) == 2

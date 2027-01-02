@@ -98,9 +98,10 @@
   {% if cards and not ai_on %}<p class="small muted">The AI is off, so these are the system's own picks. Add a Groq key in <a href="{{ url_for('imports.index') }}#groq">Settings</a> to have it decide.</p>
   {% elif cards %}<p class="small muted">Every pick below was decided by the AI, from the best bet of every type in its game: <b>{{ summary.agreed }}</b> kept, <b>{{ summary.swapped }}</b> changed{% if summary.left_out %}, <b>{{ summary.left_out }}</b> left out{% endif %}.</p>
   <p class="small muted keys"><i class="k g"></i> Green side: the AI agrees with the system's first pick. <i class="k y"></i> Yellow side: the AI chose another bet in that game. It is no warning.</p>{% endif %}
+  {% if strong and ai_on and n_good %}<p class="small" id="where-games"><b>{{ n_good }} game{{ 's have' if n_good != 1 else ' has' }} a good bet:</b> {{ cards|length }} {{ 'are' if cards|length != 1 else 'is a' }} pick{{ 's' if cards|length != 1 }} below{% if passed %}, {{ passed|length }} left out by the AI (<a href="#left-out">see why</a>){% endif %}{% if undecided %}, {{ undecided|length }} {{ 'still being checked' if reviewing else 'not decided' }}{% endif %}.{% if n_none %} {{ n_none }} other game{{ 's have' if n_none != 1 else ' has' }} no bet inside the rules.{% endif %}</p>{% endif %}
   {% if undecided %}
   <section class="msg{{ ' err' if not reviewing }}" id="undecided"{% if reviewing %} data-review="{{ url_for('activity.review_status', job=job_id) }}"{% endif %}>
-    {% if reviewing %}<b>The AI is looking at {{ undecided|length }} more game{{ 's' if undecided|length != 1 }}.</b> <span id="review-count" aria-live="polite"></span> Each one appears below as soon as it is decided, the best priced games first. This takes about {{ minutes }} minute{{ 's' if minutes != 1 }}.
+    {% if reviewing %}<b>The AI is looking at {{ undecided|length }} more game{{ 's' if undecided|length != 1 }}.</b> {{ n_good - undecided|length }} of {{ n_good }} done. <span id="review-count" aria-live="polite"></span> Each one appears below as soon as it is decided, the best priced games first. This takes about {{ minutes }} minute{{ 's' if minutes != 1 }}.
     {% else %}<b>{{ undecided|length }} game{{ 's' if undecided|length != 1 }} could not be decided by the AI, so {{ 'they are' if undecided|length != 1 else 'it is' }} not shown as {{ 'picks' if undecided|length != 1 else 'a pick' }}.</b> {{ ai_note or '' }}
     <form method="post" action="{{ url_for('activity.review_start', job=job_id, back=request.full_path) }}"><button class="secondary small">Review them again</button></form>{% endif %}
     <details class="small"><summary>Which games?</summary><p>{{ undecided|join(', ') }}</p></details>
@@ -116,7 +117,7 @@
 
   <form class="picker" id="pick-form" onsubmit="return false">
   <div class="tickbar" id="pick-tools" hidden><button type="button" class="secondary small" data-best="all" title="Every pick on the tab you are looking at">Tick all</button> <button type="button" class="link" data-best="0">Untick all</button>
-    <span class="muted small">Tick the picks you want in one code. Fewer picks win more often.</span></div>
+    <span class="muted small">Tick the picks you want in one code. Fewer picks win more often.{% if reviewing %} After Tick all, picks the AI adds later are ticked too, up to 50.{% endif %}</span></div>
   <nav class="pages" id="pick-pages" aria-label="Pages of picks" data-size="{{ page_size }}" hidden></nav>
   <div id="pick-list">
   {% if cards %}
@@ -140,7 +141,7 @@
   <div class="fetch make" id="make-code"><button type="button" data-cm-queue="{{ url_for('codes.make') }}" hidden>Make booking code</button><p class="picker-sum" hidden></p><span class="cm-status muted" aria-live="polite"></span></div>
   </form>
   <div id="pick-foot">
-  {% if passed %}<details class="muted small"><summary>The AI left out {{ passed|length }} game{{ 's' if passed|length != 1 }}</summary>
+  {% if passed %}<details class="muted small" id="left-out"><summary>The AI left out {{ passed|length }} game{{ 's' if passed|length != 1 }}</summary>
     {% for p in passed %}<p>{{ p.match }}: {{ p.reason or 'no reason given' }}</p>{% endfor %}</details>{% endif %}
   {% if ai_note and not undecided %}<p class="muted small">{{ ai_note }}</p>{% endif %}
   </div>
@@ -149,7 +150,7 @@
 (function () {
   // a long list comes in pages of 50; ticks stay when the page changes, also when the AI adds picks
   const nav = document.getElementById("pick-pages"), tools = document.getElementById("pick-tools"); if (!nav) return;
-  const SIZE = +nav.dataset.size; let at = 0;
+  const SIZE = +nav.dataset.size, form = document.getElementById("pick-form"); let at = 0;
   const boxes = () => [...document.querySelectorAll("#pick-list input[name=sel]")];
   const draw = () => {
     const all = [...document.querySelectorAll("#pick-list .picks > div")], n = Math.ceil(all.length / SIZE);
@@ -167,11 +168,12 @@
   tools.addEventListener("click", e => {
     const b = e.target.closest("[data-best]"); if (!b) return;
     const all = boxes(), whole = b.dataset.best === "all";
+    form.dataset.all = whole ? at : "";                                                  // picks that come in later on this tab are ticked too
     all.forEach(x => { x.checked = whole && !x.closest(".picks > div").hidden; });       // all: this tab only, so it still fits in one code
     if (all.length) all[0].dispatchEvent(new Event("change", { bubbles: true }));
     draw();
   });
-  document.getElementById("pick-form").addEventListener("change", draw);
+  form.addEventListener("change", e => { if (e.isTrusted) form.dataset.all = ""; draw(); });          // a tick of his own: from then on he chooses
   document.addEventListener("cm-times", draw);
   draw();
 })();
@@ -232,7 +234,7 @@
 <script>
 (function () {
   const box = document.querySelector("[data-review]"); if (!box) return;
-  const out = document.getElementById("review-count");
+  const say = text => { const out = document.getElementById("review-count"); if (out) out.textContent = text; };        // found anew each time: the box is replaced with the lists
   let shown = {{ cards|length + passed|length }};
   // the picks appear one batch after another: this page is read again and only the lists are replaced, with the ticks kept
   const renew = async () => {
@@ -240,21 +242,25 @@
     const page = new DOMParser().parseFromString(await (await fetch(location.href)).text(), "text/html");
     const on = new Set([...document.querySelectorAll("#pick-list input[name=sel]:checked")].map(i => i.value));
     if (!page.getElementById("pick-list")) return false;
-    for (const id of ["pick-head", "pick-list", "pick-foot"]) document.getElementById(id).replaceChildren(...page.getElementById(id).childNodes);
-    const left = page.getElementById("undecided");
-    if (!left || !left.dataset.review) document.getElementById("pick-wait").replaceChildren(...page.getElementById("pick-wait").childNodes);
-    document.querySelectorAll("#pick-list input[name=sel]").forEach(i => { i.checked = on.has(i.value); });
+    const form = document.getElementById("pick-form"), tab = form.dataset.all, size = +document.getElementById("pick-pages").dataset.size;
+    const open = !!document.querySelector("#undecided details[open]");
+    for (const id of ["pick-head", "pick-list", "pick-foot", "pick-wait"]) document.getElementById(id).replaceChildren(...page.getElementById(id).childNodes);
+    if (open) document.querySelector("#undecided details")?.setAttribute("open", "");
+    const now = [...document.querySelectorAll("#pick-list input[name=sel]")];
+    now.forEach(i => { i.checked = on.has(i.value); });
+    let n = now.filter(i => i.checked).length;
+    if (tab) now.forEach((i, k) => { if (!i.checked && n < size && Math.floor(k / size) === +tab) { i.checked = true; n++; } });
     const any = document.querySelector("#pick-list input[name=sel]"); if (any) any.dispatchEvent(new Event("change", { bubbles: true }));
     document.dispatchEvent(new Event("cm-times"));
     return true;
   };
   const look = async () => {
     let s; try { s = await (await fetch(box.dataset.review)).json(); } catch (e) { setTimeout(look, 6000); return; }
-    if (s.other) { if (document.contains(out)) out.textContent = "The AI is busy with another list. Reload this page to go on with this one."; return; }
-    if (s.waiting) { if (document.contains(out)) out.textContent = "It finishes one question first."; setTimeout(look, 2000); return; }
+    if (s.other) { say("The AI is busy with another list. Reload this page to go on with this one."); return; }
+    if (s.waiting) { say("It finishes one question first."); setTimeout(look, 2000); return; }
     try { if ((!s.running || s.done > shown) && await renew()) { shown = Math.max(shown, s.done); if (!s.running) return; } } catch (e) {}
     const rest = s.paused_until ? " Groq's free limit is used up; it carries on at " + new Date(s.paused_until * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + "." : "";
-    if (document.contains(out)) out.textContent = (s.total ? s.done + " of " + s.total + " done." : "") + rest;
+    say(rest);
     setTimeout(look, 3000);
   };
   look();
