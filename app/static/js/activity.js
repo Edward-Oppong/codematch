@@ -40,7 +40,9 @@
       (d.job.problems || []).forEach(p => jb.append(el("small", "muted", p)));
     } else { jb.hidden = true; }
     const list = document.getElementById("act-list"); list.replaceChildren();
-    d.items.forEach(it => { const li = el("li", it.state); li.append(el("span", null, it.title)); if (it.detail) li.append(el("small", null, it.detail)); li.append(el("small", null, ago(it.ended || it.ts))); list.append(li); });
+    d.items.forEach(it => { const li = el("li", it.state); li.append(el("span", null, it.title)); if (it.detail) li.append(el("small", null, it.detail));
+      if (it.games.length) { const ul = el("ul", "act-games"); it.games.forEach(g => { const row = el("li", g.state); row.append(el("b", null, g.match), el("small", null, g.said || (it.state === "running" ? "the AI is looking at it now" : "not decided"))); ul.append(row); }); li.append(ul); }
+      li.append(el("small", null, ago(it.ended || it.ts))); list.append(li); });
     document.getElementById("act-empty").hidden = d.items.length > 0 || !!d.job;
     const live = d.items.some(i => i.state === "running") || (d.job && (d.job.status === "fetching" || d.job.status === "waiting"));
     ["act-dot", "act-dot2"].forEach(id => document.getElementById(id).classList.toggle("live", !!live));

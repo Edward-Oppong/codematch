@@ -247,7 +247,7 @@ def alone(con, games, mode, task="pick", why=None):
     if left_today(con) <= 0:
         why.append(f"the stand in has used its {DAILY_CAP} requests for today")
         return out
-    aid = activity.start(con, "council", f"Stand in deciding {len(games)} game{'s' if len(games) != 1 else ''}", mode)
+    aid = activity.start(con, "council", f"Stand in deciding {len(games)} game{'s' if len(games) != 1 else ''}", activity.WHAT.get(task, ""), activity.looking(games))
     for model in cfg["models"]:
         left = [g for g in games if g["id"] not in out]
         if not left:
@@ -261,5 +261,5 @@ def alone(con, games, mode, task="pick", why=None):
             said.append("it stopped on an error")
         why += [f"{_short(model)}: {x}" for x in said]
         out.update({i: {**v, "by": _short(model)} for i, v in got.items()})
-    activity.finish(con, aid, "done" if out else "error", f"{len(out)} decided" + (f". {'; '.join(why)}" if why else ""))
+    activity.finish(con, aid, "done" if out else "error", f"{len(out)} decided" + (f". {'; '.join(why)}" if why else ""), activity.decided(games, out))
     return out

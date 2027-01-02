@@ -461,7 +461,7 @@ def judge(con, games, mode, task="pick"):
     note = None
     if todo and _paused_note(con):
         return out, _paused_note(con)
-    aid = activity.start(con, "groq", f"Groq reviewing {len(todo)} game{'s' if len(todo) != 1 else ''}", mode) if todo else None
+    aid = activity.start(con, "groq", f"Groq reviewing {len(todo)} game{'s' if len(todo) != 1 else ''}", activity.WHAT.get(task, ""), activity.looking(todo)) if todo else None
     got_before = len(out)
     for i in range(0, len(todo), BATCH):
         chunk = todo[i:i + BATCH]
@@ -516,7 +516,7 @@ def judge(con, games, mode, task="pick"):
     if aid is not None:
         decided = len(out) - got_before
         activity.finish(con, aid, "error" if (note and not decided) else "done",
-                        f"{decided} decided" + (f". {note}" if note else ""))
+                        f"{decided} decided" + (f". {note}" if note else ""), activity.decided(todo, out))
     return out, note
 
 

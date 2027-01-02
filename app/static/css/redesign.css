@@ -68,12 +68,16 @@ body.act-open .cm-activity { display: flex; }
 .act-bar { height: 6px; border-radius: 3px; background: var(--rule); margin: 6px 0 2px; overflow: hidden; }
 .act-bar i { display: block; height: 100%; background: var(--accent); }
 .act-list { list-style: none; margin: 0; padding: 0; }
-.act-list li { padding: 8px 0 8px 14px; border-bottom: 1px solid var(--rule); font-size: 13px; position: relative; }
-.act-list li::before { content: ""; position: absolute; left: 0; top: 14px; width: 7px; height: 7px; border-radius: 50%; background: var(--rule-2); }
-.act-list li.running::before { background: var(--orange); animation: actpulse 1.2s ease-in-out infinite; }
-.act-list li.done::before { background: var(--low); }
-.act-list li.error::before, .act-list li.stopped::before { background: var(--high); }
+.act-list > li { padding: 8px 0 8px 14px; border-bottom: 1px solid var(--rule); font-size: 13px; position: relative; }
+.act-list > li::before { content: ""; position: absolute; left: 0; top: 14px; width: 7px; height: 7px; border-radius: 50%; background: var(--rule-2); }
+.act-list > li.running::before { background: var(--orange); animation: actpulse 1.2s ease-in-out infinite; }
+.act-list > li.done::before { background: var(--low); }
+.act-list > li.error::before, .act-list > li.stopped::before { background: var(--high); }
 .act-list small { display: block; color: var(--ink-2); }
+.act-games { list-style: none; margin: 6px 0; padding: 0 0 0 9px; border-left: 2px solid var(--rule-2); }
+.act-games li { padding: 3px 0; }
+.act-games b { display: block; font-size: 12.5px; }
+.act-games .out small, .act-games .error small { color: var(--ink-2); font-style: italic; }
 .act-toggle {
   position: fixed; top: 12px; right: 14px; z-index: 95; display: inline-flex; align-items: center; gap: 8px;
   background: var(--surface); border: 1px solid var(--rule-2); border-radius: 999px; padding: 5px 12px; font-size: 12.5px; font-weight: 650; cursor: pointer; color: var(--ink);

@@ -131,7 +131,12 @@ def warm(db_path, sport, mode, start_ms, end_ms, f=None, wait=False, progress=No
     def ask(sheets):
         nonlocal aid                             # a list with nothing to decide leaves no line in the panel
         aid = activity.start(con, "groq", "Reviewing every game", f"{'Basketball' if sport == 'bb' else 'Football'}")
-        return review.complete(con, sheets, mode, wait=wait, progress=progress, sleep=sleep)
+
+        def tell(done, total):
+            activity.tell(con, aid, f"{'Basketball' if sport == 'bb' else 'Football'}: {done} of {total} games decided")
+            if progress:
+                progress(done, total)
+        return review.complete(con, sheets, mode, wait=wait, progress=tell, sleep=sleep)
     try:
         f = f or simple.filters_for(con, sport)
         games = simple.find(con, sport, start_ms, end_ms, f)
