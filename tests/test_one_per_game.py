@@ -167,7 +167,7 @@ def test_the_old_lists_lead_to_the_picks_and_a_match_keeps_its_page(client, con,
 # ---- 12 and 14: long lists and Markets ----
 def test_markets_shows_the_best_of_every_type_until_he_ticks_some(client, con, arsenal):
     html = client.get("/markets").get_data(as_text=True)
-    assert "Fetch your leagues" in html and 'id="pick-filters"' not in html                 # no empty second step
+    assert "No games fetched for these days yet" in html and "Get the best games" in html and 'id="pick-filters"' not in html                 # no empty second step
     _games(con, arsenal, 30)
     html = client.get("/markets").get_data(as_text=True)
     kinds = re.findall(r"<span>Type of bet</span><b>([^<]+)</b>", html)

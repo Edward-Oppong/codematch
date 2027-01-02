@@ -644,3 +644,41 @@ def test_activity_names_the_games_the_ai_is_looking_at(con):
     first, second = activity.recent(con)
     assert first["id"] == big and first["detail"] == "Football: 2 of 3 games decided"                        # what runs now stands on top
     assert [g["said"] for g in second["games"]] == ["Under 4.5 goals at 1.12", "left out: The odds do not fit.", "no usable answer yet"]
+
+
+def test_every_page_gets_its_own_games_from_the_best_leagues(client, con, arsenal):
+    from app.routes import bridge
+    from app.sources.sportybet.snippets import BUTTON_VERSION
+    soon = int(time.time() * 1000) + 6 * 3600000
+    day = time.strftime("%d/%m/%Y", time.gmtime(soon / 1000))
+    price = {"1": ("2.00", "3.60", "4.20"), "2": ("1.70", "3.00", "3.50")}                       # league 1 is cheap, league 2 is dear
+
+    def listed(bb):
+        ev = lambda k, t: {"eventId": f"sr:match:{k}", "estimateStartTime": soon, "homeTeamName": f"H{k}", "awayTeamName": f"A{k}", "totalMarketSize": 300,
+                           "sport": {"id": "sr:sport:2" if bb else "sr:sport:1", "category": {"name": "X", "tournament": {"id": f"sr:tournament:{t}", "name": f"League {t}"}}},
+                           "markets": [{"id": "1", "outcomes": [{"id": str(i), "odds": o, "isActive": 1} for i, o in zip((1, 2, 3), price[str(t)])]}]}
+        return {"bizCode": 10000, "data": {"totalNum": 6, "tournaments": [{"id": f"sr:tournament:{t}", "name": f"League {t}", "categoryName": "X", "events": [ev(7700 + 10 * t + i, t) for i in range(3)]} for t in (1, 2)]}}
+    for path, form, to in (("/build", {"page": "build", "which": "both", "odds": "3"}, "/build?sport=both&odds=3"), ("/markets", {"page": "markets", "which": "fb", "sport": "fb"}, "/markets?sport=fb"),
+                           ("/quick", {"page": "picks", "which": "fb", "sport": "fb"}, "/quick?sport=fb&step=3")):
+        assert "Get the best games" in client.get(path).get_data(as_text=True)
+        r = client.post("/bridge/best-games", data={**form, "from": day, "to": day}, headers=HERE).get_json()
+        k = bridge.key(con)
+        todo = list(client.get(f"/bridge/job?v={BUTTON_VERSION}&k={k}", headers={"Origin": "https://www.sportybet.com"}).get_json()["requests"])
+        lists = [q["url"] for q in todo]
+        assert len(lists) == (2 if form["which"] == "both" else 1)
+        for u in [u for u in lists if "sport%3A1" in u]:
+            client.post(f"/bridge/import?job={r['id']}&k={k}", data=json.dumps(listed(False)), headers={"Origin": "https://www.sportybet.com"})
+        more = client.post(f"/bridge/done?job={r['id']}&failed=0&k={k}", headers={"Origin": "https://www.sportybet.com"}).get_json()["add"]
+        ids = {m for q in more for m in re.findall(r"77\d\d", q["url"])}
+        assert ids == {"7710", "7711", "7712"}                                                     # the cheap league only, and nobody ticked it
+        assert client.get(f"/bridge/status?job={r['id']}").status_code == 200 and to in (bridge._job(con)["redirect_to"])
+    html = client.get("/build").get_data(as_text=True)
+    assert "It chose 1 league" in html and "League 1 (X), football: 3 games" in html and "League 2" not in html
+    assert client.post("/bridge/best-games", data={"page": "build", "from": "x", "to": day}, headers=HERE).status_code == 400
+
+
+def test_two_sports_share_the_list():
+    from app.routes import bridge
+    fb, bb = [(1.0, i, f"f{i}", "", {}) for i in range(50)], [(5.0, i, f"b{i}", "", {}) for i in range(5)]
+    got = [r[2] for r in bridge._share([fb, bb], 20)]
+    assert len(got) == 20 and sum(x[0] == "b" for x in got) == 5 and got[:2] == ["f0", "b0"]

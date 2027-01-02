@@ -1,0 +1,12 @@
+{# one press: the newest games from the best priced leagues, for any page. Needs page, which (the sport chosen first), from_day, to_day, best #}
+<form class="card fetch best-games" onsubmit="return false">
+  <b>Get the best games</b>
+  <p class="small muted">You tick no leagues. The system goes through every league SportyBet has on these days and takes the ones where SportyBet keeps the least. The AI then decides on the games and the bets.</p>
+  <input type="hidden" name="page" value="{{ page }}">{% if page != 'build' %}<input type="hidden" name="sport" value="{{ sport }}">{% elif goal %}<input type="hidden" name="odds" value="{{ '%g'|format(goal) }}">{% endif %}
+  <div class="flow-tools"><label>Sport <select name="which">{% for v, t in [('both', 'Football and basketball'), ('fb', 'Football'), ('bb', 'Basketball')] %}<option value="{{ v }}"{{ ' selected' if v == which }}>{{ t }}</option>{% endfor %}</select></label>
+    <label>From <input name="from" value="{{ from_day }}" size="11" inputmode="numeric"></label>
+    <label>To <input name="to" value="{{ to_day }}" size="11" inputmode="numeric"></label>
+    <button type="button" data-cm-queue="{{ url_for('bridge.best_games') }}" data-label="The best games">Get the games</button></div>
+  <span class="cm-status muted small" aria-live="polite"></span>
+  {% if best %}<details class="small" id="best-leagues" style="flex-basis: 100%"><summary>It chose {{ best.rows|length }} league{{ 's' if best.rows|length != 1 }} {{ best.ts|ago }}</summary><ul class="plain">{% for l in best.rows %}<li>{{ l.name }}{{ ' (' ~ l.country ~ ')' if l.country }}, {{ 'basketball' if l.sport == 'bb' else 'football' }}: {{ l.n }} game{{ 's' if l.n != 1 }} <small class="muted">SportyBet keeps {{ '%g'|format(l.price) }} of every 100</small></li>{% endfor %}</ul></details>{% endif %}
+</form>

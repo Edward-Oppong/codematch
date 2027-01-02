@@ -34,5 +34,5 @@
     f.addEventListener("change", count); count();
   })();
   </script>
-  {% else %}<p>No games fetched for these days yet. <a href="{{ url_for('simple.today_page', sport=sport, step=2) }}">Fetch your leagues</a> first, then come back here.</p>{% endif %}
+  {% else %}<p>No games fetched for these days yet. Press "Get the games" above.</p>{% endif %}
 </details>

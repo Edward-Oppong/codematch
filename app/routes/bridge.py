@@ -457,19 +457,65 @@ def rollover_day():
     return jsonify(id=job["id"], n=len(job["requests"]), url=page, need_pass=bool(page), notes=[])
 
 
+PAGE_GAMES = {"build": 100, "markets": 60, "picks": 60}            # the Parlay Builder asks the AI about the picks of a slip only, so it can look at more games
+
+
+@bp.post("/best-games")
+def best_games():
+    """One press on any page: the newest list of football, basketball or both, then every bet of the games in the best priced leagues. Nobody ticks a league (Eddie, 2 Jan 2027)."""
+    _from_app()
+    from .. import dates, fixtures
+    con, page_ = get_db(), request.form.get("page")
+    first, last, wrong = _days_asked()
+    if wrong:
+        return jsonify(error=wrong), 400
+    if page_ not in PAGE_GAMES:
+        return jsonify(error="Reload the page and try again."), 400
+    sport = request.form.get("which") if request.form.get("which") in ("fb", "bb") else "both"
+    sids = [s for s, k in (("sr:sport:1", "fb"), ("sr:sport:2", "bb")) if sport in (k, "both")]
+    job = _new_job("the best games", [fixtures.request(s, 1) for s in sids])
+    own = "bb" if sport == "bb" else "fb"
+    page = _stats_page(con, own)
+    shown = own if sport != "both" else "bb" if request.form.get("sport") == "bb" else "fb"            # a page of one sport opens on that one
+    days = {"from": f"{first:%d/%m/%Y}", "to": f"{last:%d/%m/%Y}"}
+    to = (url_for("simple.build", sport=sport, odds=request.form.get("odds") or None, **days) if page_ == "build"
+          else url_for("simple.markets_page", sport=shown) if page_ == "markets" else url_for("simple.today_page", sport=shown, step=3))
+    for k in ("fb", "bb"):
+        if sport in (k, "both"):
+            _remember_days(con, k, first, last)
+    job.update(follow="calendar", next="day", day=list(dates.window(first, last)), sids=sids, most=PAGE_GAMES[page_], none=NO_GAMES, n_lists=0, ticked=True, sport=own, want_pass=bool(page),
+               sr_queued=[], redirect_to=to)
+    _start(con, job)
+    return jsonify(id=job["id"], n=len(job["requests"]), url=page, need_pass=bool(page), notes=[])
+
+
+NO_GAMES = "No game in a league with a good or fair price is left on these days. Try more days."
+
+
+def _share(by_sport, most):
+    """The best priced games first. With two sports they take turns, so one sport never fills the list while the other has good games."""
+    ranked = [(i, r) for rows in by_sport for i, r in enumerate(sorted(rows, key=lambda r: r[:3]))]
+    return [r for _, r in sorted(ranked, key=lambda x: (x[0], x[1][0]))[:most]]
+
+
 def _day_round(con, j):
     """Both lists are in: the games of that day from the leagues with the best price, those with a fair price only to fill up."""
     from .. import fixtures
     from ..sources.sportybet import snippets
-    now, rows = int(time.time() * 1000), []
+    now, by_sport, used = int(time.time() * 1000), [], {}
     start, end = max(j["day"][0], now + fixtures.SOON_GAP), j["day"][1]
-    for sid in ("sr:sport:1", "sr:sport:2"):
+    for sid in j.get("sids") or ("sr:sport:1", "sr:sport:2"):
         fixtures.finish(con, sid)
         cuts = fixtures.prices(con, sid, now)
         tids = [t for t, c in cuts.items() if fixtures.price_word(c) in ("good", "fair")]
-        rows += [(cuts[r["tournament_id"]], r["start_ms"], r["event_id"], f"{r['home']} v {r['away']}") for r in fixtures.in_leagues(con, sid, tids, start, end)]
-    rows = sorted(rows)[:DAY_GAMES]
-    reqs = list(snippets.events_snippet([(e, name) for _, _, e, name in rows]).requests) if rows else []
+        by_sport.append([(cuts[r["tournament_id"]], r["start_ms"], r["event_id"], f"{r['home']} v {r['away']}", r) for r in fixtures.in_leagues(con, sid, tids, start, end)])
+    rows = _share(by_sport, j.get("most") or DAY_GAMES)
+    for price, _, _, _, r in rows:
+        x = used.setdefault(r["tournament_id"], {"name": r["tournament"] or "A league", "country": r["category"] or "", "price": round(price, 1), "n": 0, "sport": "bb" if r["sport_id"] == "sr:sport:2" else "fb"})
+        x["n"] += 1
+    if rows:
+        store.save_settings(con, best_leagues={"ts": int(time.time()), "rows": sorted(used.values(), key=lambda x: x["price"])})
+    reqs = list(snippets.events_snippet([(r[2], r[3]) for r in rows]).requests) if rows else []
 
     def go(job):
         job.pop("next", None)
@@ -478,7 +524,7 @@ def _day_round(con, j):
             job.update(n_markets=len(rows), price_first=True, fair=0, dear=0, span=[start, end])
         else:
             job["nothing"] = True
-            job["msgs"].append([False, NO_DAY])
+            job["msgs"].append([False, job.get("none") or NO_DAY])
         job["requests"] = job["requests"] + reqs
         return reqs
     return _update_job(con, j["id"], go)[1] or []
@@ -1431,7 +1477,7 @@ def summary(j, con=None):
         n = sum(ok and "final score" in m for ok, m in j["msgs"])
         return f"{n} score{'s' if n != 1 else ''} in."
     if j.get("day") and j.get("nothing"):
-        return NO_DAY
+        return j.get("none") or NO_DAY
     if j.get("price_first"):
         return _league_summary(j)
     if j.get("calendar") and con is not None:

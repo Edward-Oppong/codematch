@@ -24,6 +24,7 @@
       <span class="small muted">Without it you still get picks, marked as not reviewed by the AI.</span>{% endif %}</li>
   </ol>
 </section>{% endif %}
+{% with page = 'markets' if markets_page else 'picks', which = sport %}{% include "simple/_best_games.html" %}{% endwith %}
 {% if markets_page %}{% include "simple/_market_picker.html" %}{% else %}
 <details class="card flow{{ ' now' if step < 3 }}{{ ' done' if board.ready }}"{{ ' open' if step < 3 }} id="leagues">
   <summary><span class="n">{{ '✓' if board.ready else '1' }}</span> <b>Your leagues</b>

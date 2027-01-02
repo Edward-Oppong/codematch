@@ -85,6 +85,12 @@ def bet_words(con, event_id, label):
     return words.say(label, ev["home"], ev["away"], None, ev["sport_id"] == "sr:sport:2") if ev and label else label or "a pick"
 
 
+def _best(con):
+    """The leagues the system chose at the last "Get the best games", while that is less than half a day ago."""
+    got = store.settings(con).get("best_leagues") or {}
+    return got if got.get("rows") and now_ms() / 1000 - got["ts"] < 43200 else None
+
+
 def _setup(con):
     """What is still missing before the app can work by itself, for the card on top of the page. None when all is done or put off."""
     st, used = store.settings(con), store.settings(con).get("bridge_used")
@@ -444,7 +450,7 @@ def today_page(markets=False):
     record.remember(con, [c for c in chosen if today.STRONG or c.get("family") in choice.SETTLED], sport, now, own=bool(f.get("own") or f["mids"]))
     shown = [(c["event_id"], c["match"]) for c in cards]
     return render_template(
-        "simple/picks.html", said=choice.said(request.args, f) if today.STRONG else None, soon=request.args.get("soon") if soon_at else None, soon_end=soon_at and soon_at[1], page_size=PAGE_SIZE, price_good=fixtures.GOOD, price_fair=fixtures.FAIR, odds_note=choice.note(request.args, f) if today.STRONG and "f" in request.args else None, job_id=reviews.job_id(job) if job else None, outside_on=outside_on, backed=sum(1 for c in cards if c["outside_rank"] == 0), setup=_setup(con), key_said=request.args.get("key"), cards=cards, unstatted=unstatted, strong=today.STRONG, markets_page=markets, kinds=kinds, n_kind_games=n_kind_games,
+        "simple/picks.html", best=_best(con), said=choice.said(request.args, f) if today.STRONG else None, soon=request.args.get("soon") if soon_at else None, soon_end=soon_at and soon_at[1], page_size=PAGE_SIZE, price_good=fixtures.GOOD, price_fair=fixtures.FAIR, odds_note=choice.note(request.args, f) if today.STRONG and "f" in request.args else None, job_id=reviews.job_id(job) if job else None, outside_on=outside_on, backed=sum(1 for c in cards if c["outside_rank"] == 0), setup=_setup(con), key_said=request.args.get("key"), cards=cards, unstatted=unstatted, strong=today.STRONG, markets_page=markets, kinds=kinds, n_kind_games=n_kind_games,
         n_checked=ready, n_good=len(plan), n_none=0 if f.get("each") else max(0, len(games) - len(plan)), minutes=max(1, round(len(undecided) / A_MINUTE)),
         date_show=dates.show(date_val), from_day=dates.show(span[0].isoformat()), to_day=dates.show(span[1].isoformat()), sport=sport, mode=mode, days=days, date_val=date_val, 
         flow=flow, board=board, step=step, f=f, wins=list(choice.WINS), f_base=choice.parse({}, None, sport, base), combo=combo, dear=dear, ceiling=bet_types.CEILING,
@@ -635,7 +641,7 @@ def parlay():
     top = math.prod(sorted((max(c["odds"] for c in p) for p in (wide or pool)), reverse=True)[:CODE_PICKS]) if asked and not legs and not ai and (wide or pool) else None
     n_saved = con.execute("SELECT COUNT(*) AS n FROM events WHERE full_at IS NOT NULL AND start_ms>?", (now,)).fetchone()["n"]
     keep = {k: v for k, v in {"odds": f"{goal:g}" if goal else None, "sport": sport, "minp": a.get("minp") if f["own"] else None, "from": dates.show(first.isoformat()), "to": dates.show(last.isoformat())}.items() if v}
-    return render_template("simple/parlay.html", legs=legs, ways=ways, total=total, goal=goal, sport=sport, f=f, wins=list(choice.WINS), asked=asked, wrong=wrong, dropped=dropped, ready=ready, keep=keep,
+    return render_template("simple/parlay.html", best=_best(con), legs=legs, ways=ways, total=total, goal=goal, sport=sport, f=f, wins=list(choice.WINS), asked=asked, wrong=wrong, dropped=dropped, ready=ready, keep=keep,
                            skip=skip, five=five, top=top, most=CODE_PICKS, ai=ai, left=left, n_games=n_games, n_saved=n_saved, ai_note=ai_note, from_day=dates.show(first.isoformat()), to_day=dates.show(last.isoformat()))
 
 
