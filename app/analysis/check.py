@@ -68,10 +68,11 @@ def need(con, codes, matches, now_ms, live=False):
     """[(match id, name)] of the games to ask SportyBet about: over by the clock, and no score saved. A match given by its number is asked for even when its
     kick-off is not known. live: games that are being played too, for the score of now."""
     have, out = {r[0] for r in con.execute("SELECT event_id FROM results")}, {}
+    said = store.manual_results(con)                                # he said himself how it ended
     over = lambda start: (start or 0) + (0 if live else settle.AFTER_KICKOFF_MS) < now_ms
     for c in codes:
         for l in legs_of(con, c):
-            if l["event_id"] not in have and over(l["start_ms"]):
+            if (c, l["sel_key"]) not in said and l["event_id"] not in have and over(l["start_ms"]):
                 out[l["event_id"]] = l["match"]
     for e in matches:
         name, start = _start(con, e)
@@ -114,6 +115,14 @@ def code(con, name, now_ms, saved=None):
     rows.sort(key=lambda r: (order[r["status"]], r.get("start_ms") or 0))
     return {"code": name, "rows": rows, "n": n, "total": len(rows), "status": status, "back": 100 * pays if pays is not None else 0 if status == "lost" else None,
             "odds": math.prod(r["odds"] or 1 for r in rows)}
+
+
+def mark(con, name, sel_key, status):
+    """He says how a pick of a code ended. The same pick in his other codes ended the same way, so it is said once. An empty status takes it back."""
+    same = {name} | {r["code"] for r in con.execute("SELECT code FROM selections WHERE sel_key=?", (sel_key,))}
+    same |= {r["code"] for r in con.execute("SELECT code FROM my_codes") if any(l["sel_key"] == sel_key for l in legs_of(con, r["code"]))}
+    for c in same:
+        store.set_leg_result(con, c, sel_key, status if status in DECIDED else None)
 
 
 def mine(con, now_ms):

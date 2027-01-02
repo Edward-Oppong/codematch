@@ -197,7 +197,7 @@ def index():
         elif do in ("won", "lost", "void") and p and p["state"] == "playing":
             i = int(num(request.form, "pick", 0) or 0)
             rows = plan_.picks(p["steps"][-1])
-            if 0 <= i < len(rows) and rows[i].get("needs_you"):
+            if 0 <= i < len(rows) and (rows[i].get("needs_you") or (rows[i].get("start_ms") or 0) < now_ms() - 2 * 3600000):
                 plan_.judge(con, p, mark=do, which=i)
         if not wrong:
             plan_.save(con, d)

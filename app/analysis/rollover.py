@@ -158,11 +158,14 @@ def judge(con, p, mark=None, which=0):
     if p["state"] != "playing":
         return False
     s, res, per = p["steps"][-1], store.results(con), store.result_periods(con)
+    said = store.manual_results(con) if s.get("code") else {}          # what he said on the page of this code
     for i, c in enumerate(picks(s)):
         if c.get("status") in ("won", "lost", "void"):
             continue
         leg = {"match": c["match"], "market_id": c["sel"]["marketId"], "specifier": c["sel"].get("specifier") or "", "pick": c["odesc"], "market": c["label"].split(": ", 1)[0], "sport_id": c["sport_id"]}
-        st = mark if mark and i == which else settle.leg_status(leg, res.get(c["event_id"]), periods=per.get(c["event_id"]))
+        x = c["sel"]
+        key = f'{x.get("eventId")}|{x.get("marketId")}|{x.get("specifier") or ""}|{x.get("outcomeId")}'
+        st = mark if mark and i == which else settle.leg_status(leg, res.get(c["event_id"]), said.get((s.get("code"), key)), periods=per.get(c["event_id"]))
         c["needs_you"] = st == "manual"
         if st in ("won", "lost", "void"):
             c["status"] = st

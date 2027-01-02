@@ -129,3 +129,26 @@ def test_he_can_mark_a_pick_and_wrong_text_is_said(client, con, arsenal):
     assert check.code(con, "MARK11", 9e15)["status"] == "won" and "Undo" in _text(client)
     assert _ask(client, what="??").status_code == 400 and "not a booking code" in _ask(client, what="??").get_json()["error"] and _ask(client, what="").status_code == 400
     assert "Check results" in _text(client, "/slips")
+
+
+def test_a_game_without_a_score_can_be_marked(client, con, arsenal):
+    a, b = _games(arsenal, -6, -6)
+    btn = Button(client, con)
+    for code, legs in (("NOSC11", [(a, "1", "", "Home"), (b, "1", "", "Home")]), ("NOSC22", [(a, "1", "", "Home")])):
+        r = _ask(client, what=code).get_json(); btn.click()
+        btn.send(r["id"], multi_code(code, legs)); btn.done(r["id"])
+    now = __import__("time").time() * 1000
+    assert [x["status"] for x in check.code(con, "NOSC11", now)["rows"]] == ["pending", "pending"]
+    html = _text(client, "/slips/results?code=NOSC11")
+    assert html.count('value="won">Won') >= 2 and "Stake back" in html and "No score yet: get the scores first" in html
+    keys = {l["match"]: l["sel_key"] for l in store.load_legs(con, "NOSC11")}
+    say = lambda m, s, code="NOSC11": client.post("/results/leg", data={"code": code, "sel_key": keys[m], "status": s, "back": "/slips/results#NOSC11"}, headers=HERE)
+    assert say("Home0 v Away0", "won").headers["Location"] == "/slips/results#NOSC11"
+    assert check.code(con, "NOSC22", now)["status"] == "won"                                   # the same pick in another code is said once
+    say("Home1 v Away1", "void")
+    got = check.code(con, "NOSC11", now)
+    assert got["status"] == "won" and got["n"]["void"] == 1 and check.need(con, ["NOSC11"], [], now) == []
+    say("Home0 v Away0", "lost")
+    assert check.code(con, "NOSC11", now)["status"] == "lost"
+    say("Home0 v Away0", "")
+    assert check.code(con, "NOSC11", now)["status"] == "open" and check.code(con, "NOSC22", now)["status"] == "open"
