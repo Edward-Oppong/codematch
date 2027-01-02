@@ -5,7 +5,7 @@
 {% block title %}Parlay Builder · CodeMatch{% endblock %}
 {% block body %}
 <h1>Parlay Builder</h1>
-<p class="muted">{% if goal %}Write the total odds you want. The system finds the games and the bets that reach them with the best chance of winning.{% else %}Open one of the ready slips, or write the total odds you want.{% endif %}</p>
+<p class="muted">{% if goal %}Write the total odds you want. The system finds the games and the bets that reach them with the best chance of winning, never more than {{ most }} games.{% else %}Open one of the ready slips, or write the total odds you want.{% endif %}</p>
 <form method="get" class="card goal parlay">
   <label>Total odds I want <input name="odds" type="number" min="1.01" max="10000" step="0.01" value="{{ '%g'|format(goal) if goal else '' }}" placeholder="5.00" required></label>
   <label>Sport <select name="sport">{% for v, t in [('both', 'Both'), ('fb', 'Football'), ('bb', 'Basketball')] %}<option value="{{ v }}"{{ ' selected' if v == sport }}>{{ t }}</option>{% endfor %}</select></label>
@@ -45,7 +45,7 @@
   <a class="button" href="{{ url_for('simple.build', **dict(keep, odds='%g'|format(r.goal))) }}">Open it</a></article>{% endfor %}</div>
 <p class="small muted">From {{ n_games }} fetched game{{ 's' if n_games != 1 }}. The AI approved every pick in them.</p>
 {% elif (asked or n_saved) and not n_games %}<p><b>No fetched games on these days.</b> Get your leagues first on <a href="{{ url_for('simple.today_page', step=1) }}">Value Singles</a>, then come back.</p>
-{% elif asked %}<p><b>These {{ n_games }} games can't reach total odds of {{ '%g'|format(goal) }}.</b> Ask for lower odds{{ ', let each pick win fewer times in 10,' if f.own else '' }} or fetch more leagues.{% if skip %} <a href="{{ url_for('simple.build', **keep) }}">Use the games you swapped out again</a>{% endif %}</p>
+{% elif asked %}<p><b>These {{ n_games }} games can't reach total odds of {{ '%g'|format(goal) }} with {{ most }} picks or fewer.</b>{% if top and top < goal %} The most they can reach is about {{ '%.1f'|format(top) }}.{% endif %} Ask for lower odds{{ ', let each pick win fewer times in 10,' if f.own else '' }} or fetch more leagues.{% if skip %} <a href="{{ url_for('simple.build', **keep) }}">Use the games you swapped out again</a>{% endif %}</p>
 {% elif not n_saved %}<p>It works with the games you fetched. You have none coming up yet, so get your leagues first on <a href="{{ url_for('simple.today_page', step=1) }}">Value Singles</a>.</p>
 {% else %}<p>No good bet in these {{ n_games }} games to build a slip from. Fetch more leagues.</p>{% endif %}
 {% endblock %}

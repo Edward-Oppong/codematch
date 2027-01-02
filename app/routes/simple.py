@@ -460,12 +460,31 @@ MAX_PICKS = 8
 MOST_PICKS = 8           # ways with more picks are only tried when fewer cannot reach the odds
 
 
+CODE_PICKS = 50          # never more in one slip: the most that fit in one booking code (Eddie, 2 Jan 2027)
+
+
+def _full(find, goal):
+    """A slip whose odds really reach the goal. The search rounds the odds of each pick, and over dozens of picks that adds up, so a slip that lands short is looked for again a little higher."""
+    aim, got = goal, None
+    for _ in range(5):
+        got = find(aim)
+        odds = math.prod(c["odds"] for c in got) if got else None
+        if not got or odds >= goal * target.TOL:
+            return got
+        aim *= goal / odds * 1.001
+    return got
+
+
 def _reach(pool, goal, picks):
-    """([{n, prob, odds}] for every number of picks that reaches the total odds, the picks of the way asked for or else of the likeliest one)."""
+    """([{n, prob, odds}] for every number of picks that reaches the total odds, the picks of the way asked for or else of the likeliest one). At most CODE_PICKS."""
     found = {n: got for n, got in target.best_by_legs(pool, goal, MOST_PICKS)}
-    if not found:
-        got = target.best_for_odds(pool, goal)
-        found = {len(got): got} if got else {}
+    got = _full(lambda g: target.best_for_odds(pool, g), goal)   # the likeliest way, however many picks it takes
+    if got and len(got) <= CODE_PICKS:
+        found.setdefault(len(got), got)
+    elif got and not found:                                      # it needs more than fit: the likeliest way that does fit
+        got = _full(lambda g: max((x for _, x in target.best_by_legs(pool, g, CODE_PICKS)), key=lambda x: math.prod(c["prob"] for c in x), default=None), goal)
+        if got:
+            found = {len(got): got}
     ways = [{"n": n, **target.totals(got)} for n, got in sorted(found.items())]
     if not ways:
         return [], []
@@ -487,7 +506,7 @@ def _mixed(pool, goal, got):
     used = {c["event_id"] for c in a}
     low = [x for x in ([c for c in g if c["prob"] < choice.HIGH and c["event_id"] not in used] for g in pool) if x]
     b = target.best_for_odds(low, goal * 1.005 / math.prod(c["odds"] for c in a)) if low else None
-    return [*a, *b] if b and wins(a) * wins(b) >= MIX_LOSS * wins(got) else got
+    return [*a, *b] if b and len(a) + len(b) <= CODE_PICKS and wins(a) * wins(b) >= MIX_LOSS * wins(got) else got
 
 
 READY = ((2.0, "Small"), (5.0, "Middle"), (10.0, "Big"))          # slips that wait on the Parlay Builder before anything is typed
@@ -613,10 +632,11 @@ def parlay():
             if got:
                 ready.append({"name": name, "goal": odds, **target.totals(got), "picks": [
                     {"match": c["match"], "say": words.say(c["label"], c["home"], c["away"], c, bb_of[c["event_id"]]), "odds": c["odds"]} for c in sorted(got, key=lambda c: c["start_ms"] or 0)]})
+    top = math.prod(sorted((max(c["odds"] for c in p) for p in (wide or pool)), reverse=True)[:CODE_PICKS]) if asked and not legs and not ai and (wide or pool) else None
     n_saved = con.execute("SELECT COUNT(*) AS n FROM events WHERE full_at IS NOT NULL AND start_ms>?", (now,)).fetchone()["n"]
     keep = {k: v for k, v in {"odds": f"{goal:g}" if goal else None, "sport": sport, "minp": a.get("minp") if f["own"] else None, "from": dates.show(first.isoformat()), "to": dates.show(last.isoformat())}.items() if v}
     return render_template("simple/parlay.html", legs=legs, ways=ways, total=total, goal=goal, sport=sport, f=f, wins=list(choice.WINS), asked=asked, wrong=wrong, dropped=dropped, ready=ready, keep=keep,
-                           skip=skip, five=five, ai=ai, left=left, n_games=n_games, n_saved=n_saved, ai_note=ai_note, from_day=dates.show(first.isoformat()), to_day=dates.show(last.isoformat()))
+                           skip=skip, five=five, top=top, most=CODE_PICKS, ai=ai, left=left, n_games=n_games, n_saved=n_saved, ai_note=ai_note, from_day=dates.show(first.isoformat()), to_day=dates.show(last.isoformat()))
 
 
 @bp.post("/build/again")
