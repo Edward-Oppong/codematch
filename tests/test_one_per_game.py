@@ -178,7 +178,7 @@ def test_the_list_has_pages_of_fifty_and_nothing_is_ticked(client, con, arsenal)
     _games(con, arsenal, 3)
     html = client.get("/quick").get_data(as_text=True)
     form = html.split('id="pick-form"')[1].split("</form>")[0]
-    assert 'data-size="50"' in form and "data-tick-all" not in form and " checked" not in form and 'data-best="3"' in form and 'data-best="all"' in form and "data-back=" in form
+    assert 'data-size="50"' in form and "data-tick-all" not in form and " checked" not in form and 'data-best="3"' not in form and 'data-best="5"' not in form and 'data-best="all"' in form and "data-back=" in form
 
 
 # ---- 13: Parlay Builder ----

@@ -262,7 +262,7 @@ def work_on(name, fn, again=False):
     """Have fn(con, tell) run in the background, once at a time for each name. tell(left) says how many picks are still to come; what fn returns is why it
     could not finish, or None. Returns {on, left, note}. One that could not finish is not started again by a page load for a while."""
     got, app = _WORK.get(name), current_app._get_current_object()
-    if got and (got["on"] or not again and time.time() - got["ended"] < AGAIN_S):
+    if got and (got["on"] or not again and time.time() - got["ended"] < (AGAIN_S if got["note"] else 10)):       # one that finished starts soon again when new stats are in
         return got
     for k in [k for k, v in _WORK.items() if not v["on"] and time.time() - v["ended"] > 3600]:
         _WORK.pop(k)

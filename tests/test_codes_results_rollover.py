@@ -520,9 +520,41 @@ def test_a_won_day_opens_the_next_one_with_new_fixtures(client, con, arsenal):
             todo += client.post(f"/bridge/done?job={r['id']}&failed=0&k={k}", headers={"Origin": "https://www.sportybet.com"}).get_json().get("add") or []
     assert sum("pcUpcomingEvents" in u for u in asked) == 2 and not any("9999" in u for u in asked)     # both sports, and only games of that day
     st = client.get(f"/bridge/status?job={r['id']}").get_json()
+    assert sum("match_info" in u for u in asked) == 12                                          # the stats of every game of the day are asked for
     assert st["redirect_to"].startswith("/rollover/?plan=") and "12 games in with every market" in st["summary"]
     html = client.get("/rollover/").get_data(as_text=True)
     assert "New" in html and "Take this slip" in html and "Get fresh fixtures for day 2" in html
+
+
+def test_the_slip_uses_games_with_team_stats_first_and_says_what_the_ai_had(client, con, arsenal, monkeypatch):
+    from app.analysis import dossier, today
+    _today(con, arsenal, 16)
+    have = {f"sr:match:{i}" for i in range(1, 17) if i % 2 == 0}
+    monkeypatch.setattr(today, "stats_state", lambda c, g: ("found", "") if g["event_id"] in have else ("not asked", ""))
+    real = dossier.build
+    monkeypatch.setattr(dossier, "build", lambda c, h, a, s, e=None, **k: {"found": True, "home": {"goals_scored_per_game": 1.7}} if e in have else real(c, h, a, s, e, **k))
+    client.post("/rollover/", data={"do": "start", "amount": "50", "how": "odds", "odds": "1.5", "d1": "2"})
+    html = client.get("/rollover/").get_data(as_text=True)
+    assert html.count("team stats read") >= 5 and "team stats not fetched" not in html and "Get team stats for" not in html
+    store.save_settings(con, groq_key="k", groq_on=True)
+    told = []
+
+    def call(c, m, **k):
+        games = json.loads(m[1]["content"])["games"]
+        told.extend(g.get("stats") for g in games)
+        return json.dumps({"games": [{"id": g["id"], "choice": 1, "reason": "It fits.", "confidence": "medium"} for g in games]})
+    monkeypatch.setattr(llm, "_call", call)
+    client.get("/rollover/")
+    assert told and all(x and x["home"]["goals_scored_per_game"] == 1.7 for x in told)            # the stats are on the sheet the AI reads
+    have.clear()
+    from app.routes import activity
+    activity._WORK.clear()
+    html = client.get("/rollover/").get_data(as_text=True)
+    assert "team stats not fetched" in html and "Get team stats for" in html
+    eids = re.findall(r'name="eid" value="([^"]+)"', html)
+    r = client.post("/bridge/stats-games", data={"eid": eids, "plan": "123"}, headers=HERE)
+    from app.routes import bridge
+    assert r.status_code == 200 and bridge._job(con)["redirect_to"] == "/rollover/?plan=123"
 
 
 def test_a_rollover_can_be_deleted_and_its_result_still_counts(client, con, arsenal):

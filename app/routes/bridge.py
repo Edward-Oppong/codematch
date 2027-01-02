@@ -709,12 +709,13 @@ def _price_first(con, job_id, text):
     if not mid.isdigit():
         return None
     fair, best = price.worth_a_look(ev)
-    if not fair:
+    if not fair and not j.get("day"):                            # a Rollover day is small and uses bets at low odds: the AI gets the stats of every game of it
         con.execute("DELETE FROM blobs WHERE key=?", (f"fair:{mid}",))
         con.commit()
         return False, []                                    # it is ranked by its odds like any other game; only the stats are not asked for
     con.execute("DELETE FROM blobs WHERE key=?", (f"sr_none:{mid}",))
-    price.save_fair(con, mid, best)
+    if fair:
+        price.save_fair(con, mid, best)
     store.put_blob(con, f"sr_asked:{mid}", "meta", {"ts": int(time.time())})
     add, already, known = [], set(j.get("sr_queued") or []), store.get_blob(con, f"sr_match:{mid}")
     if known and isinstance(known[0], dict) and known[0].get("home"):
@@ -762,7 +763,7 @@ def stats_games():
     first = min(rows, key=lambda r: r["start_ms"] or 0)
     bb = first["sport_id"] == "sr:sport:2"
     page = match_url({"sport": {"name": "Basketball" if bb else "Football"}}, dict(first)) if need_pass else None
-    back = url_for("simple.today_page", **({"sport": "bb"} if bb else {}))
+    back = url_for("rollover.index", plan=request.form["plan"]) if request.form.get("plan", "").isdigit() else url_for("simple.today_page", **({"sport": "bb"} if bb else {}))
     job = {"id": secrets.token_hex(6), "label": f"Stats for {len(add)} ticked game{'s' if len(add) != 1 else ''}",
            "requests": add, "created": int(time.time()), "status": "waiting", "received": 0, "failed": 0, "msgs": [],
            "sr_queued": [r["url"] for r in add], "stats_job": True, "redirect_to": back}

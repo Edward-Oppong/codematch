@@ -399,6 +399,11 @@ works out the odds of the next day again after every win, and `routes/rollover.s
 (`build`: two or more games, every pick wins 9 times in 10, football and basketball mixed, never looked for before its day; up to three plans run beside each other on different games; one press takes it and makes its code, `code_made` keeps the code with the picks really in it; total odds a little under or over what the day needs) and has the AI check it. One slip a day, the first plan is
 practice, stop is the first choice after a win, a loss ends it.
 
+## The order of a long list, and stats for Rollover (v84)
+
+Value Singles is sorted by chance over the whole list before it is cut into tabs of 50. A Rollover slip is built from games whose team stats are saved first, and says per pick whether the AI read stats; `/bridge/rollover-day` asks for
+the stats of every game of the day, and `/bridge/stats-games` with `plan` fills in the rest.
+
 ## Picks win at least 8 times in 10 (v83)
 
 `choice.AUTO` asks for 80%. The Parlay Builder and Rollover go down to `choice.WIDER` (60%) only when the total odds can't be reached without it. Cards say how many of 100 such bets win and lose, never a rounded "times in 10".
