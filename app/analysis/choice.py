@@ -148,7 +148,7 @@ def _unseen():
 
 def fits(c, f):
     """True when one option is inside the filters."""
-    if today.STRONG and not f.get("own") and not f.get("mids") and c.get("type") in _unseen():
+    if f.get("scored") and c.get("type") in _unseen():
         return False
     lo, hi = _odds(f)
     if not (lo - 1e-9 <= c["odds"] < hi if f["zone"] in ("low", "medium") else lo - 1e-9 <= c["odds"] <= hi + 1e-9):

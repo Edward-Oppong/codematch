@@ -399,6 +399,11 @@ works out the odds of the next day again after every win, and `routes/rollover.s
 (`build`: two or more games, every pick wins 9 times in 10, football and basketball mixed, never looked for before its day; up to three plans run beside each other on different games; one press takes it and makes its code, `code_made` keeps the code with the picks really in it; total odds a little under or over what the day needs) and has the AI check it. One slip a day, the first plan is
 practice, stop is the first choice after a win, a loss ends it.
 
+## Every type of bet (v85)
+
+Value Singles and Markets let every type compete under the same rules: who wins, goals, goals of one team, halves, corners, cards, combos, players, team stats and bets by the minute. The AI sees the best priced bet of each type. Slips
+the app follows by itself (Parlay Builder, Rollover, fixed codes) leave out the types no score settles (`bet_types.UNSEEN`).
+
 ## The order of a long list, and stats for Rollover (v84)
 
 Value Singles is sorted by chance over the whole list before it is cut into tabs of 50. A Rollover slip is built from games whose team stats are saved first, and says per pick whether the AI read stats; `/bridge/rollover-day` asks for
