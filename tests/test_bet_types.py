@@ -66,7 +66,7 @@ def test_a_bet_of_any_type_can_go_into_a_code(client, con, arsenal):
 def test_the_page_starts_at_eight_in_ten_and_leads_with_the_chance(client, con, arsenal):
     _put(con, future(arsenal, 30), 1)
     html = client.get("/quick").get_data(as_text=True)
-    assert "odds of at least 1.10, wins at least 8 times in 10, costs at most 7 per 100" in html and html.index("<span>Chance</span>") < html.index("<span>Odds</span>")
+    assert "wins at least 8 times in 10, a blend of bets that win over 90% (odds from 1.05) and bets that win 80 to 90% (odds from 1.10), costs at most 7 per 100" in html and html.index("<span>Chance</span>") < html.index("<span>Odds</span>")
     assert float(re.search(r'data-prob="([\d.]+)"', html).group(1)) >= 0.6
 
 
@@ -156,3 +156,25 @@ def test_every_type_competes_on_value_singles_but_not_in_slips(client, con, arse
     assert all(c["prob"] >= .8 for c in cands if choice.fits(c, f))
     pool, *_ = page._pool(con, ("fb",), now, now + 5 * 86400000, f, set())
     assert pool and not {c["type"] for g in pool for c in g} & set(bet_types.UNSEEN)
+
+
+@pytest.mark.strong
+def test_the_lists_and_the_slips_are_a_blend_of_80s_and_90s(client, con, arsenal):
+    from app.routes import simple as page
+    _put(con, future(arsenal, 30), *range(1, 41))
+    probs = lambda url: [float(x) for x in re.findall(r'data-prob="([\d.]+)"', client.get(url).get_data(as_text=True))]
+    p = probs("/quick")
+    assert len(p) == 40 and min(p) >= .8 and 12 <= sum(x >= .9 for x in p) <= 28 and p == sorted(p, reverse=True)
+    p = probs("/markets")
+    assert 0 < sum(x >= .9 for x in p) < len(p)
+    assert min(probs("/quick?f=1&minp=90")) >= .9                                              # his own choice is not blended
+    now, f = int(time.time() * 1000), choice.parse({}, None, "fb")
+    pool, *_ = page._pool(con, ("fb",), now, now + 5 * 86400000, f, set())
+    _, got = page._reach(pool, 2.0, 0)
+    mix = page._mixed(pool, 2.0, got)
+    wins = lambda x: __import__("math").prod(c["prob"] for c in x)
+    assert 0 < sum(c["prob"] >= .9 for c in mix) < len(mix) and wins(mix) >= .9 * wins(got) and len({c["event_id"] for c in mix}) == len(mix)
+    b = lambda p, o, cost: {"prob": p, "odds": o, "cost": cost}
+    a, z = b(.85, 1.15, 2), b(.94, 1.05, 1.5)
+    assert {choice.blend(f"g{i}", [a, z], f)[0]["prob"] for i in range(20)} == {.85, .94}
+    assert all(choice.blend(f"g{i}", [a, {**z, "cost": 6}], f) == [a] for i in range(20))       # a kind that costs much more is not forced in

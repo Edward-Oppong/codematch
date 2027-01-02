@@ -23,6 +23,9 @@ def remember(con, picks, sport, now_ms, own=False):
         logging.getLogger("codematch").warning("The database was busy, so these suggestions were not written down this time.")
 
 
+BLEND_MS = 1798934400000                 # 3 Jan 2027: from then on bets that win over 90% at odds under 1.10 are part of the plan
+
+
 def outcomes(con, where=""):
     """(row, status) of every pick shown: won, lost, void, pending (no score yet) or manual (only the person can say). What he marked himself comes first,
     then the score, then the corners and cards of counts.py."""
@@ -88,7 +91,7 @@ def summary(con):
             waiting[r["event_id"]] = f'{r["home"]} v {r["away"]}'
         if status not in ("won", "lost"):
             continue
-        for key in ("all", *(("strong",) if r["verdict"] == "STRONG" else ()), *(("own",) if r["own"] else ("normal",) if r["odds"] and r["odds"] >= 1.10 else ())):
+        for key in ("all", *(("strong",) if r["verdict"] == "STRONG" else ()), *(("own",) if r["own"] else ("normal",) if r["odds"] and (r["odds"] >= 1.10 or r["start_ms"] >= BLEND_MS) else ())):
             groups[key][status] += 1
             groups[key]["back"] += 100 * (r["odds"] or 0) if status == "won" else 0
             groups[key]["expected"] += r["prob"]

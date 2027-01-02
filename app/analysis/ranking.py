@@ -211,7 +211,7 @@ def plan(rows, mode, f):
     from . import bet_types, choice
     inside, dear = [], 0
     for g, cands in rows:
-        x = [c for c in cands if choice.fits(c, f)]
+        x = choice.blend(g["event_id"], [c for c in cands if choice.fits(c, f)], f)
         if f.get("good") and x and x[0].get("type") and all(c["cost"] > bet_types.CEILING for c in x):
             dear += 1
             continue

@@ -472,6 +472,24 @@ def _reach(pool, goal, picks):
     return ways, found[picks if picks in found else max(ways, key=lambda w: w["prob"])["n"]]
 
 
+MIX_SHARE, MIX_LOSS = 0.3, 0.9                                        # about a third of a slip from picks that win over 90%; not when it then wins less than 0.9 times as often
+
+
+def _mixed(pool, goal, got):
+    """The slip with both kinds of pick: some that win over 90% and some that win 80 to 90%. The likeliest slip stays when the blend would cost too much."""
+    wins = lambda x: math.prod(c["prob"] for c in x)
+    if not got or len({c["prob"] >= choice.HIGH for c in got}) > 1:
+        return got
+    high = [x for x in ([c for c in g if c["prob"] >= choice.HIGH] for g in pool) if x]
+    a = target.best_for_odds(high, goal ** MIX_SHARE) if high else None
+    if not a:
+        return got
+    used = {c["event_id"] for c in a}
+    low = [x for x in ([c for c in g if c["prob"] < choice.HIGH and c["event_id"] not in used] for g in pool) if x]
+    b = target.best_for_odds(low, goal * 1.005 / math.prod(c["odds"] for c in a)) if low else None
+    return [*a, *b] if b and wins(a) * wins(b) >= MIX_LOSS * wins(got) else got
+
+
 READY = ((2.0, "Small"), (5.0, "Middle"), (10.0, "Big"))          # slips that wait on the Parlay Builder before anything is typed
 LONG_SHOT = 0.10                                                    # a slip that wins less often than this gets a warning
 
@@ -503,7 +521,7 @@ def _span_in(con, sport, now):
     return (day(r["a"]), day(r["z"])) if r["a"] else None
 
 
-def _search(con, goal, picks, pool, bb_of, ask, wide=None):
+def _search(con, goal, picks, pool, bb_of, ask, wide=None, mix=False):
     """(ways, picks, verdicts, games the AI left out, note, games left): the likeliest way to these odds. A game the AI refuses gives way to another one. ask: the AI
     looks at picks it has not decided yet; else only what it decided before counts."""
     dropped, gone = [], set()
@@ -512,6 +530,10 @@ def _search(con, goal, picks, pool, bb_of, ask, wide=None):
         if not got and wide:                                     # wide: the same games with bets that win less often, for odds that are out of reach otherwise
             pool, wide = [p for p in wide if p[0]["event_id"] not in gone], None
             ways, got = _reach(pool, goal, picks)
+        elif mix and not picks:
+            got = _mixed(pool, goal, got)
+            ways = [w for w in ways if w["n"] != len(got)] + [{"n": len(got), **target.totals(got)}] if got else ways
+            ways.sort(key=lambda w: w["n"])
         facts = [_facts(con, c, [c], bb_of[c["event_id"]]) for c in got]
         verdicts, note = supervise.complete(con, facts, "cost", task="slip", wait=True) if ask else (supervise.saved(con, facts, "cost", "slip"), None)
         out = {e for e, v in verdicts.items() if v["choice"] is None}
@@ -523,11 +545,11 @@ def _search(con, goal, picks, pool, bb_of, ask, wide=None):
     return [], [], {}, dropped, None, pool
 
 
-def _checked(con, name, wanted, pool, bb_of, again=False, wide=None):
+def _checked(con, name, wanted, pool, bb_of, again=False, wide=None, mix=False):
     """[(ways, picks, verdicts, dropped, note, pool, ai)] for each (odds, number of picks). Picks stand there only when the AI has approved all of them; until
     then they are empty and ai says what it is doing."""
     from . import activity as work
-    look = lambda c, ask: [_search(c, goal, n, pool, bb_of, ask, wide) for goal, n in wanted]
+    look = lambda c, ask: [_search(c, goal, n, pool, bb_of, ask, wide, mix) for goal, n in wanted]
     done = lambda g: all(c["event_id"] in g[2] for c in g[1])
     got = look(con, False)
     if not llm.active(con) or all(map(done, got)):
@@ -566,7 +588,7 @@ def parlay():
     if asked:
         goal = min(goal, 10000.0)
         name = "parlay:" + request.full_path
-        ways, got, verdicts, dropped, ai_note, pool, ai = _checked(con, name, [(goal, picks)], pool, bb_of, wide=wide)[0]
+        ways, got, verdicts, dropped, ai_note, pool, ai = _checked(con, name, [(goal, picks)], pool, bb_of, wide=wide, mix=not f["own"])[0]
         outside_on = outside.active(con)
         for c in sorted(got, key=lambda c: c["start_ms"] or 0):
             leg = {**_card(c, bb_of[c["event_id"]]), "type_name": bet_types.NAMES.get(c.get("type")), "outside_says": outside.in_words(c.get("outside")) if outside_on else None,
@@ -586,7 +608,7 @@ def parlay():
             easier = target.best_for_odds(pool, 5.0)
             five = target.totals(easier) if easier else None
     elif not wrong:
-        found = _checked(con, f"ready:{sport}:{first}:{last}:{n_games}", [(odds, 0) for odds, _ in READY], pool, bb_of, wide=wide)
+        found = _checked(con, f"ready:{sport}:{first}:{last}:{n_games}", [(odds, 0) for odds, _ in READY], pool, bb_of, wide=wide, mix=not f["own"])
         for (odds, name), (_, got, *_, ai) in zip(READY, found):
             if got:
                 ready.append({"name": name, "goal": odds, **target.totals(got), "picks": [

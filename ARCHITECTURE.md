@@ -399,6 +399,11 @@ works out the odds of the next day again after every win, and `routes/rollover.s
 (`build`: two or more games, every pick wins 9 times in 10, football and basketball mixed, never looked for before its day; up to three plans run beside each other on different games; one press takes it and makes its code, `code_made` keeps the code with the picks really in it; total odds a little under or over what the day needs) and has the AI check it. One slip a day, the first plan is
 practice, stop is the first choice after a win, a loss ends it.
 
+## A blend of 80s and 90s (v86)
+
+`choice.blend`: about half of the games (by their number, so a game never changes sides) offer bets that win over 90% at odds from 1.05, the others bets that win 80 to 90% at odds from 1.10. Used by Value Singles and Markets when he
+chose nothing himself. In the Parlay Builder `_mixed` takes about a third of the slip's odds from the 90s, as long as the slip keeps at least 0.9 of its chance.
+
 ## Every type of bet (v85)
 
 Value Singles and Markets let every type compete under the same rules: who wins, goals, goals of one team, halves, corners, cards, combos, players, team stats and bets by the minute. The AI sees the best priced bet of each type. Slips

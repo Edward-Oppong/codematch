@@ -193,7 +193,7 @@ def test_a_pick_can_be_swapped_and_a_long_shot_is_named(client, con, arsenal):
     _games(con, arsenal, 25)
     html = client.get("/build?odds=5").get_data(as_text=True)
     games = re.findall(r'data-game="([^"]+)"', html)
-    assert min(_odds(html)) >= 1.10 and html.count("Swap this pick") == len(games) and 'id="long-shot"' not in html
+    assert min(_odds(html)) >= 1.05 and html.count("Swap this pick") == len(games) and 'id="long-shot"' not in html
     again = client.get(f"/build?odds=5&skip={games[0]}").get_data(as_text=True)
     assert games[0] not in re.findall(r'data-game="([^"]+)"', again) and "You swapped out 1 game" in again
     assert "total odds of 5 win" in client.get("/build?odds=60").get_data(as_text=True)

@@ -38,7 +38,7 @@ def test_nine_and_ten_times_in_ten_bring_picks(client, con):
 def test_the_choice_is_not_kept_and_eight_still_starts_where_he_said(client, con):
     _page(client, lo=1.2, hi=10, minp=90)
     f = choice.parse(MultiDict(), choice.saved(store.settings(con), "fb"), "fb")
-    assert (f["minp"], f["lo"], f["own"]) == (80.0, 1.10, False)
+    assert (f["minp"], f["lo"], f["own"]) == (80.0, 1.05, False)
     assert min(_page(client, lo=1.01, hi=10, minp=90)[1]) < 1.05                               # typed by hand: his number counts
     html, odds, _ = _page(client, lo=1.2, hi=10, minp=80)
     assert all(o >= 1.2 for o in odds) and "odds-note" not in html
