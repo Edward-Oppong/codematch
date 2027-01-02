@@ -448,6 +448,29 @@ def test_one_press_takes_the_slip_and_builds_its_code(client, con, arsenal, monk
     assert rollover.load(con)["plans"][0]["state"] == "ready" and not rollover.load(con)["plans"][0]["steps"]
 
 
+def test_a_rollover_game_without_a_score_can_be_marked(client, con, arsenal):
+    _today(con, arsenal, 9)
+    client.post("/rollover/", data={"do": "start", "amount": "50", "how": "odds", "odds": "1.5", "d1": "2"})
+    slip = re.search(r'name="slip" value="([^"]+)"', client.get("/rollover/").get_data(as_text=True)).group(1)
+    client.post("/rollover/", data={"do": "take", "slip": slip})
+    assert "No score yet. Get the final scores first" not in client.get("/rollover/").get_data(as_text=True)       # not before the game
+    d = rollover.load(con)
+    s = d["plans"][0]["steps"][0]
+    s["code"] = "AB12CD"
+    for c in s["picks"]:
+        c["start_ms"] = int(time.time() * 1000) - 4 * 3600000
+    rollover.save(con, d)
+    html = client.get("/rollover/").get_data(as_text=True)
+    assert "No score yet. Get the final scores first, or say it yourself." in html and "Get the final scores</button>" in html
+    client.post("/rollover/", data={"do": "won", "pick": "0"})
+    assert rollover.load(con)["plans"][0]["steps"][0]["picks"][0]["status"] == "won"
+    for c in s["picks"][1:]:                                                                     # said on the page of the code: the plan knows it too
+        x = c["sel"]
+        store.set_leg_result(con, "AB12CD", f'{x["eventId"]}|{x["marketId"]}|{x.get("specifier") or ""}|{x["outcomeId"]}', "won")
+    client.get("/rollover/")
+    assert rollover.load(con)["plans"][0]["state"] == "won"
+
+
 def test_the_plan_is_followed_day_by_day():
     step = lambda stake, odds, status: {"stake": stake, "odds": odds, "prob": .6, "status": status, "picks": [{"odds": odds, "status": status}]}
     p = {"amount": 100, "odds": 1.5, "days": 4, "kept": 0, "state": "lost", "steps": [step(100, 1.6, "won"), step(80, 1.5, "won"), step(120, 1.5, "lost")]}      # half kept after day 1

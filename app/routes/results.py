@@ -5,7 +5,7 @@ from flask import Blueprint, redirect, render_template, request, url_for
 from . import back_to, now_ms
 from .. import store
 from ..analysis import calibrate as calib_engine
-from ..analysis import record, settle
+from ..analysis import check, record, settle
 from ..db import get_db
 from ..sources.sportybet import snippets
 
@@ -357,7 +357,7 @@ def edit_bet(bet_id):
 
 @bp.post("/leg")
 def set_leg():
-    store.set_leg_result(get_db(), request.form["code"], request.form["sel_key"], request.form.get("status"))
+    check.mark(get_db(), request.form["code"], request.form["sel_key"], request.form.get("status"))
     return redirect(back_to(request.form.get("back"), url_for("results.index")))
 
 
