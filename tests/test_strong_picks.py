@@ -85,7 +85,7 @@ def test_a_game_with_only_dear_bets_is_not_a_good_game(client, con, arsenal):
     """Eddie, 30 Dec 2026: only good games, however few. Before, a dear one was shown so that the page was never empty."""
     put(con, dear(future(arsenal, 30)))
     html = page(client, "?sport=fb&step=3")
-    assert cards(html) == 0 and "None wins at least 8 times in 10 at odds of 1.10 or more" in html
+    assert cards(html) == 0 and "None wins at least 8 times in 10 at a fair price" in html
 
 
 def test_a_short_list_of_markets_gives_no_pick(client, con, arsenal):

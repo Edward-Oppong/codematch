@@ -3,6 +3,7 @@
 The filters are the law: the program's first pick, and anything the supervisors may swap it for, always fit them.
 """
 import re
+import zlib
 
 from . import target, today
 
@@ -15,7 +16,8 @@ MARKETS = {"fb": [("", "All markets"), ("winner", "Winner and double chance"), (
 ZONES = {"low": (1.10, 1.50), "medium": (1.50, 2.00), "high": (2.00, 10.0)}
 DIRS = [("all", "Overs and unders"), ("no_unders", "No unders"), ("over", "Overs only"), ("under", "Unders only")]
 DEFAULTS = {"fam": "", "zone": "", "lo": 1.20, "hi": 10.0, "minp": 30.0, "dir": "all", "tid": [], "goal": None, "days": "3", "mids": [], "show": 0, "at": None, "own": False}
-AUTO = {"lo": 1.10, "hi": 1000.0, "minp": 80.0}              # nothing chosen: the same rules for every game; 8 wins in 10 since 2 Jan 2027 (Eddie), 6 before
+AUTO = {"lo": 1.05, "hi": 1000.0, "minp": 80.0, "blend": True}              # nothing chosen: the same rules for every game; 8 wins in 10 since 2 Jan 2027 (Eddie), 6 before
+HIGH, LOW_ODDS, WORSE = 0.90, 1.10, 2.0      # the blend: bets that win 9 times in 10 from 1.05, those that win 8 in 10 from 1.10
 WIDER = 60.0                # only for a slip that cannot reach its total odds with such picks
 MARKET_DEFAULTS = {"lo": 1.10, "hi": 50.0, "minp": 10.0}     # kinds of market he ticked himself: a player to score is a fair wish at 30%, so the net is wider
 MAX_GAMES = 80              # games given to the supervisors, all of them reviewed
@@ -110,7 +112,7 @@ def simple(f, base):
         lo = 1.02 if minp >= 95 else 1.05           # 1.01 pays next to nothing; he can still type it
     elif 100 / lo <= minp:                          # no bet at these odds wins that often, so the odds asked for lead
         minp = max([w for w in WINS if w < 80 / lo], default=1.0)
-    return {**base, "lo": lo, "at": at, "hi": f["hi"], "mids": f["mids"], "days": f["days"], "show": f["show"], "goal": f["goal"], "minp": minp, "own": f.get("own", False)}
+    return {**base, "lo": lo, "at": at, "hi": f["hi"], "mids": f["mids"], "days": f["days"], "show": f["show"], "goal": f["goal"], "minp": minp, "own": f.get("own", False), "blend": bool(base.get("blend")) and not f.get("own") and not f["mids"]}
 
 
 def _odds(f):
@@ -159,6 +161,19 @@ def fits(c, f):
         return False
     over, under = "Over" in c["label"], "Under" in c["label"]
     return {"all": True, "no_unders": not under, "over": over, "under": under}[f["dir"]]
+
+
+def blend(event_id, bets, f):
+    """A list with both kinds: in about half of the games the bets that win 9 times in 10, in the others those that win 8 to 9 times in 10 and pay more (Eddie, 2 Jan
+    2027). The number of the game says which, so a game never changes sides and the AI is not asked again. A game without its kind, or where that costs over WORSE
+    per 100 more, gives the other kind."""
+    if not f.get("blend") or f["minp"] != AUTO["minp"]:
+        return bets
+    high = [c for c in bets if c["prob"] >= HIGH]
+    low = [c for c in bets if c["prob"] < HIGH and c["odds"] >= LOW_ODDS]
+    mine, other = (high, low) if zlib.crc32(str(event_id).encode()) % 2 else (low, high)
+    cost = lambda x: min(c.get("cost") or 0 for c in x)
+    return other if other and (not mine or cost(mine) > cost(other) + WORSE) else mine
 
 
 def _chance(c):

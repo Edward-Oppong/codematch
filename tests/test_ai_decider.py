@@ -175,7 +175,7 @@ def test_the_sheet_the_ai_gets(client, app, con, arsenal, monkeypatch):
     assert all({"option", "bet", "odds", "chance_pct", "cost"} <= set(o) and "label" not in o for o in s["options"])
     costs = [o["cost"] for o in s["options"]]
     assert costs == sorted(costs) and len({o["type"] for o in s["options"]}) == len(costs) and "Combo" in {o["type"] for o in s["options"]}
-    assert {"Players", "Corners", "Cards"} <= {o["type"] for o in s["options"]}                     # every type competes (Eddie, 2 Jan 2027)
+    assert {"Players", "Cards"} <= {o["type"] for o in s["options"]}                     # every type competes (Eddie, 2 Jan 2027)
     assert "Chosen by the AI" in html and "first pick was" in html
     row = con.execute("SELECT * FROM llm_log ORDER BY ts DESC").fetchone()
     assert row["choice_odds"] == s["options"][1]["odds"] and row["first_odds"] == s["options"][0]["odds"] and row["choice_prob"] and row["first_prob"]

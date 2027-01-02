@@ -87,7 +87,7 @@
     <label>Wins at least <select name="minp"><option value="">The system decides</option>{% for w in wins %}<option value="{{ '%g'|format(w) }}"{{ ' selected' if f.own and w == f.minp and request.args.get('minp') }}>{{ w|wins }}</option>{% endfor %}</select></label>
     <button class="secondary small">Use my choice</button></div></details>
     {% if f.own %}<p class="msg small wide" id="own-line"><b>Using your choice: {{ said or 'your own odds' }}.</b> Everything here was looked for with that. <a href="{{ url_for(request.endpoint, sport=sport, date=date_show or None, mids=f.mids, soon=soon) }}">Clear it</a></p>
-    {% elif not f.mids %}<span class="small muted wide">The same rules for every game: odds of at least {{ '%.2f'|format(f.lo) }}, wins at least {{ '%g'|format(f.minp / 10) }} times in 10, costs at most {{ '%g'|format(ceiling) }} per 100.{% if ai_on %} The AI looks at about 5 games a minute, and Groq's free day covers about 130.{% endif %}</span>{% endif %}
+    {% elif not f.mids %}<span class="small muted wide">The same rules for every game: wins at least {{ '%g'|format(f.minp / 10) }} times in 10{% if f.blend %}, a blend of bets that win over 90% (odds from {{ '%.2f'|format(f.lo) }}) and bets that win 80 to 90% (odds from 1.10){% else %}, odds of at least {{ '%.2f'|format(f.lo) }}{% endif %}, costs at most {{ '%g'|format(ceiling) }} per 100.{% if ai_on %} The AI looks at about 5 games a minute, and Groq's free day covers about 130.{% endif %}</span>{% endif %}
     {% if f.at %}<span class="small muted wide">Bets at {{ '%.2f'|format(f.lo) }} to {{ '%.2f'|format(f.hi) }} count as {{ '%g'|format(f.at) }}.</span>{% endif %}
   </form>
   {% if odds_note %}<p class="msg small" id="odds-note">{{ odds_note }}</p>{% endif %}
@@ -135,7 +135,7 @@
   {% elif not n_games %}<p><b>No games with these {{ 'markets' if markets_page else 'days' }}.</b> {% if markets_page %}Tick other markets, or choose more days.{% else %}Choose other days or leagues above.{% endif %}</p>
   {% elif held %}<p><b>The odds need a refresh.</b> {{ n_games }} game{{ 's' if n_games != 1 }} found, but: {{ held }}. Fetch your leagues again.</p>
   {% elif dear %}<p><b>No good bet in these games.</b> In {{ dear }} of {{ n_games }} games every bet that fits costs more than {{ '%g'|format(ceiling) }} per 100. Try other days or leagues, or a wider range of odds.</p>
-  {% else %}<p><b>No bet fits what you asked for.</b> {{ n_games }} game{{ 's were' if n_games != 1 else ' was' }} checked. {% if f.own or f.mids or f.lo > f_base.lo %}Ask for fewer wins in 10, or a wider range of odds.{% else %}None wins at least {{ '%g'|format(f.minp / 10) }} times in 10 at odds of {{ '%.2f'|format(f.lo) }} or more. Fetch more leagues, or open My own choice to go lower.{% endif %}</p>{% endif %}
+  {% else %}<p><b>No bet fits what you asked for.</b> {{ n_games }} game{{ 's were' if n_games != 1 else ' was' }} checked. {% if f.own or f.mids or f.lo > f_base.lo %}Ask for fewer wins in 10, or a wider range of odds.{% else %}None wins at least {{ '%g'|format(f.minp / 10) }} times in 10 at a fair price. Fetch more leagues, or open My own choice to go lower.{% endif %}</p>{% endif %}
   </div>
   <div class="fetch make" id="make-code"><button type="button" data-cm-queue="{{ url_for('codes.make') }}" hidden>Make booking code</button><p class="picker-sum" hidden></p><span class="cm-status muted" aria-live="polite"></span></div>
   </form>
