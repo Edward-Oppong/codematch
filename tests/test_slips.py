@@ -261,4 +261,4 @@ def test_wrong_input_and_no_games_are_said(client):
     assert "over 1" in client.get("/build?odds=0.5").get_data(as_text=True)
     assert "after the last" in client.get("/build?odds=3&from=30/12/2026&to=29/12/2026").get_data(as_text=True)
     assert "No fetched games" in client.get("/build?odds=3").get_data(as_text=True)
-    assert "get your leagues first" in client.get("/build").get_data(as_text=True)
+    assert "You have none coming up yet, so press" in client.get("/build").get_data(as_text=True)

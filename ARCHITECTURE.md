@@ -399,6 +399,12 @@ works out the odds of the next day again after every win, and `routes/rollover.s
 (`build`: two or more games, every pick wins 9 times in 10, football and basketball mixed, never looked for before its day; up to three plans run beside each other on different games; one press takes it and makes its code, `code_made` keeps the code with the picks really in it; total odds a little under or over what the day needs) and has the AI check it. One slip a day, the first plan is
 practice, stop is the first choice after a win, a loss ends it.
 
+## Every page gets its own games (v90)
+
+`/bridge/best-games` (box `simple/_best_games.html` on Value Singles, Markets and the Parlay Builder): first the newest list of football, basketball or both, then `_day_round` takes the games of the leagues with the lowest cut on who wins
+(good, then fair), at most `PAGE_GAMES`. Two sports take turns (`_share`). Nobody ticks a league. The chosen leagues are kept in the setting `best_leagues` and named on the page. The AI decides on games and bets, not on leagues. Rollover
+uses the same round for a day.
+
 ## The games in Activity (v89)
 
 Each question to Groq or the stand in logs its games (`activity.games`, JSON): first "the AI is looking at it now", then the bet it took, left out with the reason, or no usable answer. A running list says how many are decided and stands on top.
