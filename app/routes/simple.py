@@ -479,6 +479,7 @@ LONG_SHOT = 0.10                                                    # a slip tha
 def _pool(con, sports, start, end, f, skip):
     """([bets of one game that may go in a slip], {game: basketball?}, games looked at, games the AI left out before)."""
     pool, bb_of, n, left = [], {}, 0, 0
+    f = {**f, "scored": today.STRONG and not f["own"]}           # a slip is followed by its results, so only bets a result can settle
     for s in sports:
         rows = find(con, s, start, end, f)
         n += len(rows)

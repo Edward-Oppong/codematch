@@ -143,3 +143,16 @@ def test_two_hundred_games_open_fast(con, arsenal):
     t = time.time()
     got = bet_types.load(con, ["sr:match:1", *ids])
     assert len(got) == 200 and time.time() - t < 6
+
+
+@pytest.mark.strong
+def test_every_type_competes_on_value_singles_but_not_in_slips(client, con, arsenal):
+    from app.routes import simple as page
+    _put(con, future(arsenal, 30), *range(1, 21))
+    now, f = int(time.time() * 1000), choice.parse({}, None, "fb")
+    (_, cands), *_ = _find(con)
+    fit = {c["type"] for c in cands if choice.fits(c, f) and c["cost"] <= 7}
+    assert {"result", "goals", "team_goals", "halves", "corners", "cards", "team_stats", "combos", "timing", "players"} <= fit
+    assert all(c["prob"] >= .8 for c in cands if choice.fits(c, f))
+    pool, *_ = page._pool(con, ("fb",), now, now + 5 * 86400000, f, set())
+    assert pool and not {c["type"] for g in pool for c in g} & set(bet_types.UNSEEN)
