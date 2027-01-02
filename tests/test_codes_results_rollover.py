@@ -629,3 +629,18 @@ def test_the_odds_follow_the_target_and_a_loss_ends_it(con):
     assert rollover.judge(con, q, "won") is False and rollover.judge(con, q, "lost", 1) and q["state"] == "lost" and q["pot"] == 0
     old = {"state": "playing", "pot": 50, "kept": 0, "days": 3, "practice": True, "steps": [{**pick(1.2), "stake": 50, "status": "open"}]}      # a plan saved by v71
     assert rollover.judge(con, old, "won") and old["pot"] == 60
+
+
+def test_activity_names_the_games_the_ai_is_looking_at(con):
+    from app.analysis import activity
+    con.execute("DROP TABLE IF EXISTS activity")
+    con.execute("CREATE TABLE activity(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, kind TEXT, title TEXT, detail TEXT, state TEXT, ended INTEGER)")      # an older log
+    games = [{"id": "a", "match": "Monza v AC Milan", "options": [{"bet": "Under 4.5 goals", "odds": 1.12}]}, {"id": "b", "match": "Brighton v Man Utd", "options": []}, {"id": "c", "match": "Como v Roma", "options": []}]
+    big = activity.start(con, "groq", "Reviewing every game", "Football")
+    aid = activity.start(con, "groq", "Groq reviewing 3 games", "", activity.looking(games))
+    assert [g["match"] for g in activity.recent(con)[0]["games"]] == ["Monza v AC Milan", "Brighton v Man Utd", "Como v Roma"]
+    activity.tell(con, big, "Football: 2 of 3 games decided")
+    activity.finish(con, aid, "done", "2 decided", activity.decided(games, {"a": {"choice": 0, "reason": ""}, "b": {"choice": None, "reason": "The odds do not fit."}}))
+    first, second = activity.recent(con)
+    assert first["id"] == big and first["detail"] == "Football: 2 of 3 games decided"                        # what runs now stands on top
+    assert [g["said"] for g in second["games"]] == ["Under 4.5 goals at 1.12", "left out: The odds do not fit.", "no usable answer yet"]
