@@ -502,27 +502,31 @@ def _span_in(con, sport, now):
     return (day(r["a"]), day(r["z"])) if r["a"] else None
 
 
-def _search(con, goal, picks, pool, bb_of, ask):
+def _search(con, goal, picks, pool, bb_of, ask, wide=None):
     """(ways, picks, verdicts, games the AI left out, note, games left): the likeliest way to these odds. A game the AI refuses gives way to another one. ask: the AI
     looks at picks it has not decided yet; else only what it decided before counts."""
-    dropped = []
+    dropped, gone = [], set()
     for turn in range(8):
         ways, got = _reach(pool, goal, picks)
+        if not got and wide:                                     # wide: the same games with bets that win less often, for odds that are out of reach otherwise
+            pool, wide = [p for p in wide if p[0]["event_id"] not in gone], None
+            ways, got = _reach(pool, goal, picks)
         facts = [_facts(con, c, [c], bb_of[c["event_id"]]) for c in got]
         verdicts, note = supervise.complete(con, facts, "cost", task="slip", wait=True) if ask else (supervise.saved(con, facts, "cost", "slip"), None)
         out = {e for e, v in verdicts.items() if v["choice"] is None}
         if not out:
             return ways, got, verdicts, dropped, note, pool
         dropped += [c["match"] for c in got if c["event_id"] in out]
+        gone |= out
         pool = [p for p in pool if p[0]["event_id"] not in out]
     return [], [], {}, dropped, None, pool
 
 
-def _checked(con, name, wanted, pool, bb_of, again=False):
+def _checked(con, name, wanted, pool, bb_of, again=False, wide=None):
     """[(ways, picks, verdicts, dropped, note, pool, ai)] for each (odds, number of picks). Picks stand there only when the AI has approved all of them; until
     then they are empty and ai says what it is doing."""
     from . import activity as work
-    look = lambda c, ask: [_search(c, goal, n, pool, bb_of, ask) for goal, n in wanted]
+    look = lambda c, ask: [_search(c, goal, n, pool, bb_of, ask, wide) for goal, n in wanted]
     done = lambda g: all(c["event_id"] in g[2] for c in g[1])
     got = look(con, False)
     if not llm.active(con) or all(map(done, got)):
@@ -554,10 +558,14 @@ def parlay():
     if not wrong:
         start, end = dates.window(first, last)
         pool, bb_of, n_games, left = _pool(con, sports, max(start, now), end, f, set(skip))
+        wide = None
+        if not f["own"]:                                         # only when picks that win 8 times in 10 cannot reach the odds
+            wide, more, *_ = _pool(con, sports, max(start, now), end, {**f, "minp": choice.WIDER}, set(skip))
+            bb_of = {**more, **bb_of}
     if asked:
         goal = min(goal, 10000.0)
         name = "parlay:" + request.full_path
-        ways, got, verdicts, dropped, ai_note, pool, ai = _checked(con, name, [(goal, picks)], pool, bb_of)[0]
+        ways, got, verdicts, dropped, ai_note, pool, ai = _checked(con, name, [(goal, picks)], pool, bb_of, wide=wide)[0]
         outside_on = outside.active(con)
         for c in sorted(got, key=lambda c: c["start_ms"] or 0):
             leg = {**_card(c, bb_of[c["event_id"]]), "type_name": bet_types.NAMES.get(c.get("type")), "outside_says": outside.in_words(c.get("outside")) if outside_on else None,
@@ -577,7 +585,7 @@ def parlay():
             easier = target.best_for_odds(pool, 5.0)
             five = target.totals(easier) if easier else None
     elif not wrong:
-        found = _checked(con, f"ready:{sport}:{first}:{last}:{n_games}", [(odds, 0) for odds, _ in READY], pool, bb_of)
+        found = _checked(con, f"ready:{sport}:{first}:{last}:{n_games}", [(odds, 0) for odds, _ in READY], pool, bb_of, wide=wide)
         for (odds, name), (_, got, *_, ai) in zip(READY, found):
             if got:
                 ready.append({"name": name, "goal": odds, **target.totals(got), "picks": [

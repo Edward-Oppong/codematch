@@ -18,7 +18,7 @@
     <div><span>Odds</span><b>{{ '%.2f'|format(c.odds) }}</b></div>
     {% if c.type_name %}<div><span>Type of bet</span><b>{{ c.type_name }}</b></div>{% endif %}
   </div>
-  <p class="line">Wins <b>{{ c.in_ten }}</b>{% if c.push %} · stake back {{ in_ten(c.push) }}{% endif %}{% if c.nostats %} · <span class="muted">odds only, no team stats</span>{% endif %}
+  <p class="line">{% set w = (100 * c.prob)|round|int %}{% set p = (100 * (c.push or 0))|round|int %}Of 100 bets like this, about <b>{{ w }} win</b>{% if p %}, {{ p }} give the stake back{% endif %} and <b>{{ [100 - w - p, 0]|max }} lose</b>{% if c.nostats %} · <span class="muted">odds only, no team stats</span>{% endif %}
     {% if c.move and c.move <= -1 %}<span class="muted" title="Odds have fallen since first seen"> · ▼ {{ '%.0f'|format(-c.move) }}%</span>
     {% elif c.move and c.move >= 1 %}<span class="muted" title="Odds have risen since first seen"> · ▲ {{ '%.0f'|format(c.move) }}%</span>{% endif %}</p>
   {% if c.outside_says %}<p class="outside r{{ c.outside_rank }}">{{ c.outside_says }}</p>{% endif %}

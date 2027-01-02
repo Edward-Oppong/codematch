@@ -619,7 +619,7 @@ def _code_round(con, j):
             calm.append(r)
     taken = {r["sel"]["eventId"] for r in calm}
     for r, why in moved:
-        c, no, seen = _next_best(con, r, taken, 0.9 if j.get("rollover") and (r["prob"] or 0) >= 0.9 else 0.0)
+        c, no, seen = _next_best(con, r, taken, 0.9 if j.get("rollover") and (r["prob"] or 0) >= 0.9 else 0.8 if (r["prob"] or 0) >= 0.8 else 0.0)      # a pick that wins 8 in 10 never gives way to one that wins less
         if not c:
             dropped.append({"match": r["match"], "label": r["label"] or "a pick", "why": f"{why}, and {no}"})
             continue

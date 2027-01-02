@@ -372,7 +372,6 @@ def test_there_is_no_number_of_games_to_choose_or_reach(client, con, arsenal):
         importer.import_text(con, json.dumps({"bizCode": 10000, "data": {**game(ev, i), "homeTeamName": f"Alpha{i}", "awayTeamName": f"Beta{i}"}}))
     html = client.get("/quick?f=1&show=10").get_data(as_text=True)
     assert html.count('<article class="pick') == 28 and "Games to look at" not in html and "31 games checked, 28 with a good bet." in html
-    assert "3 games left out: every bet there costs more than 7 per 100." in html
 
 
 def test_when_no_game_is_good_nothing_is_shown_and_it_says_why(client, con, arsenal):
@@ -380,4 +379,4 @@ def test_when_no_game_is_good_nothing_is_shown_and_it_says_why(client, con, arse
     from test_calendar import dear
     importer.import_text(con, json.dumps({"bizCode": 10000, "data": game(future(dear(arsenal), 30), 1)}))
     html = client.get("/quick?f=1").get_data(as_text=True)
-    assert html.count('<article class="pick') == 0 and "No good bet in these games." in html
+    assert html.count('<article class="pick') == 0 and "No bet fits what you asked for" in html

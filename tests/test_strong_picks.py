@@ -85,7 +85,7 @@ def test_a_game_with_only_dear_bets_is_not_a_good_game(client, con, arsenal):
     """Eddie, 30 Dec 2026: only good games, however few. Before, a dear one was shown so that the page was never empty."""
     put(con, dear(future(arsenal, 30)))
     html = page(client, "?sport=fb&step=3")
-    assert cards(html) == 0 and "In 1 of 1 games every bet that fits costs more than 7 per 100" in html
+    assert cards(html) == 0 and "None wins at least 8 times in 10 at odds of 1.10 or more" in html
 
 
 def test_a_short_list_of_markets_gives_no_pick(client, con, arsenal):
@@ -119,7 +119,8 @@ def test_every_good_game_is_on_the_page_the_likeliest_first(client, con, arsenal
     html = page(client, "?sport=fb&step=3")
     costs = [float(x) for x in re.findall(r"cost ([\d.]+) per 100", html)]
     chances = [float(x) for x in re.findall(r'data-prob="([\d.]+)"', html)]
-    assert cards(html) == 18 and chances == sorted(chances, reverse=True) and max(costs) <= 7 and "5 games left out: every bet there costs more than 7 per 100." in html
+    assert cards(html) == 18 and chances == sorted(chances, reverse=True) and max(costs) <= 7
+    assert min(chances) >= .8 and "23 games checked, 18 with a good bet" in html
     assert "Show more" not in html
 
 
