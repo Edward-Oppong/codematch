@@ -180,8 +180,8 @@ def best_by_legs(games, target, max_legs):
             continue
         chosen, kk, w = [], k, W
         for g, moves in zip(reversed(games), reversed(trail)):
-            if (kk, w) in moves:
-                i, prev = moves[(kk, w)]
+            i, prev = (int(moves[0][kk, w]), int(moves[1][kk, w])) if isinstance(moves, tuple) else moves.get((kk, w), (-1, 0))
+            if i >= 0:
                 chosen.append(g[i])
                 kk, w = kk - 1, prev
             if kk == 0:
@@ -226,9 +226,7 @@ def _step2_np(dp, items, W, K):
         new[better] = cand[better]
         pick[better] = i
         prev[better] = src[better]
-    ks, ts = np.nonzero(pick >= 0)
-    moves = {(int(k), int(t)): (int(pick[k, t]), int(prev[k, t])) for k, t in zip(ks, ts)}
-    return new.tolist(), moves
+    return new, (pick.astype(np.int16), prev.astype(np.int16))          # as arrays: 50 picks from 200 games stay small and quick
 
 
 def best_with_min_legs(games, target, min_legs, cap=15):

@@ -193,3 +193,15 @@ def test_max_legs_limits_and_agrees_with_unlimited():
     top = max((target.totals(l) for _, l in by), key=lambda t: t["prob"])
     assert abs(top["prob"] - best["prob"]) < 1e-9
     assert all(k <= 2 for k, _ in target.best_by_legs(games, 4, 2))
+
+
+def test_a_slip_never_has_more_than_50_games():
+    import math
+    from app.routes import simple
+    pool = [[{"event_id": f"g{i}", "odds": 1.06 + i % 3 / 100, "prob": .93 - i % 3 / 100}, {"event_id": f"g{i}", "odds": 1.30, "prob": .70}] for i in range(120)]
+    assert len(target.best_for_odds(pool, 60)) > 50                                          # the likeliest way is too long for one code
+    for goal in (2, 20, 60, 400):
+        ways, got = simple._reach(pool, goal, 0)
+        assert 0 < len(got) <= 50 and math.prod(c["odds"] for c in got) >= goal * .995 and len({c["event_id"] for c in got}) == len(got)
+        assert all(w["n"] <= 50 for w in ways) and len(simple._mixed(pool, goal, got)) <= 50
+    assert simple._reach([p[:1] for p in pool], 1000, 0) == ([], [])                         # out of reach within 50: said, never a longer slip

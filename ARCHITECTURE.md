@@ -399,6 +399,11 @@ works out the odds of the next day again after every win, and `routes/rollover.s
 (`build`: two or more games, every pick wins 9 times in 10, football and basketball mixed, never looked for before its day; up to three plans run beside each other on different games; one press takes it and makes its code, `code_made` keeps the code with the picks really in it; total odds a little under or over what the day needs) and has the AI check it. One slip a day, the first plan is
 practice, stop is the first choice after a win, a loss ends it.
 
+## At most 50 games in a slip (v88)
+
+`simple._reach` takes the likeliest way to the total odds, however many picks that is, up to `CODE_PICKS` (50, what fits in one booking code). When the likeliest way is longer, `target.best_by_legs` finds the likeliest way with at most
+50; when there is none, picks that win 6 in 10 are allowed, and after that the page says what these games can reach.
+
 ## Where every game went (v87)
 
 The line `#where-games` on Value Singles and Markets counts every game with a good bet: picks, left out by the AI, still being checked. The whole `#pick-wait` box is replaced with the lists, so its numbers never lag. After "Tick all" the picks
