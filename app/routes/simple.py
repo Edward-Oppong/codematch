@@ -445,7 +445,7 @@ def today_page(markets=False):
     shown = [(c["event_id"], c["match"]) for c in cards]
     return render_template(
         "simple/picks.html", said=choice.said(request.args, f) if today.STRONG else None, soon=request.args.get("soon") if soon_at else None, soon_end=soon_at and soon_at[1], page_size=PAGE_SIZE, price_good=fixtures.GOOD, price_fair=fixtures.FAIR, odds_note=choice.note(request.args, f) if today.STRONG and "f" in request.args else None, job_id=reviews.job_id(job) if job else None, outside_on=outside_on, backed=sum(1 for c in cards if c["outside_rank"] == 0), setup=_setup(con), key_said=request.args.get("key"), cards=cards, unstatted=unstatted, strong=today.STRONG, markets_page=markets, kinds=kinds, n_kind_games=n_kind_games,
-        n_checked=ready, n_good=len(plan), minutes=max(1, round(len(undecided) / A_MINUTE)),
+        n_checked=ready, n_good=len(plan), n_none=0 if f.get("each") else max(0, len(games) - len(plan)), minutes=max(1, round(len(undecided) / A_MINUTE)),
         date_show=dates.show(date_val), from_day=dates.show(span[0].isoformat()), to_day=dates.show(span[1].isoformat()), sport=sport, mode=mode, days=days, date_val=date_val, 
         flow=flow, board=board, step=step, f=f, wins=list(choice.WINS), f_base=choice.parse({}, None, sport, base), combo=combo, dear=dear, ceiling=bet_types.CEILING,
         cover_n=ready, passed=passed, undecided=undecided, reviewing=reviewing, summary=summary, ai_note=ai_note, ai_on=ai_on, n_games=len(games),

@@ -399,6 +399,11 @@ works out the odds of the next day again after every win, and `routes/rollover.s
 (`build`: two or more games, every pick wins 9 times in 10, football and basketball mixed, never looked for before its day; up to three plans run beside each other on different games; one press takes it and makes its code, `code_made` keeps the code with the picks really in it; total odds a little under or over what the day needs) and has the AI check it. One slip a day, the first plan is
 practice, stop is the first choice after a win, a loss ends it.
 
+## Where every game went (v87)
+
+The line `#where-games` on Value Singles and Markets counts every game with a good bet: picks, left out by the AI, still being checked. The whole `#pick-wait` box is replaced with the lists, so its numbers never lag. After "Tick all" the picks
+that come in later are ticked too (`form.dataset.all` holds the tab), up to 50, until he ticks or unticks one himself.
+
 ## A blend of 80s and 90s (v86)
 
 `choice.blend`: about half of the games (by their number, so a game never changes sides) offer bets that win over 90% at odds from 1.05, the others bets that win 80 to 90% at odds from 1.10. Used by Value Singles and Markets when he
