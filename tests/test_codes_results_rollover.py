@@ -350,14 +350,13 @@ def test_every_day_brings_a_slip_for_the_odds_of_the_plan(client, con, arsenal, 
     assert rollover.judge(con, p) and p["state"] == "won" and p["pot"] == round(50 * s["odds"], 2)
     rollover.save(con, d)
     html = client.get("/rollover/").get_data(as_text=True)
-    assert html.index("Stop and keep it") < html.index("Play everything")
+    assert html.index("Stop and keep it") < html.index("Go to day 2 with everything")
     client.post("/rollover/", data={"do": "all"})
     from app.routes import rollover as page
     p = rollover.load(con)["plans"][0]
     assert page._window(p)[0] > max(c["start_ms"] for c in s["picks"])                         # one slip a day: the next one is for another day
-    monkeypatch.setattr(page, "slip_of_the_day", lambda *a: 1 / 0)                            # and its games are not looked for before that day
     html = client.get("/rollover/").get_data(as_text=True)
-    assert "The games are chosen on" in html and "make the code" not in html and "1 of 1 slips won" in html and f"After day 1 you have <b>{50 * s['odds']:.2f}</b>. The plan said 75.00" in html
+    assert "Get the fixtures of day 2" in html and "make the code" not in html and "<b>Day 2</b><span>Now" in html and "1 of 1 slips won" in html and f"After day 1 you have <b>{50 * s['odds']:.2f}</b>. The plan said 75.00" in html
 
 
 def test_two_plans_run_beside_each_other_on_different_games(client, con, arsenal):
@@ -469,6 +468,78 @@ def test_a_rollover_game_without_a_score_can_be_marked(client, con, arsenal):
         store.set_leg_result(con, "AB12CD", f'{x["eventId"]}|{x["marketId"]}|{x.get("specifier") or ""}|{x["outcomeId"]}', "won")
     client.get("/rollover/")
     assert rollover.load(con)["plans"][0]["state"] == "won"
+
+
+def test_a_won_day_opens_the_next_one_with_new_fixtures(client, con, arsenal):
+    from app.routes import bridge, rollover as page
+    from test_calendar import click
+    _today(con, arsenal, 9)
+    client.post("/rollover/", data={"do": "start", "amount": "50", "how": "odds", "odds": "1.5", "d1": "3"})
+    slip = re.search(r'name="slip" value="([^"]+)"', client.get("/rollover/").get_data(as_text=True)).group(1)
+    client.post("/rollover/", data={"do": "take", "slip": slip})
+    assert client.post("/bridge/rollover-day", headers=HERE).status_code == 400                # not while a slip is being played
+    d = rollover.load(con)
+    for c in d["plans"][0]["steps"][0]["picks"]:
+        c["status"] = "won"
+    rollover.judge(con, d["plans"][0])
+    rollover.save(con, d)
+    html = client.get("/rollover/").get_data(as_text=True)
+    assert "<b>Day 1</b><span>Won" in html and "Go to day 2 with everything" in html and "<b>Day 3</b><span>To come" in html
+    client.post("/rollover/", data={"do": "all"})
+    html = client.get("/rollover/").get_data(as_text=True)
+    assert "Get the fixtures of day 2" in html and "No fetched game" in html
+    start, end = page._window(rollover.load(con)["plans"][0])
+    games = {}
+    for i in range(12):
+        g = {"bizCode": 10000, "data": json.loads(json.dumps(arsenal))}
+        g["data"].update(eventId=f"sr:match:{8800 + i}", homeTeamName=f"New{i}", awayTeamName=f"Team{i}", estimateStartTime=start + 3600000 * (i % 9 + 1))
+        games[str(8800 + i)] = g
+
+    def answer(url):
+        if "pcUpcomingEvents" in url:
+            if "sport%3A2" in url:
+                return {"bizCode": 10000, "data": {"totalNum": 0, "tournaments": []}}
+            market = {"id": "1", "outcomes": [{"id": str(k), "odds": o, "isActive": 1} for k, o in ((1, "2.00"), (2, "3.60"), (3, "4.20"))]}
+            ev = lambda k, g, t: {"eventId": f"sr:match:{k}", "estimateStartTime": t, "homeTeamName": g["data"]["homeTeamName"], "awayTeamName": g["data"]["awayTeamName"], "totalMarketSize": 300,
+                                  "sport": {"id": "sr:sport:1", "category": {"name": "X", "tournament": {"id": "sr:tournament:9", "name": "L"}}}, "markets": [market]}
+            far = ev("9999", games["8800"], end + 3600000)
+            return {"bizCode": 10000, "data": {"totalNum": 13, "tournaments": [{"id": "sr:tournament:9", "name": "L", "categoryName": "X", "events": [ev(k, g, g["data"]["estimateStartTime"]) for k, g in games.items()] + [far]}]}}
+        m = re.search(r"sr(?:%3A|:)match(?:%3A|:)(\d+)", url)
+        return games.get(m.group(1)) if m and "factsCenter" in url else None
+    r = client.post("/bridge/rollover-day", headers=HERE).get_json()
+    from app.sources.sportybet.snippets import BUTTON_VERSION
+    k = bridge.key(con)
+    todo, asked = list(client.get(f"/bridge/job?v={BUTTON_VERSION}&k={k}", headers={"Origin": "https://www.sportybet.com"}).get_json()["requests"]), []
+    while todo:
+        q = todo.pop(0)
+        asked.append(q["url"])
+        body = answer(q["url"])
+        if body is not None:
+            todo += client.post(f"/bridge/import?job={r['id']}&k={k}", data=json.dumps(body), headers={"Origin": "https://www.sportybet.com"}).get_json()["add"]
+        if not todo:
+            todo += client.post(f"/bridge/done?job={r['id']}&failed=0&k={k}", headers={"Origin": "https://www.sportybet.com"}).get_json().get("add") or []
+    assert sum("pcUpcomingEvents" in u for u in asked) == 2 and not any("9999" in u for u in asked)     # both sports, and only games of that day
+    st = client.get(f"/bridge/status?job={r['id']}").get_json()
+    assert st["redirect_to"].startswith("/rollover/?plan=") and "12 games in with every market" in st["summary"]
+    html = client.get("/rollover/").get_data(as_text=True)
+    assert "New" in html and "Take this slip" in html and "Get fresh fixtures for day 2" in html
+
+
+def test_a_rollover_can_be_deleted_and_its_result_still_counts(client, con, arsenal):
+    _today(con, arsenal, 9)
+    client.post("/rollover/", data={"do": "start", "amount": "50", "how": "odds", "odds": "1.5", "d1": "2"})
+    assert "Delete this rollover" in client.get("/rollover/").get_data(as_text=True)
+    client.post("/rollover/", data={"do": "delete"})
+    assert not rollover.load(con)["plans"]                                                      # nothing was played: it is gone
+    client.post("/rollover/", data={"do": "start", "amount": "50", "how": "odds", "odds": "1.5", "d1": "2"})
+    d = rollover.load(con)
+    d["plans"][0].update(state="lost", pot=0.0, steps=[{"stake": 50, "odds": 1.5, "prob": .6, "status": "lost", "picks": [{"odds": 1.5, "status": "lost", "match": "A v B", "say": "x"}]}])
+    rollover.save(con, d)
+    pid = d["plans"][0]["id"]
+    assert "this plan is over" in client.get("/rollover/").get_data(as_text=True)
+    client.post(f"/rollover/?plan={pid}", data={"do": "delete"})
+    html = client.get("/rollover/").get_data(as_text=True)
+    assert "this plan is over" not in html and "0 of 1 slips won" in html
 
 
 def test_the_plan_is_followed_day_by_day():

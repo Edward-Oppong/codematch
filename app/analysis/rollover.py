@@ -32,6 +32,15 @@ def alive(d):
     return [p for p in d["plans"] if p["state"] in ALIVE]
 
 
+def delete(d, p):
+    """He does not want to see this plan any more. Its results stay in the count of all plans, so the record stays honest."""
+    if any(s["status"] in ("won", "lost") for s in p["steps"]):
+        p.update(gone=True, state="stopped" if p["state"] in ALIVE else p["state"])
+        p.pop("news", None)
+    else:
+        d["plans"].remove(p)
+
+
 def now(d, pid=None):
     """The plan with this number, or the newest one, as long as it is running."""
     return next((p for p in alive(d)[::-1] if not pid or str(p["id"]) == str(pid)), None)

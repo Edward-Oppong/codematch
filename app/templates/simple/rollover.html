@@ -9,6 +9,7 @@
 {% if done and done[-1].plan and p.state != 'lost' %}{% set gap = done[-1].have - done[-1].plan %}<p>After day {{ done[-1].day }} you have <b>{{ money(done[-1].have) }}</b>. The plan said {{ money(done[-1].plan) }}, so you are {% if gap|abs < 0.01 %}right on it{% else %}{{ money(gap|abs) }} {{ 'ahead' if gap > 0 else 'behind' }}{% endif %}.</p>{% endif %}
 <div class="scroll"><table class="plain"><tr><th>Day<th class="num">Plan<th class="num">You have<th class="num">Odds played<th>Result</tr>
 {% for r in rows %}<tr><td>{{ r.day }}<td class="num">{{ money(r.plan) if r.plan else '' }}<td class="num">{% if r.have is not none %}<b>{{ money(r.have) }}</b>{% endif %}<td class="num">{{ '%.2f'|format(r.odds) if r.odds else '' }}<td>{% if r.status %}{{ {'won': 'Won', 'lost': 'Lost', 'void': 'Stake back', 'open': 'Waiting for results'}[r.status] }}{% if r.status != 'open' %} <details><summary class="small">{{ r.picks|length }} pick{{ 's' if r.picks|length != 1 }}</summary>{% for c in r.picks %}<div class="small">{{ {'won': 'Won', 'lost': 'Lost', 'void': 'Stake back'}.get(c.status, 'Open') }}: {{ c.match }}, {{ c.say }}</div>{% endfor %}</details>{% endif %}{% endif %}</tr>{% endfor %}</table></div>{% endmacro %}
+{% macro remove(q) %}<form method="post" class="actions" onsubmit="return confirm('Delete this rollover? It can\'t be brought back.')"><button class="link small" name="do" value="delete">Delete this rollover</button></form>{% endmacro %}
 {% block body %}
 <h1>Rollover</h1>
 <p class="muted">You set the plan. Each day the system and the AI bring the slip for it, and what you win goes on the next day. One lost slip, on any day, ends it with nothing.</p>
@@ -19,7 +20,7 @@
 {% for q in news %}<p class="msg {{ 'err' if q.state == 'lost' else 'good' }}"><b>{{ name(q) }}:</b> this plan {{ 'lost on day ' ~ q.steps|length if q.state == 'lost' else 'reached its end' }}. <a href="{{ url_for('rollover.index', plan=q.id) }}">See it</a></p>{% endfor %}
 {% if not p %}
 {% if last %}<p class="msg {{ 'err' if last.state == 'lost' else 'good' }}" role="status"><b>{{ name(last) }}: this plan is over.</b> {% if last.state == 'lost' %}It lost on day {{ last.steps|length }}{% if last.kept %}. You had kept {{ money(last.kept) }}{% endif %}.{% else %}You ended with {{ money(last.pot + last.kept) }} from {{ money(last.amount) }}{% if last.target and last.pot + last.kept >= last.target - 0.01 %}, so you reached your target{% endif %}.{% endif %}</p>{% endif %}
-{% if last and last.steps %}{{ follow(last) }}<h2>A new plan</h2>{% endif %}
+{% if last %}{% if last.steps %}{{ follow(last) }}{% endif %}{{ remove(last) }}<h2>A new plan</h2>{% endif %}
 {% if room %}<form method="get" class="card goal parlay" id="roll-form">
   <label>Amount to start with <input name="amount" type="number" min="0.1" step="0.01" value="{{ '%g'|format(form.amount) if form.amount else '' }}" placeholder="50" required></label>
   <label>I want to <select name="how" id="roll-how"><option value="target">Reach an amount</option><option value="odds"{{ ' selected' if form.how == 'odds' }}>Play the same odds every day</option></select></label>
@@ -42,10 +43,12 @@
   <p class="big">{{ 'Practice plan. ' if p.practice }}Day {{ p.steps|length + (1 if p.state == 'ready' else 0) }} of {{ p.days }}. In play: <b>{{ money(p.pot) }}</b>{% if p.kept %}, kept aside: <b>{{ money(p.kept) }}</b>{% endif %}</p>
   <p class="small muted">Started with {{ money(p.amount) }}. {% if p.target %}Target: {{ money(p.target) }}.{% elif p.odds %}Total odds of about {{ '%.2f'|format(p.odds) }} a day.{% endif %}{% if p.practice %} Pretend money, so do not place these bets.{% endif %}</p>
 </section>
+{% set next_day = p.steps|length + 1 %}
+<ol class="roll-days" aria-label="The days of this plan">{% for r in track(p) %}{% set here = not r.status and r.day == next_day and p.state in ('ready', 'won') or r.status == 'open' %}<li class="{{ r.status or '' }}{{ ' now' if here }}"{% if here %} aria-current="step"{% endif %}><b>Day {{ r.day }}</b><span>{{ {'won': 'Won', 'lost': 'Lost', 'void': 'Stake back', 'open': 'Playing'}[r.status] if r.status else 'Now' if here else 'To come' }}</span></li>{% endfor %}</ol>
 {% if p.state == 'won' %}
 <section class="card"><p class="big good">{{ 'The stake came back' if step.status == 'void' else 'It won' }}. You have {{ money(p.pot + p.kept) }} from {{ money(p.amount) }}.</p>
   {% if rest %}<p class="small">The next day needs odds of about {{ '%.2f'|format(need) }} and wins about {{ rest[0].chance|pct }} of the time. The chance to get to the end from here is about {{ often(rest[-1].chance) }}.</p>{% endif %}
-  <form method="post" class="actions"><button name="do" value="stop">Stop and keep it</button> <button class="secondary" name="do" value="half">Keep half, play the rest</button> <button class="secondary" name="do" value="all">Play everything</button></form></section>
+  <form method="post" class="actions"><button name="do" value="stop">Stop and keep it</button> <button class="secondary" name="do" value="half">Keep half, go to day {{ next_day }}</button> <button class="secondary" name="do" value="all">Go to day {{ next_day }} with everything</button></form></section>
 {% elif p.state == 'playing' %}
 <section class="card"><h3>Day {{ p.steps|length }}: total odds {{ '%.2f'|format(step.odds) }}</h3>
   {% if step.code %}<p class="made-code"><b>Code {{ step.code }}</b> <button type="button" class="small" data-copy="{{ step.code }}">Copy</button> <a class="btn small" href="{{ step.link }}" target="_blank" rel="noopener">Open it on SportyBet</a></p>
@@ -58,7 +61,7 @@
   {% if early %}{% if not step.code %}<form class="fetch" onsubmit="return false"><button type="button" data-cm-queue="{{ url_for('rollover.code', plan=p.id) }}" data-label="Booking code">Make the booking code</button> <span class="cm-status muted small" aria-live="polite">The odds are checked again first.</span></form>{% endif %}
   <form method="post" class="actions"><button class="link" name="do" value="back">Undo this slip</button></form>{% endif %}</section>
 {% else %}
-<section class="card" id="today"><h3>Day {{ p.steps|length + 1 }}{% if slip %}, {{ slip.when }}{% endif %}</h3>
+<section class="card" id="today"><h3>Day {{ next_day }}, {{ day }}</h3>
   {% if slip %}<p class="big">Total odds <b>{{ '%.2f'|format(slip.odds) }}</b> from {{ slip.n }} pick{{ 's' if slip.n != 1 }}. Wins <b>{{ slip.prob|pct }}</b> of the time.</p>
   <ul class="plain day-list">{% for c in slip.picks %}<li><b class="res">{{ '%.2f'|format(c.odds) }}</b><span class="what">{{ c.match }} <small class="muted">{{ c.start_ms|kickoff }}</small><br>{{ c.say }} <small class="muted">wins {{ c.prob|pct }}</small><br><small class="muted">{% if c.ok %}Approved by the AI{{ ': ' ~ c.why if c.why }}{% else %}Not reviewed by the AI{% endif %}</small></span></li>{% endfor %}</ul>
   {% if not slip.strong %}<p class="small warn"><b>Too few picks that win 9 times in 10.</b> This is the likeliest slip there is. Fetch more leagues for a better one, or wait a day.</p>{% endif %}
@@ -67,10 +70,12 @@
   <form method="post"><input type="hidden" name="slip" value="{{ slip.id }}"><div class="fetch"><button type="button" data-cm-queue="{{ url_for('rollover.code', plan=p.id) }}" data-label="Booking code">Take this slip and make the code</button> <span class="cm-status muted small" aria-live="polite">The odds are checked again first.</span></div>
     <div class="actions"><button class="link" name="do" value="take">Take it without a code</button> <button class="link" name="do" value="end">End the plan here</button></div></form>
   {% elif ai %}{{ w.box(ai, "the slip of this day", "") }}<form method="post" class="actions"><button class="link" name="do" value="end">End the plan here</button></form>
-  {% else %}<p>{% if wait %}The games are chosen on {{ wait }}. Open this page that day, after you got its leagues on Value Singles.{% else %}{{ why }}{% endif %}</p><form method="post" class="actions"><button class="link" name="do" value="end">End the plan here</button></form>{% endif %}</section>
+  {% else %}<p>{{ why }}</p><form method="post" class="actions"><button class="link" name="do" value="end">End the plan here</button></form>{% endif %}
+  {% if not (ai and ai.on) %}<div class="fetch day-fetch"><button type="button"{% if slip %} class="secondary"{% endif %} data-cm-queue="{{ url_for('bridge.rollover_day', plan=p.id) }}" data-label="Fixtures of day {{ next_day }}">{{ 'Get fresh fixtures for' if slip else 'Get the fixtures of' }} day {{ next_day }}</button> <span class="cm-status muted small" aria-live="polite">Football and basketball of {{ day }}, from the leagues with the best price. Then the slip is built and checked here.</span></div>{% endif %}</section>
 {% endif %}
 {{ follow(p) }}
+{{ remove(p) }}
 {% endif %}
 {% if record %}<p class="small muted">All plans so far, practice too: {{ record.won }} of {{ record.slips }} slips won, and by their chances about {{ '%.1f'|format(record.due) }} should have. Plans that reached the end: {{ record.done }}, stopped by you: {{ record.stopped }}, lost: {{ record.lost_plans }}.</p>{% endif %}
-<style>.floating-dock { display: none !important; } #roll-form [hidden] { display: none; } .days { display: flex; gap: 8px; align-items: center; } .days input { min-width: 0; } .ways-table form { margin: 0; display: flex; gap: 6px; } .ways-table tr.best td { background: var(--paper-2, transparent); }</style>
+<style>.roll-days { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; padding: 0; margin: 16px 0; } .roll-days li { border: 1px solid var(--rule); border-radius: 8px; padding: 6px 12px; display: grid; font-size: .85rem; opacity: .7; } .roll-days li.won, .roll-days li.now, .roll-days li.lost, .roll-days li.open { opacity: 1; } .roll-days li.now { border-width: 2px; border-color: currentColor; } .day-fetch { margin-top: 16px; } .floating-dock { display: none !important; } #roll-form [hidden] { display: none; } .days { display: flex; gap: 8px; align-items: center; } .days input { min-width: 0; } .ways-table form { margin: 0; display: flex; gap: 6px; } .ways-table tr.best td { background: var(--paper-2, transparent); }</style>
 {% endblock %}
