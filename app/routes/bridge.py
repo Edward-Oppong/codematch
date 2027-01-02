@@ -325,10 +325,13 @@ def _follow_calendar(con, j, text):
         obj = json.loads(text, strict=False)
     except ValueError:
         return []
-    if j.get("followed") or not fixtures.is_calendar(obj):
+    if not fixtures.is_calendar(obj):
         return []
-    j["followed"] = True
-    add = [fixtures.request(j["calendar"], p) for p in fixtures.begin(con, j["calendar"], int(obj["data"]["totalNum"] or 0), j["created"])]
+    sid = j.get("calendar") or next(((e.get("sport") or {}).get("id") for t in obj["data"]["tournaments"] for e in t.get("events") or []), None)
+    if not sid or sid in (j.get("followed") or []):
+        return []
+    j["followed"] = [*(j.get("followed") or []), sid]
+    add = [fixtures.request(sid, p) for p in fixtures.begin(con, sid, int(obj["data"]["totalNum"] or 0), j["created"])]
     j["requests"] += add
     return add
 
@@ -431,6 +434,59 @@ def _fetch_soon(con, sport):
     return jsonify(id=job["id"], n=n, url=page, need_pass=not stats_pass_until(con), notes=[f"The first {SOON_GAMES} to start are fetched, {left} others are not."] if left else [])
 
 
+DAY_GAMES = 60            # games of one Rollover day, both sports together
+
+
+@bp.post("/rollover-day")
+def rollover_day():
+    """One press for a day of a Rollover plan: the newest list of football and basketball games, then every bet of the best priced ones of that day."""
+    _from_app()
+    from .. import fixtures
+    from ..analysis import rollover as plan_
+    from .rollover import _window
+    con = get_db()
+    p = plan_.now(plan_.load(con), request.args.get("plan"))
+    if not p or p["state"] != "ready":
+        return jsonify(error="This plan is not waiting for a new day. Reload the page."), 400
+    start, end = _window(p)
+    job = _new_job(f"Fixtures of day {len(p['steps']) + 1}", [fixtures.request(s, 1) for s in ("sr:sport:1", "sr:sport:2")])
+    page = _stats_page(con, "fb")
+    job.update(follow="calendar", next="day", day=[start, end], n_lists=0, ticked=True, sport="fb", want_pass=bool(page), sr_queued=[],
+               redirect_to=url_for("rollover.index", plan=p["id"]))
+    _start(con, job)
+    return jsonify(id=job["id"], n=len(job["requests"]), url=page, need_pass=bool(page), notes=[])
+
+
+def _day_round(con, j):
+    """Both lists are in: the games of that day from the leagues with the best price, those with a fair price only to fill up."""
+    from .. import fixtures
+    from ..sources.sportybet import snippets
+    now, rows = int(time.time() * 1000), []
+    start, end = max(j["day"][0], now + fixtures.SOON_GAP), j["day"][1]
+    for sid in ("sr:sport:1", "sr:sport:2"):
+        fixtures.finish(con, sid)
+        cuts = fixtures.prices(con, sid, now)
+        tids = [t for t, c in cuts.items() if fixtures.price_word(c) in ("good", "fair")]
+        rows += [(cuts[r["tournament_id"]], r["start_ms"], r["event_id"], f"{r['home']} v {r['away']}") for r in fixtures.in_leagues(con, sid, tids, start, end)]
+    rows = sorted(rows)[:DAY_GAMES]
+    reqs = list(snippets.events_snippet([(e, name) for _, _, e, name in rows]).requests) if rows else []
+
+    def go(job):
+        job.pop("next", None)
+        job.pop("follow", None)
+        if reqs:
+            job.update(n_markets=len(rows), price_first=True, fair=0, dear=0, span=[start, end])
+        else:
+            job["nothing"] = True
+            job["msgs"].append([False, NO_DAY])
+        job["requests"] = job["requests"] + reqs
+        return reqs
+    return _update_job(con, j["id"], go)[1] or []
+
+
+NO_DAY = "No game with a good or fair price is left on that day. Skip the day, or look again later."
+
+
 @bp.post("/fetch-leagues")
 def fetch_leagues():
     """Every game of the ticked leagues on the typed days, in one trip."""
@@ -458,7 +514,7 @@ def fetch_leagues():
 
 def _next_round(con, j):
     """A fetch in two rounds (a booking code) has its first one in. Returns the requests of the second, or [] when there is none."""
-    return _code_round(con, j) if j.get("next") == "code" else _slips_round(con, j) if j.get("next") == "slips" else _results_round(con, j) if j.get("next") == "results" else []
+    return _code_round(con, j) if j.get("next") == "code" else _slips_round(con, j) if j.get("next") == "slips" else _results_round(con, j) if j.get("next") == "results" else _day_round(con, j) if j.get("next") == "day" else []
 
 
 def _results_round(con, j):
@@ -841,7 +897,7 @@ def job():
         return jsonify(requests=[], sr_token=sr_token, sr_base=base,
                        message="nothing queued. In CodeMatch, press a \"Fetch with the CodeMatch "
                                "button\" button first, or open a match page here and click again.")
-    if outdated and j.get("next") in ("slips", "results"):
+    if outdated and j.get("next") in ("slips", "results", "day"):
         return jsonify(requests=[], sr_token=sr_token, sr_base=base, message="this bookmark is an old one. In CodeMatch, open Settings, drag the new "
                        "button to your bookmarks bar, delete this one, then click the new one here.")
     return jsonify(sr_token=sr_token, sr_base=base, **(_hand_out(con, outdated) or {"requests": []}))
@@ -1373,6 +1429,8 @@ def summary(j, con=None):
     if j.get("results"):
         n = sum(ok and "final score" in m for ok, m in j["msgs"])
         return f"{n} score{'s' if n != 1 else ''} in."
+    if j.get("day") and j.get("nothing"):
+        return NO_DAY
     if j.get("price_first"):
         return _league_summary(j)
     if j.get("calendar") and con is not None:
